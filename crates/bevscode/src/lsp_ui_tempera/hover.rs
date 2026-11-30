@@ -18,7 +18,7 @@ use crate::plugin::ScrollAnimator;
 use crate::ui_kit::{markdown_theme_from_chrome, PopupChrome};
 
 use super::anchor::{PopupAnchor, PopupPlacement};
-use super::chrome::{apply_chrome, attach_hover_observers, PopupTarget};
+use super::chrome::{apply_chrome, attach_popup_observers, PopupTarget};
 
 pub fn update_hover_popup(
     mut commands: Commands,
@@ -64,7 +64,7 @@ pub fn update_hover_popup(
             }
         }
         if !observers_attached {
-            attach_hover_observers(&mut commands, entity, data.editor);
+            attach_popup_observers::<HoverLifecycle>(&mut commands, entity, data.editor);
             // Reuse the editor's smooth-scroll animator on the popup.
             // The handler writes `target`; `drive_scroll_animator`
             // tweens `ScrollPosition` toward it with cubic-out easing.

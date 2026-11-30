@@ -14,7 +14,7 @@ use crate::lsp_ui::state::CompletionLifecycle;
 use crate::ui_kit::PopupChrome;
 
 use super::anchor::{PopupAnchor, PopupPlacement};
-use super::chrome::{apply_chrome, attach_completion_observers, clear_children, PopupTarget};
+use super::chrome::{apply_chrome, attach_popup_observers, clear_children, PopupTarget};
 
 pub fn update_completion_popup(
     mut commands: Commands,
@@ -49,7 +49,7 @@ pub fn update_completion_popup(
             }
         }
         if !observers_attached {
-            attach_completion_observers(&mut commands, entity, data.editor);
+            attach_popup_observers::<CompletionLifecycle>(&mut commands, entity, data.editor);
         }
 
         let item_height = data.height / data.max_visible.max(1) as f32;

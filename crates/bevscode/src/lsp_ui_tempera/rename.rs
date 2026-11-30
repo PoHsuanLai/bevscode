@@ -21,7 +21,7 @@ use crate::lsp_ui::state::RenameLifecycle;
 use crate::ui_kit::PopupChrome;
 
 use super::anchor::{PopupAnchor, PopupPlacement};
-use super::chrome::{apply_chrome, attach_rename_observers, clear_children, PopupTarget};
+use super::chrome::{apply_chrome, attach_popup_observers, clear_children, PopupTarget};
 
 pub fn update_rename_input(
     mut commands: Commands,
@@ -56,7 +56,7 @@ pub fn update_rename_input(
             }
         }
         if !observers_attached {
-            attach_rename_observers(&mut commands, entity, data.editor);
+            attach_popup_observers::<RenameLifecycle>(&mut commands, entity, data.editor);
         }
 
         let fg = chrome.palette.popover_foreground;

@@ -7,12 +7,14 @@
 //! and `MenuTokens` resources via [`PopupChrome`], so changing the
 //! palette in the app re-tints every popup the same frame.
 
+use std::marker::PhantomData;
+use std::ops::DerefMut;
+
+use bevy::ecs::component::Mutable;
 use bevy::picking::events::{Out, Over};
 use bevy::prelude::*;
 
-use crate::lsp_ui::state::{
-    CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, RenameLifecycle, SignatureLifecycle,
-};
+use crate::lsp_ui::lifecycle::PopupLifecycleData;
 
 use crate::ui_kit::PopupChrome;
 
@@ -27,28 +29,21 @@ pub struct PopupObserversAttached;
 
 /// Reverse handle inserted on a popup chrome entity so the chrome's
 /// `Pointer<Over>` / `Pointer<Out>` observers can locate the editor whose
-/// lifecycle to mutate. One concrete type per popup kind because the
-/// observer queries must name a concrete Component.
-macro_rules! popup_backref {
-    ($backref:ident) => {
-        #[derive(Component, Debug)]
-        pub struct $backref {
-            pub editor: Entity,
-        }
-
-        impl $backref {
-            pub fn from_editor(editor: Entity) -> Self {
-                Self { editor }
-            }
-        }
-    };
+/// lifecycle `L` to mutate.
+#[derive(Component, Debug)]
+pub struct PopupBackref<L> {
+    pub editor: Entity,
+    _marker: PhantomData<fn() -> L>,
 }
 
-popup_backref!(HoverPopupBackref);
-popup_backref!(CompletionPopupBackref);
-popup_backref!(SignaturePopupBackref);
-popup_backref!(CodeActionsPopupBackref);
-popup_backref!(RenamePopupBackref);
+impl<L> PopupBackref<L> {
+    pub fn from_editor(editor: Entity) -> Self {
+        Self {
+            editor,
+            _marker: PhantomData,
+        }
+    }
+}
 
 /// Standard query shape every popup renderer in this module uses to
 /// fetch its tracked popup entities. Parameterized by the popup-data
@@ -139,68 +134,45 @@ pub fn clear_children(commands: &mut Commands, children: Option<&Children>) {
     }
 }
 
-/// Attach the per-kind `Pointer<Over>` / `Pointer<Out>` observers to
-/// the popup chrome entity. Each kind has its own attacher because the
-/// backref Component and Lifecycle Component types differ — Bevy
-/// observers must name concrete `Query` types, so a generic helper
-/// would need erased type witnesses we don't want to maintain.
+/// Attach `Pointer<Over>` / `Pointer<Out>` observers to a popup chrome entity
+/// for the lifecycle component `L`.
 ///
 /// Idempotent via [`PopupObserversAttached`] — the first call inserts
-/// the marker and the renderer skips re-attaching on later frames.
+/// the marker and callers skip re-attaching on later frames.
 ///
 /// `Over` cancels any pending dismiss-grace timer in addition to
 /// flipping `pointer_in_popup`, which is what keeps the popup visible
 /// when the cursor crosses from the editor onto the chrome.
-macro_rules! popup_pointer_attacher {
-    ($fn_name:ident, $backref:ty, $lifecycle:ty) => {
-        pub fn $fn_name(commands: &mut Commands, popup: Entity, editor: Entity) {
-            commands
-                .entity(popup)
-                .insert(PopupObserversAttached)
-                .insert(<$backref>::from_editor(editor))
-                .observe(
-                    |trigger: On<Pointer<Over>>,
-                     backrefs: Query<&$backref>,
-                     mut lifecycles: Query<&mut $lifecycle>| {
-                        let Ok(backref) = backrefs.get(trigger.entity) else {
-                            return;
-                        };
-                        if let Ok(mut lc) = lifecycles.get_mut(backref.editor) {
-                            lc.pointer_in_popup = true;
-                            lc.dismiss_after = None;
-                        }
-                    },
-                )
-                .observe(
-                    |trigger: On<Pointer<Out>>,
-                     backrefs: Query<&$backref>,
-                     mut lifecycles: Query<&mut $lifecycle>| {
-                        let Ok(backref) = backrefs.get(trigger.entity) else {
-                            return;
-                        };
-                        if let Ok(mut lc) = lifecycles.get_mut(backref.editor) {
-                            lc.pointer_in_popup = false;
-                        }
-                    },
-                );
-        }
-    };
+pub fn attach_popup_observers<L>(commands: &mut Commands, popup: Entity, editor: Entity)
+where
+    L: DerefMut<Target = PopupLifecycleData> + Component<Mutability = Mutable>,
+{
+    commands
+        .entity(popup)
+        .insert((PopupObserversAttached, PopupBackref::<L>::from_editor(editor)))
+        .observe(
+            |trigger: On<Pointer<Over>>,
+             backrefs: Query<&PopupBackref<L>>,
+             mut lifecycles: Query<&mut L>| {
+                let Ok(backref) = backrefs.get(trigger.entity) else {
+                    return;
+                };
+                if let Ok(mut lifecycle) = lifecycles.get_mut(backref.editor) {
+                    lifecycle.pointer_in_popup = true;
+                    lifecycle.dismiss_after = None;
+                }
+            },
+        )
+        .observe(
+            |trigger: On<Pointer<Out>>,
+             backrefs: Query<&PopupBackref<L>>,
+             mut lifecycles: Query<&mut L>| {
+                let Ok(backref) = backrefs.get(trigger.entity) else {
+                    return;
+                };
+                if let Ok(mut lifecycle) = lifecycles.get_mut(backref.editor) {
+                    lifecycle.pointer_in_popup = false;
+                }
+            },
+        );
 }
-
-popup_pointer_attacher!(attach_hover_observers, HoverPopupBackref, HoverLifecycle);
-popup_pointer_attacher!(
-    attach_completion_observers,
-    CompletionPopupBackref,
-    CompletionLifecycle
-);
-popup_pointer_attacher!(
-    attach_signature_observers,
-    SignaturePopupBackref,
-    SignatureLifecycle
-);
-popup_pointer_attacher!(
-    attach_code_actions_observers,
-    CodeActionsPopupBackref,
-    CodeActionsLifecycle
-);
-popup_pointer_attacher!(attach_rename_observers, RenamePopupBackref, RenameLifecycle);

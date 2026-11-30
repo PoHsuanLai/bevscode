@@ -124,7 +124,7 @@ impl PopupLifecycleData {
 /// like `lc.new_request()` / `lc.popup_entity = …` rather than
 /// `lc.0.new_request()`.
 ///
-/// The peer `*PopupBackref` chrome marker lives in
+/// The peer `PopupBackref<L>` chrome marker lives in
 /// `lsp_ui_tempera::chrome` — it's a renderer concern (it tags the
 /// rendered chrome entity), so a different renderer can mutate these
 /// lifecycles without inheriting tempera's chrome types.
