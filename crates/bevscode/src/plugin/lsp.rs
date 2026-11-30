@@ -18,12 +18,13 @@ use crate::lsp_ui::sync::{
     sync_inlay_hints, sync_rename_input, sync_signature_help_popup,
 };
 use crate::lsp_ui::systems::{
-    cleanup_lsp_timeouts, clear_stale_diagnostics_on_edit, on_lsp_code_actions, on_lsp_completion,
-    on_lsp_definition, on_lsp_diagnostics, on_lsp_document_highlights, on_lsp_format, on_lsp_hover,
-    on_lsp_initialized, on_lsp_inlay_hints, on_lsp_prepare_rename, on_lsp_references,
-    on_lsp_rename, on_lsp_resolved_completion, on_lsp_server_crashed, on_lsp_shutdown_ack,
-    on_lsp_signature_help, request_document_highlights, request_inlay_hints, sync_lsp_document,
-    MultipleLocationsEvent, NavigateToFileEvent, WorkspaceEditEvent,
+    clear_stale_diagnostics_on_edit, on_lsp_code_actions, on_lsp_completion, on_lsp_definition,
+    on_lsp_diagnostics, on_lsp_document_highlights, on_lsp_format, on_lsp_hover,
+    on_lsp_init_failed, on_lsp_initialized, on_lsp_inlay_hints, on_lsp_prepare_rename,
+    on_lsp_references, on_lsp_rename, on_lsp_request_failed, on_lsp_resolved_completion,
+    on_lsp_server_crashed, on_lsp_shutdown_ack, on_lsp_signature_help,
+    request_document_highlights, request_inlay_hints, sync_lsp_document, MultipleLocationsEvent,
+    NavigateToFileEvent, WorkspaceEditEvent,
 };
 use crate::settings::LspConfig;
 use crate::types::CodeEditor;
@@ -64,54 +65,45 @@ impl Plugin for LspPlugin {
             (
                 crate::lsp_ui::session::init_lsp_components_on_session,
                 crate::lsp_ui::session::sync_capabilities_from_service,
-            ),
-        );
-        app.add_systems(
-            Update,
-            (
-                crate::lsp_ui::fanout::fanout_initialized,
-                crate::lsp_ui::fanout::fanout_crashed,
-                crate::lsp_ui::fanout::fanout_diagnostics,
-                crate::lsp_ui::fanout::fanout_semantic_refresh,
-                crate::lsp_ui::fanout::fanout_inlay_refresh,
-                crate::lsp_ui::fanout::fanout_diagnostics_refresh,
             )
-                .before(on_lsp_initialized),
+                .after(bevy_lsp::LspSystems::DrainResponses),
         );
-        app.add_systems(
-            Update,
-            clear_stale_diagnostics_on_edit.before(on_lsp_diagnostics),
-        );
+        app.add_observer(on_lsp_initialized)
+            .add_observer(on_lsp_init_failed)
+            .add_observer(on_lsp_request_failed)
+            .add_observer(on_lsp_completion)
+            .add_observer(on_lsp_resolved_completion)
+            .add_observer(on_lsp_hover)
+            .add_observer(on_lsp_definition)
+            .add_observer(on_lsp_references)
+            .add_observer(on_lsp_format)
+            .add_observer(on_lsp_signature_help)
+            .add_observer(on_lsp_code_actions)
+            .add_observer(on_lsp_inlay_hints)
+            .add_observer(on_lsp_document_highlights)
+            .add_observer(on_lsp_prepare_rename)
+            .add_observer(on_lsp_rename)
+            .add_observer(on_lsp_shutdown_ack)
+            .add_observer(on_lsp_server_crashed);
+
         app.add_systems(
             Update,
             (
-                on_lsp_initialized,
+                clear_stale_diagnostics_on_edit,
                 on_lsp_diagnostics,
-                on_lsp_completion,
-                on_lsp_resolved_completion,
-                on_lsp_hover,
-                on_lsp_definition,
-                on_lsp_references,
-                on_lsp_format,
-                on_lsp_signature_help,
-                on_lsp_code_actions,
-                on_lsp_inlay_hints,
-            ),
+            )
+                .chain()
+                .after(bevy_lsp::LspSystems::DrainResponses),
         );
         app.add_systems(
             Update,
             (
-                on_lsp_document_highlights,
-                on_lsp_prepare_rename,
-                on_lsp_rename,
-                on_lsp_shutdown_ack,
-                on_lsp_server_crashed,
                 sync_lsp_document,
                 request_inlay_hints,
                 request_document_highlights,
-                cleanup_lsp_timeouts,
                 tick_lsp_debounce_timers,
-            ),
+            )
+                .before(bevy_lsp::LspSystems::FlushDocumentChanges),
         );
 
         app.add_systems(

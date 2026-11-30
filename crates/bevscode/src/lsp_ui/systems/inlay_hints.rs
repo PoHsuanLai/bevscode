@@ -34,18 +34,17 @@ type RequestInlayHintsQuery<'w, 's> = Query<
 >;
 
 pub fn on_lsp_inlay_hints(
-    mut events: MessageReader<LspInlayHintsResponse>,
+    trigger: On<LspInlayHintsResponse>,
     mut q: Query<&mut LspInlayHints, With<CodeEditor>>,
 ) {
-    for ev in events.read() {
-        let Ok(mut hint_state) = q.get_mut(ev.entity) else {
-            continue;
-        };
-        #[cfg(debug_assertions)]
-        debug!("[LSP] InlayHints: {} hint(s)", ev.hints.len());
-        hint_state.hints = ev.hints.clone();
-        hint_state.needs_refresh = false;
-    }
+    let ev = trigger.event();
+    let Ok(mut hint_state) = q.get_mut(ev.entity) else {
+        return;
+    };
+    #[cfg(debug_assertions)]
+    debug!("[LSP] InlayHints: {} hint(s)", ev.hints.len());
+    hint_state.hints = ev.hints.clone();
+    hint_state.needs_refresh = false;
 }
 
 /// System to request inlay hints for visible range

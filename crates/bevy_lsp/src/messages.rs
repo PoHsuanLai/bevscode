@@ -1,59 +1,17 @@
 //! LSP message types — full LSP 3.17 spec coverage.
 //!
-//! [`LspMessage`] / [`LspResponse`] flow over the async transport channel.
-//! The `Lsp*Response` Bevy `Message` types mirror each variant onto the ECS
-//! message bus, tagged with the originating [`Entity`].
+//! - Outbound requests flow through the buffered [`LspRequest`] `Message`
+//!   channel into [`crate::LspClient`].
+//! - High-frequency / stream server feeds (`Diagnostics`, `LogMessage`,
+//!   `ShowMessage`, `Progress`, `Telemetry`, `LogTrace`) are emitted as buffered
+//!   Bevy `Message`s.
+//! - Targeted request replies, lifecycle notifications (`Initialized`,
+//!   `InitFailed`, `Crashed`, `ShutdownAck`, `RequestFailed`), and inbound
+//!   server-to-client requests are fired as Bevy `EntityEvent`s (`On<E>`).
 
 use bevy_ecs::prelude::*;
 use lsp_types::*;
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RequestType {
-    Initialize,
-    Completion,
-    CompletionItemResolve,
-    Hover,
-    GotoDeclaration,
-    GotoDefinition,
-    GotoTypeDefinition,
-    GotoImplementation,
-    References,
-    Format,
-    RangeFormatting,
-    OnTypeFormatting,
-    SignatureHelp,
-    CodeAction,
-    CodeActionResolve,
-    InlayHint,
-    InlayHintResolve,
-    DocumentHighlight,
-    DocumentSymbol,
-    WorkspaceSymbol,
-    WorkspaceSymbolResolve,
-    FoldingRange,
-    SelectionRange,
-    DocumentLink,
-    DocumentLinkResolve,
-    DocumentColor,
-    ColorPresentation,
-    LinkedEditingRange,
-    Moniker,
-    PrepareRename,
-    Rename,
-    PrepareCallHierarchy,
-    CallHierarchyIncomingCalls,
-    CallHierarchyOutgoingCalls,
-    PrepareTypeHierarchy,
-    TypeHierarchySupertypes,
-    TypeHierarchySubtypes,
-    SemanticTokensFull,
-    SemanticTokensFullDelta,
-    SemanticTokensRange,
-    DocumentDiagnostic,
-    WorkspaceDiagnostic,
-    Shutdown,
-}
 
 /// Outgoing message to the language server. Variants with `id` echo it back
 /// on their response; variants without are fire-and-forget notifications.
@@ -63,8 +21,6 @@ pub enum LspMessage {
         root_uri: Url,
         capabilities: Box<ClientCapabilities>,
     },
-
-    Initialized,
 
     CancelRequest {
         id: u64,
@@ -460,372 +416,6 @@ impl LspMessage {
     }
 }
 
-/// Incoming message from the language server. `*Requested` variants carry
-/// `request_id` and require a matching `LspMessage::Respond*` reply.
-#[derive(Debug, Clone)]
-pub enum LspResponse {
-    Initialized {
-        capabilities: Box<ServerCapabilities>,
-    },
-
-    Diagnostics {
-        uri: Url,
-        /// `None` if the server omitted it (older spec). Stale versions should be discarded.
-        version: Option<i32>,
-        diagnostics: Vec<Diagnostic>,
-    },
-
-    LogMessage {
-        typ: MessageType,
-        message: String,
-    },
-
-    ShowMessage {
-        typ: MessageType,
-        message: String,
-    },
-
-    Progress {
-        token: ProgressToken,
-        value: ProgressParamsValue,
-    },
-
-    Telemetry {
-        data: serde_json::Value,
-    },
-
-    LogTrace {
-        message: String,
-        verbose: Option<String>,
-    },
-
-    ConfigurationRequested {
-        request_id: u64,
-        items: Vec<ConfigurationItem>,
-    },
-
-    ApplyEditRequested {
-        request_id: u64,
-        label: Option<String>,
-        edit: WorkspaceEdit,
-    },
-
-    ShowMessageRequestRequested {
-        request_id: u64,
-        typ: MessageType,
-        message: String,
-        actions: Option<Vec<MessageActionItem>>,
-    },
-
-    ShowDocumentRequested {
-        request_id: u64,
-        uri: Url,
-        external: Option<bool>,
-        take_focus: Option<bool>,
-        selection: Option<Range>,
-    },
-
-    WorkDoneProgressCreateRequested {
-        request_id: u64,
-        token: ProgressToken,
-    },
-
-    RegisterCapabilityRequested {
-        request_id: u64,
-        registrations: Vec<Registration>,
-    },
-
-    UnregisterCapabilityRequested {
-        request_id: u64,
-        unregistrations: Vec<Unregistration>,
-    },
-
-    WorkspaceFoldersRequested {
-        request_id: u64,
-    },
-
-    SemanticTokensRefreshRequested,
-    InlayHintRefreshRequested,
-    CodeLensRefreshRequested,
-    DiagnosticsRefreshRequested,
-
-    Completion {
-        id: u64,
-        items: Vec<CompletionItem>,
-        is_incomplete: bool,
-    },
-
-    ResolvedCompletionItem {
-        id: u64,
-        item: Box<CompletionItem>,
-    },
-
-    Hover {
-        id: u64,
-        content: String,
-        kind: MarkupKind,
-        range: Option<Range>,
-    },
-
-    SignatureHelp {
-        id: u64,
-        signatures: Vec<SignatureInformation>,
-        active_signature: Option<u32>,
-        active_parameter: Option<u32>,
-    },
-
-    Declaration {
-        id: u64,
-        locations: Vec<Location>,
-    },
-
-    Definition {
-        id: u64,
-        locations: Vec<Location>,
-    },
-
-    TypeDefinition {
-        id: u64,
-        locations: Vec<Location>,
-    },
-
-    Implementation {
-        id: u64,
-        locations: Vec<Location>,
-    },
-
-    References {
-        id: u64,
-        locations: Vec<Location>,
-    },
-
-    DocumentHighlights {
-        id: u64,
-        highlights: Vec<DocumentHighlight>,
-    },
-
-    DocumentSymbols {
-        id: u64,
-        flat: Vec<SymbolInformation>,
-        nested: Vec<DocumentSymbol>,
-    },
-
-    WorkspaceSymbols {
-        id: u64,
-        symbols: Vec<WorkspaceSymbolResponseItem>,
-    },
-
-    ResolvedWorkspaceSymbol {
-        id: u64,
-        symbol: WorkspaceSymbol,
-    },
-
-    FoldingRanges {
-        id: u64,
-        ranges: Vec<FoldingRange>,
-    },
-
-    SelectionRanges {
-        id: u64,
-        ranges: Vec<SelectionRange>,
-    },
-
-    CodeActions {
-        id: u64,
-        actions: Vec<CodeActionOrCommand>,
-    },
-
-    ResolvedCodeAction {
-        id: u64,
-        action: Box<CodeAction>,
-    },
-
-    Format {
-        id: u64,
-        edits: Vec<TextEdit>,
-    },
-
-    RangeFormatting {
-        id: u64,
-        edits: Vec<TextEdit>,
-    },
-
-    OnTypeFormatting {
-        id: u64,
-        edits: Vec<TextEdit>,
-    },
-
-    WillSaveWaitUntil {
-        id: u64,
-        edits: Vec<TextEdit>,
-    },
-
-    InlayHints {
-        id: u64,
-        hints: Vec<InlayHint>,
-    },
-
-    ResolvedInlayHint {
-        id: u64,
-        hint: InlayHint,
-    },
-
-    DocumentLinks {
-        id: u64,
-        links: Vec<DocumentLink>,
-    },
-
-    ResolvedDocumentLink {
-        id: u64,
-        link: DocumentLink,
-    },
-
-    DocumentColors {
-        id: u64,
-        colors: Vec<ColorInformation>,
-    },
-
-    ColorPresentations {
-        id: u64,
-        presentations: Vec<ColorPresentation>,
-    },
-
-    LinkedEditingRanges {
-        id: u64,
-        ranges: Option<LinkedEditingRanges>,
-    },
-
-    Monikers {
-        id: u64,
-        monikers: Vec<Moniker>,
-    },
-
-    PrepareRename {
-        id: u64,
-        range: Range,
-        placeholder: Option<String>,
-    },
-
-    Rename {
-        id: u64,
-        edit: WorkspaceEdit,
-    },
-
-    PrepareCallHierarchy {
-        id: u64,
-        items: Vec<CallHierarchyItem>,
-    },
-
-    CallHierarchyIncomingCalls {
-        id: u64,
-        calls: Vec<CallHierarchyIncomingCall>,
-    },
-
-    CallHierarchyOutgoingCalls {
-        id: u64,
-        calls: Vec<CallHierarchyOutgoingCall>,
-    },
-
-    PrepareTypeHierarchy {
-        id: u64,
-        items: Vec<TypeHierarchyItem>,
-    },
-
-    TypeHierarchySupertypes {
-        id: u64,
-        items: Vec<TypeHierarchyItem>,
-    },
-
-    TypeHierarchySubtypes {
-        id: u64,
-        items: Vec<TypeHierarchyItem>,
-    },
-
-    SemanticTokens {
-        id: u64,
-        result: SemanticTokensResult,
-    },
-
-    SemanticTokensDelta {
-        id: u64,
-        result: SemanticTokensFullDeltaResult,
-    },
-
-    SemanticTokensRange {
-        id: u64,
-        result: SemanticTokensRangeResult,
-    },
-
-    DocumentDiagnostic {
-        id: u64,
-        report: DocumentDiagnosticReportResult,
-    },
-
-    WorkspaceDiagnostic {
-        id: u64,
-        report: WorkspaceDiagnosticReportResult,
-    },
-
-    ShutdownAck {
-        id: u64,
-    },
-
-    Crashed,
-}
-
-impl LspResponse {
-    /// Returns the request ID for request/response pairs, `None` for
-    /// server-initiated notifications.
-    pub fn response_id(&self) -> Option<u64> {
-        match self {
-            Self::Completion { id, .. }
-            | Self::ResolvedCompletionItem { id, .. }
-            | Self::Hover { id, .. }
-            | Self::SignatureHelp { id, .. }
-            | Self::Declaration { id, .. }
-            | Self::Definition { id, .. }
-            | Self::TypeDefinition { id, .. }
-            | Self::Implementation { id, .. }
-            | Self::References { id, .. }
-            | Self::DocumentHighlights { id, .. }
-            | Self::DocumentSymbols { id, .. }
-            | Self::WorkspaceSymbols { id, .. }
-            | Self::ResolvedWorkspaceSymbol { id, .. }
-            | Self::FoldingRanges { id, .. }
-            | Self::SelectionRanges { id, .. }
-            | Self::CodeActions { id, .. }
-            | Self::ResolvedCodeAction { id, .. }
-            | Self::Format { id, .. }
-            | Self::RangeFormatting { id, .. }
-            | Self::OnTypeFormatting { id, .. }
-            | Self::WillSaveWaitUntil { id, .. }
-            | Self::InlayHints { id, .. }
-            | Self::ResolvedInlayHint { id, .. }
-            | Self::DocumentLinks { id, .. }
-            | Self::ResolvedDocumentLink { id, .. }
-            | Self::DocumentColors { id, .. }
-            | Self::ColorPresentations { id, .. }
-            | Self::LinkedEditingRanges { id, .. }
-            | Self::Monikers { id, .. }
-            | Self::PrepareRename { id, .. }
-            | Self::Rename { id, .. }
-            | Self::PrepareCallHierarchy { id, .. }
-            | Self::CallHierarchyIncomingCalls { id, .. }
-            | Self::CallHierarchyOutgoingCalls { id, .. }
-            | Self::PrepareTypeHierarchy { id, .. }
-            | Self::TypeHierarchySupertypes { id, .. }
-            | Self::TypeHierarchySubtypes { id, .. }
-            | Self::SemanticTokens { id, .. }
-            | Self::SemanticTokensDelta { id, .. }
-            | Self::SemanticTokensRange { id, .. }
-            | Self::DocumentDiagnostic { id, .. }
-            | Self::WorkspaceDiagnostic { id, .. }
-            | Self::ShutdownAck { id, .. } => Some(*id),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CodeActionOrCommand {
@@ -840,19 +430,19 @@ pub enum WorkspaceSymbolResponseItem {
     Information(SymbolInformation),
 }
 
-#[derive(Message, EntityEvent, Clone, Debug)]
+#[derive(Message, Clone, Debug)]
 pub struct LspRequest {
     /// Entity carrying the [`crate::LspClient`] that should handle this
     /// request.
     pub entity: Entity,
     /// If set and the target entity has [`crate::LspRequestOrigins`],
-    /// responses for this request will be stamped with `origin` instead
+    /// responses for this request will be targeted at `origin` instead
     /// of `entity`.
     pub origin: Option<Entity>,
     pub msg: LspMessage,
 }
 
-macro_rules! lsp_msg {
+macro_rules! lsp_stream_messages {
     ($($name:ident { $($field:ident : $ty:ty),* $(,)? }),* $(,)?) => {
         $(
             #[derive(Message, Clone, Debug)]
@@ -864,91 +454,419 @@ macro_rules! lsp_msg {
     };
 }
 
-lsp_msg! {
-    LspServerInitialized { capabilities: ServerCapabilities },
+lsp_stream_messages! {
     LspDiagnosticsUpdated { uri: Url, version: Option<i32>, diagnostics: Vec<Diagnostic> },
     LspLogMessage { typ: MessageType, message: String },
     LspShowMessage { typ: MessageType, message: String },
     LspProgress { token: ProgressToken, value: ProgressParamsValue },
     LspTelemetry { data: serde_json::Value },
     LspLogTrace { message: String, verbose: Option<String> },
+}
 
-    LspConfigurationRequested { request_id: u64, items: Vec<ConfigurationItem> },
-    LspApplyEditRequested { request_id: u64, label: Option<String>, edit: WorkspaceEdit },
-    LspShowMessageRequestRequested {
-        request_id: u64,
-        typ: MessageType,
-        message: String,
-        actions: Option<Vec<MessageActionItem>>,
-    },
-    LspShowDocumentRequested {
-        request_id: u64,
-        uri: Url,
-        external: Option<bool>,
-        take_focus: Option<bool>,
-        selection: Option<Range>,
-    },
-    LspWorkDoneProgressCreateRequested { request_id: u64, token: ProgressToken },
-    LspRegisterCapabilityRequested { request_id: u64, registrations: Vec<Registration> },
-    LspUnregisterCapabilityRequested { request_id: u64, unregistrations: Vec<Unregistration> },
-    LspWorkspaceFoldersRequested { request_id: u64 },
+#[derive(EntityEvent, Clone, Debug)]
+pub struct LspServerInitialized {
+    pub entity: Entity,
+    pub capabilities: ServerCapabilities,
+}
 
-    LspSemanticTokensRefreshRequested {},
-    LspInlayHintRefreshRequested {},
-    LspCodeLensRefreshRequested {},
-    LspDiagnosticsRefreshRequested {},
+#[derive(EntityEvent, Clone, Debug)]
+pub struct LspServerInitFailed {
+    pub entity: Entity,
+    pub message: String,
+}
 
-    LspCompletionResponse { id: u64, items: Vec<CompletionItem>, is_incomplete: bool },
-    LspResolvedCompletionItem { id: u64, item: CompletionItem },
-    LspHoverResponse { id: u64, content: String, kind: MarkupKind, range: Option<Range> },
-    LspSignatureHelpResponse {
-        id: u64,
-        signatures: Vec<SignatureInformation>,
-        active_signature: Option<u32>,
-        active_parameter: Option<u32>,
-    },
-    LspDeclarationResponse { id: u64, locations: Vec<Location> },
-    LspDefinitionResponse { id: u64, locations: Vec<Location> },
-    LspTypeDefinitionResponse { id: u64, locations: Vec<Location> },
-    LspImplementationResponse { id: u64, locations: Vec<Location> },
-    LspReferencesResponse { id: u64, locations: Vec<Location> },
-    LspDocumentHighlightsResponse { id: u64, highlights: Vec<DocumentHighlight> },
-    LspDocumentSymbolsResponse {
-        id: u64,
-        flat: Vec<SymbolInformation>,
-        nested: Vec<DocumentSymbol>,
-    },
-    LspWorkspaceSymbolsResponse { id: u64, symbols: Vec<WorkspaceSymbolResponseItem> },
-    LspResolvedWorkspaceSymbol { id: u64, symbol: WorkspaceSymbol },
-    LspFoldingRangesResponse { id: u64, ranges: Vec<FoldingRange> },
-    LspSelectionRangesResponse { id: u64, ranges: Vec<SelectionRange> },
-    LspCodeActionsResponse { id: u64, actions: Vec<CodeActionOrCommand> },
-    LspResolvedCodeAction { id: u64, action: CodeAction },
-    LspFormatResponse { id: u64, edits: Vec<TextEdit> },
-    LspRangeFormattingResponse { id: u64, edits: Vec<TextEdit> },
-    LspOnTypeFormattingResponse { id: u64, edits: Vec<TextEdit> },
-    LspWillSaveWaitUntilResponse { id: u64, edits: Vec<TextEdit> },
-    LspInlayHintsResponse { id: u64, hints: Vec<InlayHint> },
-    LspResolvedInlayHint { id: u64, hint: InlayHint },
-    LspDocumentLinksResponse { id: u64, links: Vec<DocumentLink> },
-    LspResolvedDocumentLink { id: u64, link: DocumentLink },
-    LspDocumentColorsResponse { id: u64, colors: Vec<ColorInformation> },
-    LspColorPresentationsResponse { id: u64, presentations: Vec<ColorPresentation> },
-    LspLinkedEditingRangesResponse { id: u64, ranges: Option<LinkedEditingRanges> },
-    LspMonikersResponse { id: u64, monikers: Vec<Moniker> },
-    LspPrepareRenameResponse { id: u64, range: Range, placeholder: Option<String> },
-    LspRenameResponse { id: u64, edit: WorkspaceEdit },
-    LspPrepareCallHierarchyResponse { id: u64, items: Vec<CallHierarchyItem> },
-    LspCallHierarchyIncomingCallsResponse { id: u64, calls: Vec<CallHierarchyIncomingCall> },
-    LspCallHierarchyOutgoingCallsResponse { id: u64, calls: Vec<CallHierarchyOutgoingCall> },
-    LspPrepareTypeHierarchyResponse { id: u64, items: Vec<TypeHierarchyItem> },
-    LspTypeHierarchySupertypesResponse { id: u64, items: Vec<TypeHierarchyItem> },
-    LspTypeHierarchySubtypesResponse { id: u64, items: Vec<TypeHierarchyItem> },
-    LspSemanticTokensResponse { id: u64, result: SemanticTokensResult },
-    LspSemanticTokensDeltaResponse { id: u64, result: SemanticTokensFullDeltaResult },
-    LspSemanticTokensRangeResponse { id: u64, result: SemanticTokensRangeResult },
-    LspDocumentDiagnosticResponse { id: u64, report: DocumentDiagnosticReportResult },
-    LspWorkspaceDiagnosticResponse { id: u64, report: WorkspaceDiagnosticReportResult },
-    LspShutdownAck { id: u64 },
-    LspServerCrashed {},
+macro_rules! define_lsp_entity_events {
+    (
+        broadcast {
+            $( $b_var:ident => $b_struct:ident { $( $b_field:ident : $b_ty:ty ),* $(,)? } ),* $(,)?
+        }
+        inbound {
+            $( $i_var:ident => $i_struct:ident { $( $i_field:ident : $i_ty:ty ),* $(,)? } ),* $(,)?
+        }
+        replies {
+            $( $r_var:ident => $r_struct:ident { id: u64 $(, $r_field:ident : $r_ty:ty )* $(,)? } ),* $(,)?
+        }
+    ) => {
+        $(
+            #[derive(EntityEvent, Clone, Debug)]
+            pub struct $b_struct {
+                pub entity: Entity,
+                $(pub $b_field: $b_ty,)*
+            }
+        )*
+
+        $(
+            #[derive(EntityEvent, Clone, Debug)]
+            pub struct $i_struct {
+                pub entity: Entity,
+                $(pub $i_field: $i_ty,)*
+            }
+        )*
+
+        $(
+            #[derive(EntityEvent, Clone, Debug)]
+            pub struct $r_struct {
+                pub entity: Entity,
+                pub id: u64,
+                $(pub $r_field: $r_ty,)*
+            }
+        )*
+
+        /// Incoming message from the language server over the internal transport channel.
+        #[derive(Debug, Clone)]
+        pub enum LspResponse {
+            Initialized {
+                capabilities: Box<ServerCapabilities>,
+            },
+            InitFailed {
+                message: String,
+            },
+            Diagnostics {
+                uri: Url,
+                version: Option<i32>,
+                diagnostics: Vec<Diagnostic>,
+            },
+            LogMessage {
+                typ: MessageType,
+                message: String,
+            },
+            ShowMessage {
+                typ: MessageType,
+                message: String,
+            },
+            Progress {
+                token: ProgressToken,
+                value: ProgressParamsValue,
+            },
+            Telemetry {
+                data: serde_json::Value,
+            },
+            LogTrace {
+                message: String,
+                verbose: Option<String>,
+            },
+            $(
+                $b_var {
+                    $($b_field: $b_ty,)*
+                },
+            )*
+            $(
+                $i_var {
+                    $($i_field: $i_ty,)*
+                },
+            )*
+            $(
+                $r_var {
+                    id: u64,
+                    $($r_field: $r_ty,)*
+                },
+            )*
+        }
+
+        impl LspResponse {
+            /// Returns the request ID for request/response pairs, `None` for
+            /// server-initiated notifications and inbound requests.
+            pub fn response_id(&self) -> Option<u64> {
+                match self {
+                    $(Self::$r_var { id, .. } => Some(*id),)*
+                    _ => None,
+                }
+            }
+
+            /// Triggers the corresponding `EntityEvent` on the resolved target
+            /// entity (and attached documents for broadcast events).
+            ///
+            /// Stream variants and `Initialized`/`InitFailed` are handled by
+            /// [`crate::plugin`] directly before calling this.
+            pub(crate) fn trigger_entity_event(
+                self,
+                service_entity: Entity,
+                attached: Option<&crate::document::LspAttachedDocuments>,
+                origins: Option<&mut crate::origins::LspRequestOrigins>,
+                commands: &mut Commands,
+            ) {
+                match self {
+                    $(
+                        Self::$b_var { $($b_field,)* } => {
+                            commands.trigger($b_struct {
+                                entity: service_entity,
+                                $($b_field: $b_field.clone(),)*
+                            });
+                            if let Some(attached) = attached {
+                                for doc_entity in attached.iter() {
+                                    commands.trigger($b_struct {
+                                        entity: doc_entity,
+                                        $($b_field: $b_field.clone(),)*
+                                    });
+                                }
+                            }
+                        }
+                    )*
+                    $(
+                        Self::$i_var { $($i_field,)* } => {
+                            commands.trigger($i_struct {
+                                entity: service_entity,
+                                $($i_field,)*
+                            });
+                        }
+                    )*
+                    $(
+                        Self::$r_var { id, $($r_field,)* } => {
+                            let target = origins
+                                .and_then(|o| o.resolve(id))
+                                .unwrap_or(service_entity);
+                            commands.trigger($r_struct {
+                                entity: target,
+                                id,
+                                $($r_field,)*
+                            });
+                        }
+                    )*
+                    Self::Initialized { .. }
+                    | Self::InitFailed { .. }
+                    | Self::Diagnostics { .. }
+                    | Self::LogMessage { .. }
+                    | Self::ShowMessage { .. }
+                    | Self::Progress { .. }
+                    | Self::Telemetry { .. }
+                    | Self::LogTrace { .. } => {}
+                }
+            }
+        }
+    };
+}
+
+define_lsp_entity_events! {
+    broadcast {
+        Crashed => LspServerCrashed {},
+        SemanticTokensRefreshRequested => LspSemanticTokensRefreshRequested {},
+        InlayHintRefreshRequested => LspInlayHintRefreshRequested {},
+        CodeLensRefreshRequested => LspCodeLensRefreshRequested {},
+        DiagnosticsRefreshRequested => LspDiagnosticsRefreshRequested {},
+    }
+    inbound {
+        ConfigurationRequested => LspConfigurationRequested {
+            request_id: u64,
+            items: Vec<ConfigurationItem>,
+        },
+        ApplyEditRequested => LspApplyEditRequested {
+            request_id: u64,
+            label: Option<String>,
+            edit: WorkspaceEdit,
+        },
+        ShowMessageRequestRequested => LspShowMessageRequestRequested {
+            request_id: u64,
+            typ: MessageType,
+            message: String,
+            actions: Option<Vec<MessageActionItem>>,
+        },
+        ShowDocumentRequested => LspShowDocumentRequested {
+            request_id: u64,
+            uri: Url,
+            external: Option<bool>,
+            take_focus: Option<bool>,
+            selection: Option<Range>,
+        },
+        WorkDoneProgressCreateRequested => LspWorkDoneProgressCreateRequested {
+            request_id: u64,
+            token: ProgressToken,
+        },
+        RegisterCapabilityRequested => LspRegisterCapabilityRequested {
+            request_id: u64,
+            registrations: Vec<Registration>,
+        },
+        UnregisterCapabilityRequested => LspUnregisterCapabilityRequested {
+            request_id: u64,
+            unregistrations: Vec<Unregistration>,
+        },
+        WorkspaceFoldersRequested => LspWorkspaceFoldersRequested {
+            request_id: u64,
+        },
+    }
+    replies {
+        Completion => LspCompletionResponse {
+            id: u64,
+            items: Vec<CompletionItem>,
+            is_incomplete: bool,
+        },
+        ResolvedCompletionItem => LspResolvedCompletionItem {
+            id: u64,
+            item: CompletionItem,
+        },
+        Hover => LspHoverResponse {
+            id: u64,
+            content: String,
+            kind: MarkupKind,
+            range: Option<Range>,
+        },
+        SignatureHelp => LspSignatureHelpResponse {
+            id: u64,
+            signatures: Vec<SignatureInformation>,
+            active_signature: Option<u32>,
+            active_parameter: Option<u32>,
+        },
+        Declaration => LspDeclarationResponse {
+            id: u64,
+            locations: Vec<Location>,
+        },
+        Definition => LspDefinitionResponse {
+            id: u64,
+            locations: Vec<Location>,
+        },
+        TypeDefinition => LspTypeDefinitionResponse {
+            id: u64,
+            locations: Vec<Location>,
+        },
+        Implementation => LspImplementationResponse {
+            id: u64,
+            locations: Vec<Location>,
+        },
+        References => LspReferencesResponse {
+            id: u64,
+            locations: Vec<Location>,
+        },
+        DocumentHighlights => LspDocumentHighlightsResponse {
+            id: u64,
+            highlights: Vec<DocumentHighlight>,
+        },
+        DocumentSymbols => LspDocumentSymbolsResponse {
+            id: u64,
+            flat: Vec<SymbolInformation>,
+            nested: Vec<DocumentSymbol>,
+        },
+        WorkspaceSymbols => LspWorkspaceSymbolsResponse {
+            id: u64,
+            symbols: Vec<WorkspaceSymbolResponseItem>,
+        },
+        ResolvedWorkspaceSymbol => LspResolvedWorkspaceSymbol {
+            id: u64,
+            symbol: WorkspaceSymbol,
+        },
+        FoldingRanges => LspFoldingRangesResponse {
+            id: u64,
+            ranges: Vec<FoldingRange>,
+        },
+        SelectionRanges => LspSelectionRangesResponse {
+            id: u64,
+            ranges: Vec<SelectionRange>,
+        },
+        CodeActions => LspCodeActionsResponse {
+            id: u64,
+            actions: Vec<CodeActionOrCommand>,
+        },
+        ResolvedCodeAction => LspResolvedCodeAction {
+            id: u64,
+            action: CodeAction,
+        },
+        Format => LspFormatResponse {
+            id: u64,
+            edits: Vec<TextEdit>,
+        },
+        RangeFormatting => LspRangeFormattingResponse {
+            id: u64,
+            edits: Vec<TextEdit>,
+        },
+        OnTypeFormatting => LspOnTypeFormattingResponse {
+            id: u64,
+            edits: Vec<TextEdit>,
+        },
+        WillSaveWaitUntil => LspWillSaveWaitUntilResponse {
+            id: u64,
+            edits: Vec<TextEdit>,
+        },
+        InlayHints => LspInlayHintsResponse {
+            id: u64,
+            hints: Vec<InlayHint>,
+        },
+        ResolvedInlayHint => LspResolvedInlayHint {
+            id: u64,
+            hint: InlayHint,
+        },
+        DocumentLinks => LspDocumentLinksResponse {
+            id: u64,
+            links: Vec<DocumentLink>,
+        },
+        ResolvedDocumentLink => LspResolvedDocumentLink {
+            id: u64,
+            link: DocumentLink,
+        },
+        DocumentColors => LspDocumentColorsResponse {
+            id: u64,
+            colors: Vec<ColorInformation>,
+        },
+        ColorPresentations => LspColorPresentationsResponse {
+            id: u64,
+            presentations: Vec<ColorPresentation>,
+        },
+        LinkedEditingRanges => LspLinkedEditingRangesResponse {
+            id: u64,
+            ranges: Option<LinkedEditingRanges>,
+        },
+        Monikers => LspMonikersResponse {
+            id: u64,
+            monikers: Vec<Moniker>,
+        },
+        PrepareRename => LspPrepareRenameResponse {
+            id: u64,
+            range: Option<Range>,
+            placeholder: Option<String>,
+        },
+        Rename => LspRenameResponse {
+            id: u64,
+            edit: Option<WorkspaceEdit>,
+        },
+        PrepareCallHierarchy => LspPrepareCallHierarchyResponse {
+            id: u64,
+            items: Vec<CallHierarchyItem>,
+        },
+        CallHierarchyIncomingCalls => LspCallHierarchyIncomingCallsResponse {
+            id: u64,
+            calls: Vec<CallHierarchyIncomingCall>,
+        },
+        CallHierarchyOutgoingCalls => LspCallHierarchyOutgoingCallsResponse {
+            id: u64,
+            calls: Vec<CallHierarchyOutgoingCall>,
+        },
+        PrepareTypeHierarchy => LspPrepareTypeHierarchyResponse {
+            id: u64,
+            items: Vec<TypeHierarchyItem>,
+        },
+        TypeHierarchySupertypes => LspTypeHierarchySupertypesResponse {
+            id: u64,
+            items: Vec<TypeHierarchyItem>,
+        },
+        TypeHierarchySubtypes => LspTypeHierarchySubtypesResponse {
+            id: u64,
+            items: Vec<TypeHierarchyItem>,
+        },
+        SemanticTokens => LspSemanticTokensResponse {
+            id: u64,
+            result: Option<SemanticTokensResult>,
+        },
+        SemanticTokensDelta => LspSemanticTokensDeltaResponse {
+            id: u64,
+            result: Option<SemanticTokensFullDeltaResult>,
+        },
+        SemanticTokensRange => LspSemanticTokensRangeResponse {
+            id: u64,
+            result: Option<SemanticTokensRangeResult>,
+        },
+        DocumentDiagnostic => LspDocumentDiagnosticResponse {
+            id: u64,
+            report: DocumentDiagnosticReportResult,
+        },
+        WorkspaceDiagnostic => LspWorkspaceDiagnosticResponse {
+            id: u64,
+            report: WorkspaceDiagnosticReportResult,
+        },
+        ShutdownAck => LspShutdownAck {
+            id: u64,
+        },
+        RequestFailed => LspRequestFailed {
+            id: u64,
+            method: &'static str,
+            code: Option<i32>,
+            message: String,
+        },
+    }
 }

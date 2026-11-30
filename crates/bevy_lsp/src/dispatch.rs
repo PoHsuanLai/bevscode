@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_lsp::ServerSocket;
 use lsp_types::notification::{
-    Cancel as CancelNotif, DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles,
+    DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles,
     DidChangeWorkspaceFolders, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
     Exit as ExitNotif, WillSaveTextDocument, WorkDoneProgressCancel,
 };
@@ -21,25 +21,42 @@ use lsp_types::request::{
 };
 use lsp_types::*;
 
-use crate::client::{emit, fire, fulfill_slot, spawn, text_pos, InboundReplySlots, Tx};
+use crate::client::{
+    emit, fire, fulfill_slot, spawn_request, text_pos, InboundReplySlots, InflightAborts, Tx,
+};
 use crate::messages::{CodeActionOrCommand, LspMessage, LspResponse, WorkspaceSymbolResponseItem};
 
 pub(crate) fn dispatch(
     server: &ServerSocket,
     tx: &Tx,
     slots: &Arc<InboundReplySlots>,
+    aborts: &InflightAborts,
     message: LspMessage,
 ) {
     use LspMessage as M;
-    match message {
-        M::Initialize { .. } | M::Initialized => {}
+    macro_rules! goto_req {
+        ($req:ty, $resp_var:ident, $uri:expr, $pos:expr, $id:expr) => {{
+            let id = $id;
+            let params = GotoDefinitionParams {
+                text_document_position_params: text_pos($uri, $pos),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            };
+            spawn_request::<$req>(server, tx, aborts, Some(id), params, move |result, tx| {
+                emit(
+                    tx,
+                    LspResponse::$resp_var {
+                        id,
+                        locations: flatten_goto(result),
+                    },
+                );
+            });
+        }};
+    }
 
-        M::CancelRequest { id } => fire::<CancelNotif>(
-            server,
-            CancelParams {
-                id: NumberOrString::Number(id as i32),
-            },
-        ),
+    match message {
+        M::Initialize { .. } | M::CancelRequest { .. } => {}
+
         M::WorkDoneProgressCancel { token } => {
             fire::<WorkDoneProgressCancel>(server, WorkDoneProgressCancelParams { token })
         }
@@ -96,15 +113,22 @@ pub(crate) fn dispatch(
                 text_document: TextDocumentIdentifier { uri },
                 reason,
             };
-            spawn::<WillSaveWaitUntil>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::WillSaveWaitUntil {
-                        id,
-                        edits: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<WillSaveWaitUntil>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::WillSaveWaitUntil {
+                            id,
+                            edits: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
 
         M::DidChangeConfiguration { settings } => {
@@ -117,85 +141,40 @@ pub(crate) fn dispatch(
             fire::<DidChangeWorkspaceFolders>(server, DidChangeWorkspaceFoldersParams { event })
         }
 
-        M::Completion { uri, position, id } => completion(server, tx, uri, position, id),
+        M::Completion { uri, position, id } => completion(server, tx, aborts, uri, position, id),
         M::ResolveCompletionItem { item, id } => {
-            spawn::<ResolveCompletionItem>(server, tx, *item, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::ResolvedCompletionItem {
-                        id,
-                        item: Box::new(result),
-                    },
-                )
-            })
+            spawn_request::<ResolveCompletionItem>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                *item,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::ResolvedCompletionItem { id, item: result },
+                    )
+                },
+            );
         }
-        M::Hover { uri, position, id } => hover(server, tx, uri, position, id),
-        M::SignatureHelp { uri, position, id } => signature_help(server, tx, uri, position, id),
+        M::Hover { uri, position, id } => hover(server, tx, aborts, uri, position, id),
+        M::SignatureHelp { uri, position, id } => {
+            signature_help(server, tx, aborts, uri, position, id)
+        }
 
         M::GotoDeclaration { uri, position, id } => {
-            let params = GotoDefinitionParams {
-                text_document_position_params: text_pos(uri, position),
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            };
-            spawn::<GotoDeclaration>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::Declaration {
-                        id,
-                        locations: flatten_goto(result),
-                    },
-                );
-            });
+            goto_req!(GotoDeclaration, Declaration, uri, position, id)
         }
         M::GotoDefinition { uri, position, id } => {
-            let params = GotoDefinitionParams {
-                text_document_position_params: text_pos(uri, position),
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            };
-            spawn::<GotoDefinition>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::Definition {
-                        id,
-                        locations: flatten_goto(result),
-                    },
-                );
-            });
+            goto_req!(GotoDefinition, Definition, uri, position, id)
         }
         M::GotoTypeDefinition { uri, position, id } => {
-            let params = GotoDefinitionParams {
-                text_document_position_params: text_pos(uri, position),
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            };
-            spawn::<GotoTypeDefinition>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::TypeDefinition {
-                        id,
-                        locations: flatten_goto(result),
-                    },
-                );
-            });
+            goto_req!(GotoTypeDefinition, TypeDefinition, uri, position, id)
         }
         M::GotoImplementation { uri, position, id } => {
-            let params = GotoDefinitionParams {
-                text_document_position_params: text_pos(uri, position),
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            };
-            spawn::<GotoImplementation>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::Implementation {
-                        id,
-                        locations: flatten_goto(result),
-                    },
-                );
-            });
+            goto_req!(GotoImplementation, Implementation, uri, position, id)
         }
+
         M::References { uri, position, id } => {
             let params = ReferenceParams {
                 text_document_position: text_pos(uri, position),
@@ -205,7 +184,7 @@ pub(crate) fn dispatch(
                     include_declaration: true,
                 },
             };
-            spawn::<References>(server, tx, params, move |result, tx| {
+            spawn_request::<References>(server, tx, aborts, Some(id), params, move |result, tx| {
                 emit(
                     tx,
                     LspResponse::References {
@@ -221,15 +200,22 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<DocumentHighlightRequest>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::DocumentHighlights {
-                        id,
-                        highlights: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<DocumentHighlightRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::DocumentHighlights {
+                            id,
+                            highlights: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::DocumentSymbol { uri, id } => {
             let params = DocumentSymbolParams {
@@ -237,14 +223,21 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<DocumentSymbolRequest>(server, tx, params, move |result, tx| {
-                let (flat, nested) = match result {
-                    Some(DocumentSymbolResponse::Flat(items)) => (items, Vec::new()),
-                    Some(DocumentSymbolResponse::Nested(items)) => (Vec::new(), items),
-                    None => (Vec::new(), Vec::new()),
-                };
-                emit(tx, LspResponse::DocumentSymbols { id, flat, nested });
-            });
+            spawn_request::<DocumentSymbolRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    let (flat, nested) = match result {
+                        Some(DocumentSymbolResponse::Flat(items)) => (items, Vec::new()),
+                        Some(DocumentSymbolResponse::Nested(items)) => (Vec::new(), items),
+                        None => (Vec::new(), Vec::new()),
+                    };
+                    emit(tx, LspResponse::DocumentSymbols { id, flat, nested });
+                },
+            );
         }
         M::WorkspaceSymbol { query, id } => {
             let params = WorkspaceSymbolParams {
@@ -252,28 +245,42 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<WorkspaceSymbolRequest>(server, tx, params, move |result, tx| {
-                let symbols = match result {
-                    Some(WorkspaceSymbolResponse::Flat(items)) => items
-                        .into_iter()
-                        .map(WorkspaceSymbolResponseItem::Information)
-                        .collect(),
-                    Some(WorkspaceSymbolResponse::Nested(items)) => items
-                        .into_iter()
-                        .map(WorkspaceSymbolResponseItem::Symbol)
-                        .collect(),
-                    None => Vec::new(),
-                };
-                emit(tx, LspResponse::WorkspaceSymbols { id, symbols });
-            });
+            spawn_request::<WorkspaceSymbolRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    let symbols = match result {
+                        Some(WorkspaceSymbolResponse::Flat(items)) => items
+                            .into_iter()
+                            .map(WorkspaceSymbolResponseItem::Information)
+                            .collect(),
+                        Some(WorkspaceSymbolResponse::Nested(items)) => items
+                            .into_iter()
+                            .map(WorkspaceSymbolResponseItem::Symbol)
+                            .collect(),
+                        None => Vec::new(),
+                    };
+                    emit(tx, LspResponse::WorkspaceSymbols { id, symbols });
+                },
+            );
         }
         M::WorkspaceSymbolResolve { symbol, id } => {
-            spawn::<WorkspaceSymbolResolve>(server, tx, symbol, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::ResolvedWorkspaceSymbol { id, symbol: result },
-                )
-            })
+            spawn_request::<WorkspaceSymbolResolve>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                symbol,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::ResolvedWorkspaceSymbol { id, symbol: result },
+                    )
+                },
+            );
         }
 
         M::FoldingRange { uri, id } => {
@@ -282,15 +289,22 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<FoldingRangeRequest>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::FoldingRanges {
-                        id,
-                        ranges: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<FoldingRangeRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::FoldingRanges {
+                            id,
+                            ranges: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::SelectionRange { uri, positions, id } => {
             let params = SelectionRangeParams {
@@ -299,15 +313,22 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<SelectionRangeRequest>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::SelectionRanges {
-                        id,
-                        ranges: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<SelectionRangeRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::SelectionRanges {
+                            id,
+                            ranges: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
 
         M::CodeAction {
@@ -315,17 +336,21 @@ pub(crate) fn dispatch(
             range,
             diagnostics,
             id,
-        } => code_action(server, tx, uri, range, diagnostics, id),
+        } => code_action(server, tx, aborts, uri, range, diagnostics, id),
         M::CodeActionResolve { action, id } => {
-            spawn::<CodeActionResolveRequest>(server, tx, *action, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::ResolvedCodeAction {
-                        id,
-                        action: Box::new(result),
-                    },
-                )
-            })
+            spawn_request::<CodeActionResolveRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                *action,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::ResolvedCodeAction { id, action: result },
+                    )
+                },
+            );
         }
         M::Format { uri, options, id } => {
             let params = DocumentFormattingParams {
@@ -333,7 +358,7 @@ pub(crate) fn dispatch(
                 options,
                 work_done_progress_params: Default::default(),
             };
-            spawn::<Formatting>(server, tx, params, move |result, tx| {
+            spawn_request::<Formatting>(server, tx, aborts, Some(id), params, move |result, tx| {
                 emit(
                     tx,
                     LspResponse::Format {
@@ -355,15 +380,22 @@ pub(crate) fn dispatch(
                 options,
                 work_done_progress_params: Default::default(),
             };
-            spawn::<RangeFormatting>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::RangeFormatting {
-                        id,
-                        edits: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<RangeFormatting>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::RangeFormatting {
+                            id,
+                            edits: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::OnTypeFormatting {
             uri,
@@ -377,17 +409,31 @@ pub(crate) fn dispatch(
                 ch,
                 options,
             };
-            spawn::<OnTypeFormatting>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::OnTypeFormatting {
-                        id,
-                        edits: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<OnTypeFormatting>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::OnTypeFormatting {
+                            id,
+                            edits: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
-        M::ExecuteCommand { command, arguments } => execute_command(server, tx, command, arguments),
+        M::ExecuteCommand { command, arguments } => {
+            let params = ExecuteCommandParams {
+                command,
+                arguments: arguments.unwrap_or_default(),
+                work_done_progress_params: Default::default(),
+            };
+            spawn_request::<ExecuteCommand>(server, tx, aborts, None, params, |_result, _tx| {});
+        }
 
         M::InlayHint { uri, range, id } => {
             let params = InlayHintParams {
@@ -395,20 +441,32 @@ pub(crate) fn dispatch(
                 range,
                 work_done_progress_params: Default::default(),
             };
-            spawn::<InlayHintRequest>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::InlayHints {
-                        id,
-                        hints: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<InlayHintRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::InlayHints {
+                            id,
+                            hints: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::InlayHintResolve { hint, id } => {
-            spawn::<InlayHintResolveRequest>(server, tx, hint, move |result, tx| {
-                emit(tx, LspResponse::ResolvedInlayHint { id, hint: result })
-            })
+            spawn_request::<InlayHintResolveRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                hint,
+                move |result, tx| emit(tx, LspResponse::ResolvedInlayHint { id, hint: result }),
+            );
         }
         M::DocumentLink { uri, id } => {
             let params = DocumentLinkParams {
@@ -416,20 +474,32 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<DocumentLinkRequest>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::DocumentLinks {
-                        id,
-                        links: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<DocumentLinkRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::DocumentLinks {
+                            id,
+                            links: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::DocumentLinkResolve { link, id } => {
-            spawn::<DocumentLinkResolve>(server, tx, link, move |result, tx| {
-                emit(tx, LspResponse::ResolvedDocumentLink { id, link: result })
-            })
+            spawn_request::<DocumentLinkResolve>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                link,
+                move |result, tx| emit(tx, LspResponse::ResolvedDocumentLink { id, link: result }),
+            );
         }
         M::DocumentColor { uri, id } => {
             let params = DocumentColorParams {
@@ -437,7 +507,7 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<DocumentColor>(server, tx, params, move |result, tx| {
+            spawn_request::<DocumentColor>(server, tx, aborts, Some(id), params, move |result, tx| {
                 emit(tx, LspResponse::DocumentColors { id, colors: result });
             });
         }
@@ -454,24 +524,38 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<ColorPresentationRequest>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::ColorPresentations {
-                        id,
-                        presentations: result,
-                    },
-                );
-            });
+            spawn_request::<ColorPresentationRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::ColorPresentations {
+                            id,
+                            presentations: result,
+                        },
+                    );
+                },
+            );
         }
         M::LinkedEditingRange { uri, position, id } => {
             let params = LinkedEditingRangeParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
             };
-            spawn::<LinkedEditingRange>(server, tx, params, move |result, tx| {
-                emit(tx, LspResponse::LinkedEditingRanges { id, ranges: result });
-            });
+            spawn_request::<LinkedEditingRange>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(tx, LspResponse::LinkedEditingRanges { id, ranges: result });
+                },
+            );
         }
         M::Moniker { uri, position, id } => {
             let params = MonikerParams {
@@ -479,18 +563,27 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<MonikerRequest>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::Monikers {
-                        id,
-                        monikers: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<MonikerRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::Monikers {
+                            id,
+                            monikers: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
 
-        M::PrepareRename { uri, position, id } => prepare_rename(server, tx, uri, position, id),
+        M::PrepareRename { uri, position, id } => {
+            prepare_rename(server, tx, aborts, uri, position, id)
+        }
         M::Rename {
             uri,
             position,
@@ -502,10 +595,8 @@ pub(crate) fn dispatch(
                 new_name,
                 work_done_progress_params: Default::default(),
             };
-            spawn::<Rename>(server, tx, params, move |result, tx| {
-                if let Some(edit) = result {
-                    emit(tx, LspResponse::Rename { id, edit });
-                }
+            spawn_request::<Rename>(server, tx, aborts, Some(id), params, move |result, tx| {
+                emit(tx, LspResponse::Rename { id, edit: result });
             });
         }
 
@@ -514,15 +605,22 @@ pub(crate) fn dispatch(
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
             };
-            spawn::<CallHierarchyPrepare>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::PrepareCallHierarchy {
-                        id,
-                        items: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<CallHierarchyPrepare>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::PrepareCallHierarchy {
+                            id,
+                            items: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::CallHierarchyIncomingCalls { item, id } => {
             let params = CallHierarchyIncomingCallsParams {
@@ -530,15 +628,22 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<CallHierarchyIncomingCalls>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::CallHierarchyIncomingCalls {
-                        id,
-                        calls: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<CallHierarchyIncomingCalls>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::CallHierarchyIncomingCalls {
+                            id,
+                            calls: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::CallHierarchyOutgoingCalls { item, id } => {
             let params = CallHierarchyOutgoingCallsParams {
@@ -546,15 +651,22 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<CallHierarchyOutgoingCalls>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::CallHierarchyOutgoingCalls {
-                        id,
-                        calls: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<CallHierarchyOutgoingCalls>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::CallHierarchyOutgoingCalls {
+                            id,
+                            calls: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
 
         M::PrepareTypeHierarchy { uri, position, id } => {
@@ -562,15 +674,22 @@ pub(crate) fn dispatch(
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
             };
-            spawn::<TypeHierarchyPrepare>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::PrepareTypeHierarchy {
-                        id,
-                        items: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<TypeHierarchyPrepare>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::PrepareTypeHierarchy {
+                            id,
+                            items: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::TypeHierarchySupertypes { item, id } => {
             let params = TypeHierarchySupertypesParams {
@@ -578,15 +697,22 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<TypeHierarchySupertypes>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::TypeHierarchySupertypes {
-                        id,
-                        items: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<TypeHierarchySupertypes>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::TypeHierarchySupertypes {
+                            id,
+                            items: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
         M::TypeHierarchySubtypes { item, id } => {
             let params = TypeHierarchySubtypesParams {
@@ -594,15 +720,22 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<TypeHierarchySubtypes>(server, tx, params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::TypeHierarchySubtypes {
-                        id,
-                        items: result.unwrap_or_default(),
-                    },
-                );
-            });
+            spawn_request::<TypeHierarchySubtypes>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(
+                        tx,
+                        LspResponse::TypeHierarchySubtypes {
+                            id,
+                            items: result.unwrap_or_default(),
+                        },
+                    );
+                },
+            );
         }
 
         M::SemanticTokensFull { uri, id } => {
@@ -611,11 +744,16 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<SemanticTokensFullRequest>(server, tx, params, move |result, tx| {
-                if let Some(result) = result {
+            spawn_request::<SemanticTokensFullRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
                     emit(tx, LspResponse::SemanticTokens { id, result });
-                }
-            });
+                },
+            );
         }
         M::SemanticTokensFullDelta {
             uri,
@@ -628,11 +766,16 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<SemanticTokensFullDeltaRequest>(server, tx, params, move |result, tx| {
-                if let Some(result) = result {
+            spawn_request::<SemanticTokensFullDeltaRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
                     emit(tx, LspResponse::SemanticTokensDelta { id, result });
-                }
-            });
+                },
+            );
         }
         M::SemanticTokensRange { uri, range, id } => {
             let params = SemanticTokensRangeParams {
@@ -641,11 +784,16 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<SemanticTokensRangeRequest>(server, tx, params, move |result, tx| {
-                if let Some(result) = result {
+            spawn_request::<SemanticTokensRangeRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
                     emit(tx, LspResponse::SemanticTokensRange { id, result });
-                }
-            });
+                },
+            );
         }
 
         M::DocumentDiagnostic {
@@ -661,9 +809,16 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<DocumentDiagnosticRequest>(server, tx, params, move |result, tx| {
-                emit(tx, LspResponse::DocumentDiagnostic { id, report: result });
-            });
+            spawn_request::<DocumentDiagnosticRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(tx, LspResponse::DocumentDiagnostic { id, report: result });
+                },
+            );
         }
         M::WorkspaceDiagnostic {
             identifier,
@@ -676,9 +831,16 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            spawn::<WorkspaceDiagnosticRequest>(server, tx, params, move |result, tx| {
-                emit(tx, LspResponse::WorkspaceDiagnostic { id, report: result });
-            });
+            spawn_request::<WorkspaceDiagnosticRequest>(
+                server,
+                tx,
+                aborts,
+                Some(id),
+                params,
+                move |result, tx| {
+                    emit(tx, LspResponse::WorkspaceDiagnostic { id, report: result });
+                },
+            );
         }
 
         M::RespondConfiguration { id, items } => fulfill_slot(&slots.configuration, id, items),
@@ -698,95 +860,132 @@ pub(crate) fn dispatch(
             fulfill_slot(&slots.workspace_folders, id, folders)
         }
 
-        M::Shutdown { id } => spawn::<ShutdownRequest>(server, tx, (), move |_result, tx| {
-            emit(tx, LspResponse::ShutdownAck { id });
-        }),
+        M::Shutdown { id } => {
+            spawn_request::<ShutdownRequest>(server, tx, aborts, Some(id), (), move |_result, tx| {
+                emit(tx, LspResponse::ShutdownAck { id });
+            })
+        }
         M::Exit => fire::<ExitNotif>(server, ()),
     }
 }
 
-fn completion(server: &ServerSocket, tx: &Tx, uri: Url, position: Position, id: u64) {
+fn completion(
+    server: &ServerSocket,
+    tx: &Tx,
+    aborts: &InflightAborts,
+    uri: Url,
+    position: Position,
+    id: u64,
+) {
     let params = CompletionParams {
         text_document_position: text_pos(uri, position),
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
         context: None,
     };
-    spawn::<Completion>(server, tx, params, move |result, tx| match result {
-        Some(CompletionResponse::Array(items)) => emit(
-            tx,
-            LspResponse::Completion {
-                id,
-                items,
-                is_incomplete: false,
-            },
-        ),
-        Some(CompletionResponse::List(list)) => emit(
-            tx,
-            LspResponse::Completion {
-                id,
-                items: list.items,
-                is_incomplete: list.is_incomplete,
-            },
-        ),
-        None => emit(
-            tx,
-            LspResponse::Completion {
-                id,
-                items: Vec::new(),
-                is_incomplete: false,
-            },
-        ),
-    });
-}
-
-fn hover(server: &ServerSocket, tx: &Tx, uri: Url, position: Position, id: u64) {
-    let params = HoverParams {
-        text_document_position_params: text_pos(uri, position),
-        work_done_progress_params: Default::default(),
-    };
-    spawn::<HoverRequest>(server, tx, params, move |result, tx| {
-        if let Some(h) = result {
-            let (content, kind) = extract_hover_content(&h.contents);
-            emit(
+    spawn_request::<Completion>(server, tx, aborts, Some(id), params, move |result, tx| {
+        match result {
+            Some(CompletionResponse::Array(items)) => emit(
                 tx,
-                LspResponse::Hover {
+                LspResponse::Completion {
                     id,
-                    content,
-                    kind,
-                    range: h.range,
+                    items,
+                    is_incomplete: false,
                 },
-            );
+            ),
+            Some(CompletionResponse::List(list)) => emit(
+                tx,
+                LspResponse::Completion {
+                    id,
+                    items: list.items,
+                    is_incomplete: list.is_incomplete,
+                },
+            ),
+            None => emit(
+                tx,
+                LspResponse::Completion {
+                    id,
+                    items: Vec::new(),
+                    is_incomplete: false,
+                },
+            ),
         }
     });
 }
 
-fn signature_help(server: &ServerSocket, tx: &Tx, uri: Url, position: Position, id: u64) {
-    let params = SignatureHelpParams {
+fn hover(
+    server: &ServerSocket,
+    tx: &Tx,
+    aborts: &InflightAborts,
+    uri: Url,
+    position: Position,
+    id: u64,
+) {
+    let params = HoverParams {
         text_document_position_params: text_pos(uri, position),
         work_done_progress_params: Default::default(),
-        context: None,
     };
-    spawn::<SignatureHelpRequest>(server, tx, params, move |result, tx| {
-        let (signatures, active_signature, active_parameter) = match result {
-            Some(sig) => (sig.signatures, sig.active_signature, sig.active_parameter),
-            None => (Vec::new(), None, None),
+    spawn_request::<HoverRequest>(server, tx, aborts, Some(id), params, move |result, tx| {
+        let (content, kind, range) = match result {
+            Some(h) => {
+                let (content, kind) = extract_hover_content(&h.contents);
+                (content, kind, h.range)
+            }
+            None => (String::new(), MarkupKind::PlainText, None),
         };
         emit(
             tx,
-            LspResponse::SignatureHelp {
+            LspResponse::Hover {
                 id,
-                signatures,
-                active_signature,
-                active_parameter,
+                content,
+                kind,
+                range,
             },
         );
     });
 }
 
+fn signature_help(
+    server: &ServerSocket,
+    tx: &Tx,
+    aborts: &InflightAborts,
+    uri: Url,
+    position: Position,
+    id: u64,
+) {
+    let params = SignatureHelpParams {
+        text_document_position_params: text_pos(uri, position),
+        work_done_progress_params: Default::default(),
+        context: None,
+    };
+    spawn_request::<SignatureHelpRequest>(
+        server,
+        tx,
+        aborts,
+        Some(id),
+        params,
+        move |result, tx| {
+            let (signatures, active_signature, active_parameter) = match result {
+                Some(sig) => (sig.signatures, sig.active_signature, sig.active_parameter),
+                None => (Vec::new(), None, None),
+            };
+            emit(
+                tx,
+                LspResponse::SignatureHelp {
+                    id,
+                    signatures,
+                    active_signature,
+                    active_parameter,
+                },
+            );
+        },
+    );
+}
+
 fn code_action(
     server: &ServerSocket,
     tx: &Tx,
+    aborts: &InflightAborts,
     uri: Url,
     range: Range,
     diagnostics: Vec<Diagnostic>,
@@ -803,58 +1002,61 @@ fn code_action(
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     };
-    spawn::<CodeActionRequest>(server, tx, params, move |result, tx| {
-        let actions = result
-            .unwrap_or_default()
-            .into_iter()
-            .map(|a| match a {
-                lsp_types::CodeActionOrCommand::CodeAction(a) => {
-                    CodeActionOrCommand::Action(Box::new(a))
-                }
-                lsp_types::CodeActionOrCommand::Command(c) => CodeActionOrCommand::Command(c),
-            })
-            .collect();
-        emit(tx, LspResponse::CodeActions { id, actions });
-    });
+    spawn_request::<CodeActionRequest>(
+        server,
+        tx,
+        aborts,
+        Some(id),
+        params,
+        move |result, tx| {
+            let actions = result
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| match a {
+                    lsp_types::CodeActionOrCommand::CodeAction(a) => {
+                        CodeActionOrCommand::Action(Box::new(a))
+                    }
+                    lsp_types::CodeActionOrCommand::Command(c) => CodeActionOrCommand::Command(c),
+                })
+                .collect();
+            emit(tx, LspResponse::CodeActions { id, actions });
+        },
+    );
 }
 
-fn execute_command(
+fn prepare_rename(
     server: &ServerSocket,
     tx: &Tx,
-    command: String,
-    arguments: Option<Vec<serde_json::Value>>,
+    aborts: &InflightAborts,
+    uri: Url,
+    position: Position,
+    id: u64,
 ) {
-    let params = ExecuteCommandParams {
-        command,
-        arguments: arguments.unwrap_or_default(),
-        work_done_progress_params: Default::default(),
-    };
-    spawn::<ExecuteCommand>(server, tx, params, |_result, _tx| {});
-}
-
-fn prepare_rename(server: &ServerSocket, tx: &Tx, uri: Url, position: Position, id: u64) {
-    spawn::<PrepareRenameRequest>(server, tx, text_pos(uri, position), move |result, tx| {
-        match result {
-            Some(PrepareRenameResponse::Range(range)) => emit(
+    spawn_request::<PrepareRenameRequest>(
+        server,
+        tx,
+        aborts,
+        Some(id),
+        text_pos(uri, position),
+        move |result, tx| {
+            let (range, placeholder) = match result {
+                Some(PrepareRenameResponse::Range(range)) => (Some(range), None),
+                Some(PrepareRenameResponse::RangeWithPlaceholder { range, placeholder }) => {
+                    (Some(range), Some(placeholder))
+                }
+                // DefaultBehavior needs identifier-at-cursor, which the protocol layer can't compute.
+                Some(PrepareRenameResponse::DefaultBehavior { .. }) | None => (None, None),
+            };
+            emit(
                 tx,
                 LspResponse::PrepareRename {
                     id,
                     range,
-                    placeholder: None,
+                    placeholder,
                 },
-            ),
-            Some(PrepareRenameResponse::RangeWithPlaceholder { range, placeholder }) => emit(
-                tx,
-                LspResponse::PrepareRename {
-                    id,
-                    range,
-                    placeholder: Some(placeholder),
-                },
-            ),
-            // DefaultBehavior needs identifier-at-cursor, which the protocol layer can't compute.
-            Some(PrepareRenameResponse::DefaultBehavior { .. }) | None => {}
-        }
-    });
+            );
+        },
+    );
 }
 
 fn flatten_goto(r: Option<GotoDefinitionResponse>) -> Vec<Location> {

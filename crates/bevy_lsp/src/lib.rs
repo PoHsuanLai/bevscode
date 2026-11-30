@@ -1,8 +1,11 @@
 //! UI-agnostic Language Server Protocol transport for Bevy.
 //!
-//! Attach [`LspClient`], [`LspDocument`], and [`ServerCapabilities`] to an
-//! entity (one per server session). [`LspPlugin`] drains the async transport
-//! each frame and fans responses out as typed `Lsp*Response` Bevy messages.
+//! Attach [`LspClient`] to a service entity (which automatically requires
+//! [`ServerCapabilities`] and [`LspRequestOrigins`]), and attach
+//! [`LspDocument`] + [`LspServiceRef`] to each document entity. [`LspPlugin`]
+//! drains the async transport each frame, writing high-frequency feeds to
+//! Bevy `Message` streams and triggering targeted responses and lifecycle events
+//! as Bevy `EntityEvent`s.
 //!
 //! The [`pos`] module converts between `ropey` rope offsets and LSP
 //! `Position` in UTF-8 / UTF-16 / UTF-32. This crate provides no UI.
@@ -22,11 +25,11 @@ pub mod transport;
 pub mod test_support;
 
 pub use crate::capabilities::ServerCapabilities;
-pub use crate::client::{LspClient, DEFAULT_REQUEST_TIMEOUT_SECS};
-pub use crate::document::{LspDocument, LspServiceRef};
+pub use crate::client::LspClient;
+pub use crate::document::{LspAttachedDocuments, LspDocument, LspServiceRef};
 pub use crate::messages::{LspRequest, *};
 pub use crate::origins::LspRequestOrigins;
-pub use crate::plugin::LspPlugin;
+pub use crate::plugin::{LspPlugin, LspSystems};
 pub use crate::pos::{
     lsp_position_to_rope_byte, lsp_position_to_rope_char, rope_byte_to_lsp_position,
     rope_char_to_lsp_position, rope_range_to_lsp_range, PositionEncoding,

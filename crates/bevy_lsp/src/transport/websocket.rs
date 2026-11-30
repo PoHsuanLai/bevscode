@@ -37,19 +37,21 @@ impl LspTransport for WebSocketTransport {
     fn connect(self) -> Self::Connect {
         async move {
             let ws = WebSocket::open(&self.url)
-                .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+                .map_err(|err| io::Error::other(err.to_string()))?;
 
             let (sink, stream) = ws.split();
 
             let buffer = Arc::new(Mutex::new(SharedReadBuffer::default()));
             let (exit_tx, exit_rx) = oneshot::channel::<()>();
             let exit_tx = Arc::new(Mutex::new(Some(exit_tx)));
+            let (write_tx, write_rx) = async_channel::unbounded::<WsWriteOp>();
 
             let reader = WsReader {
                 buffer: buffer.clone(),
             };
             let writer = WsWriter {
-                sink: Arc::new(Mutex::new(sink)),
+                tx: write_tx,
+                pending_ack: None,
             };
 
             wasm_bindgen_futures::spawn_local({
@@ -72,6 +74,37 @@ impl LspTransport for WebSocketTransport {
                     buffer.lock().unwrap().close();
                     if let Some(tx) = exit_tx.lock().unwrap().take() {
                         let _ = tx.send(());
+                    }
+                }
+            });
+
+            // Single serialized writer task prevents overlapping Mutex contention
+            // and guarantees WebSocket frame ordering.
+            wasm_bindgen_futures::spawn_local(async move {
+                let mut sink = sink;
+                while let Ok(op) = write_rx.recv().await {
+                    match op {
+                        WsWriteOp::Bytes(bytes) => {
+                            if let Err(err) = sink.send(Message::Bytes(bytes)).await {
+                                warn!("[LSP] websocket send error: {err}");
+                                break;
+                            }
+                        }
+                        WsWriteOp::Flush(ack) => {
+                            let res = sink
+                                .flush()
+                                .await
+                                .map_err(|err| io::Error::new(io::ErrorKind::BrokenPipe, err.to_string()));
+                            let _ = ack.send(res);
+                        }
+                        WsWriteOp::Close(ack) => {
+                            let res = sink
+                                .close()
+                                .await
+                                .map_err(|err| io::Error::new(io::ErrorKind::BrokenPipe, err.to_string()));
+                            let _ = ack.send(res);
+                            break;
+                        }
                     }
                 }
             });
@@ -143,18 +176,62 @@ impl AsyncRead for WsReader {
             guard.waker = Some(cx.waker().clone());
             return Poll::Pending;
         }
-        let n = guard.queue.len().min(out.len());
-        for slot in out.iter_mut().take(n) {
-            *slot = guard.queue.pop_front().unwrap();
+        let (first, second) = guard.queue.as_slices();
+        let n1 = first.len().min(out.len());
+        out[..n1].copy_from_slice(&first[..n1]);
+        let n2 = second.len().min(out.len() - n1);
+        if n2 > 0 {
+            out[n1..n1 + n2].copy_from_slice(&second[..n2]);
         }
+        let n = n1 + n2;
+        guard.queue.drain(..n);
         Poll::Ready(Ok(n))
     }
 }
 
-type WsSink = futures::stream::SplitSink<WebSocket, Message>;
+enum WsWriteOp {
+    Bytes(Vec<u8>),
+    Flush(oneshot::Sender<io::Result<()>>),
+    Close(oneshot::Sender<io::Result<()>>),
+}
 
 pub struct WsWriter {
-    sink: Arc<Mutex<WsSink>>,
+    tx: async_channel::Sender<WsWriteOp>,
+    pending_ack: Option<oneshot::Receiver<io::Result<()>>>,
+}
+
+impl WsWriter {
+    fn poll_op(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        make_op: impl FnOnce(oneshot::Sender<io::Result<()>>) -> WsWriteOp,
+    ) -> Poll<io::Result<()>> {
+        if self.pending_ack.is_none() {
+            let (ack_tx, ack_rx) = oneshot::channel();
+            if self.tx.try_send(make_op(ack_tx)).is_err() {
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "websocket writer closed",
+                )));
+            }
+            self.pending_ack = Some(ack_rx);
+        }
+        let rx = self.pending_ack.as_mut().unwrap();
+        match rx.poll_unpin(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Ok(res)) => {
+                self.pending_ack = None;
+                Poll::Ready(res)
+            }
+            Poll::Ready(Err(_)) => {
+                self.pending_ack = None;
+                Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "websocket writer dropped",
+                )))
+            }
+        }
+    }
 }
 
 impl AsyncWrite for WsWriter {
@@ -163,24 +240,24 @@ impl AsyncWrite for WsWriter {
         _cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        let bytes = buf.to_vec();
-        let len = bytes.len();
-        let sink = self.sink.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            let mut guard = sink.lock().unwrap();
-            if let Err(err) = guard.send(Message::Bytes(bytes)).await {
-                warn!("[LSP] websocket send error: {err}");
-            }
-        });
-        Poll::Ready(Ok(len))
+        let len = buf.len();
+        self.tx
+            .try_send(WsWriteOp::Bytes(buf.to_vec()))
+            .map(|()| Poll::Ready(Ok(len)))
+            .unwrap_or_else(|_| {
+                Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "websocket writer closed",
+                )))
+            })
     }
 
-    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.poll_op(cx, WsWriteOp::Flush)
     }
 
-    fn poll_close(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
+    fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.poll_op(cx, WsWriteOp::Close)
     }
 }
 

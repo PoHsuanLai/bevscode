@@ -5,18 +5,38 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use async_lsp::concurrency::ConcurrencyLayer;
 use async_lsp::panic::CatchUnwindLayer;
 use async_lsp::router::Router;
 use async_lsp::tracing::TracingLayer;
 use async_lsp::{ResponseError, ServerSocket};
+use bevy_ecs::lifecycle::HookContext;
 use bevy_ecs::prelude::*;
+use bevy_ecs::world::DeferredWorld;
 use bevy_log::{debug, info, warn};
 use bevy_tasks::{AsyncComputeTaskPool, Task};
 use futures::channel::oneshot;
+use futures::future::{abortable, AbortHandle};
+use lsp_types::notification::{
+    Exit as ExitNotif, Initialized as InitializedNotif, LogMessage, LogTrace,
+    Notification as LspNotificationTrait, Progress, PublishDiagnostics, ShowMessage,
+    TelemetryEvent,
+};
+use lsp_types::request::{
+    ApplyWorkspaceEdit, CodeLensRefresh, Initialize as InitializeRequest, InlayHintRefreshRequest,
+    RegisterCapability, Request as LspRequestTrait, SemanticTokensRefresh, ShowDocument,
+    ShowMessageRequest, Shutdown as ShutdownRequest, UnregisterCapability, WorkDoneProgressCreate,
+    WorkspaceConfiguration, WorkspaceDiagnosticRefresh, WorkspaceFoldersRequest,
+};
+use lsp_types::*;
+use tower::ServiceBuilder;
 
+use super::messages::{LspMessage, LspResponse};
+use crate::capabilities::ServerCapabilities as LspServerCapabilities;
+use crate::dispatch::dispatch;
+use crate::origins::LspRequestOrigins;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::transport::StdioTransport;
 use crate::transport::{LspTransport, MaybeSend};
@@ -37,25 +57,9 @@ where
         pool.spawn_local(future)
     }
 }
-use lsp_types::notification::{
-    Initialized as InitializedNotif, LogMessage, LogTrace, Notification as LspNotificationTrait,
-    Progress, PublishDiagnostics, ShowMessage, TelemetryEvent,
-};
-use lsp_types::request::{
-    ApplyWorkspaceEdit, CodeLensRefresh, Initialize as InitializeRequest, InlayHintRefreshRequest,
-    RegisterCapability, Request as LspRequestTrait, SemanticTokensRefresh, ShowDocument,
-    ShowMessageRequest, UnregisterCapability, WorkDoneProgressCreate, WorkspaceConfiguration,
-    WorkspaceDiagnosticRefresh, WorkspaceFoldersRequest,
-};
-use lsp_types::*;
-use tower::ServiceBuilder;
-
-use super::messages::{LspMessage, LspResponse};
-use crate::dispatch::dispatch;
-
-pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 30;
 
 pub(crate) type ReplySlots<R> = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<R, ResponseError>>>>>;
+pub(crate) type InflightAborts = Arc<Mutex<HashMap<u64, AbortHandle>>>;
 
 #[derive(Default)]
 pub(crate) struct InboundReplySlots {
@@ -70,6 +74,8 @@ pub(crate) struct InboundReplySlots {
 }
 
 #[derive(Component)]
+#[require(LspServerCapabilities, LspRequestOrigins)]
+#[component(on_remove = on_lsp_client_removed)]
 pub struct LspClient {
     server: Option<ServerSocket>,
     response_tx: async_channel::Sender<LspResponse>,
@@ -81,7 +87,15 @@ pub struct LspClient {
     shutting_down: Arc<AtomicBool>,
     next_inbound_request_id: Arc<AtomicU64>,
     inbound_slots: Arc<InboundReplySlots>,
-    client_process_id: Arc<OnceLock<Option<u32>>>,
+    inflight_aborts: InflightAborts,
+    connect_rx: Option<oneshot::Receiver<Option<u32>>>,
+}
+
+fn on_lsp_client_removed(mut world: DeferredWorld, ctx: HookContext) {
+    if let Some(client) = world.get_mut::<LspClient>(ctx.entity) {
+        client.shutting_down.store(true, Ordering::Release);
+        client.abort_all_inflight();
+    }
 }
 
 impl Default for LspClient {
@@ -104,19 +118,20 @@ impl LspClient {
             shutting_down: Arc::new(AtomicBool::new(false)),
             next_inbound_request_id: Arc::new(AtomicU64::new(1)),
             inbound_slots: Arc::new(InboundReplySlots::default()),
-            client_process_id: Arc::new(OnceLock::new()),
+            inflight_aborts: Arc::new(Mutex::new(HashMap::new())),
+            connect_rx: None,
         }
     }
 
     /// Convenience for [`Self::start_with`] with a [`StdioTransport`].
+    /// Transport-side failures surface as [`LspServerCrashed`](crate::LspServerCrashed).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn start(&mut self, command: &str, args: &[&str]) -> std::io::Result<()> {
+    pub fn start(&mut self, command: &str, args: &[&str]) {
         self.start_with(StdioTransport::new(command, args.iter().copied()));
-        Ok(())
     }
 
     /// Spawn the language server using `transport`. Transport-side failures
-    /// surface as [`LspResponse::Crashed`].
+    /// surface as [`LspServerCrashed`](crate::LspServerCrashed).
     pub fn start_with<T: LspTransport>(&mut self, transport: T) {
         let bridge_tx = self.response_tx.clone();
         let next_id = self.next_inbound_request_id.clone();
@@ -134,7 +149,8 @@ impl LspClient {
 
         let watchdog_tx = self.response_tx.clone();
         let watchdog_flag = self.shutting_down.clone();
-        let pid_slot = self.client_process_id.clone();
+        let (connect_tx, connect_rx) = oneshot::channel();
+        self.connect_rx = Some(connect_rx);
 
         info!("[LSP] start_with: scheduling driver task on AsyncComputeTaskPool");
         let driver = spawn_task(async move {
@@ -146,14 +162,18 @@ impl LspClient {
                 }
                 Err(err) => {
                     warn!("[LSP] transport connect failed: {err}");
-                    let _ = watchdog_tx.try_send(LspResponse::Crashed);
+                    drop(connect_tx);
+                    if !watchdog_flag.load(Ordering::Acquire) {
+                        let _ = watchdog_tx.try_send(LspResponse::Crashed {});
+                    }
                     return;
                 }
             };
-            let _ = pid_slot.set(handle.client_process_id);
+            let pid = handle.client_process_id;
+            let _ = connect_tx.send(pid);
             info!(
                 "[LSP] transport pid={:?}; entering MainLoop::run_buffered",
-                handle.client_process_id,
+                pid,
             );
             let _aux = handle.auxiliary_tasks;
 
@@ -171,7 +191,7 @@ impl LspClient {
                 } else {
                     warn!("[LSP] main loop exited unexpectedly");
                 }
-                let _ = watchdog_tx.try_send(LspResponse::Crashed);
+                let _ = watchdog_tx.try_send(LspResponse::Crashed {});
             }
         });
 
@@ -183,7 +203,7 @@ impl LspClient {
     }
 
     pub fn send(&mut self, message: LspMessage) {
-        let Some(server) = self.server.as_ref() else {
+        let Some(server) = self.server.clone() else {
             #[cfg(debug_assertions)]
             debug!("[LSP] send() called before start(); dropping message");
             return;
@@ -194,29 +214,53 @@ impl LspClient {
                 root_uri,
                 capabilities,
             } => {
-                self.start_initialize(server.clone(), root_uri, capabilities);
+                self.start_initialize(server, root_uri, capabilities);
             }
-            LspMessage::Initialized => {}
+            LspMessage::CancelRequest { id } => {
+                if let Some(handle) = self.inflight_aborts.lock().unwrap().remove(&id) {
+                    handle.abort();
+                }
+            }
             other @ (LspMessage::Shutdown { .. } | LspMessage::Exit) => {
-                dispatch(server, &self.response_tx, &self.inbound_slots, other);
+                dispatch(
+                    &server,
+                    &self.response_tx,
+                    &self.inbound_slots,
+                    &self.inflight_aborts,
+                    other,
+                );
             }
             other if !self.init_done.load(Ordering::Acquire) => {
                 self.pre_init_queue.push(other);
             }
-            other => dispatch(server, &self.response_tx, &self.inbound_slots, other),
+            other => dispatch(
+                &server,
+                &self.response_tx,
+                &self.inbound_slots,
+                &self.inflight_aborts,
+                other,
+            ),
         }
     }
 
     fn start_initialize(
-        &self,
+        &mut self,
         server: ServerSocket,
         root_uri: Url,
         capabilities: Box<ClientCapabilities>,
     ) {
         let tx = self.response_tx.clone();
         let init_done = self.init_done.clone();
-        let pid = self.client_process_id.get().and_then(|p| *p);
+        let connect_rx = self.connect_rx.take();
         spawn_task(async move {
+            // Wait for transport.connect() so process_id is populated before initialize.
+            let pid = match connect_rx {
+                Some(rx) => match rx.await {
+                    Ok(pid) => pid,
+                    Err(_) => return,
+                },
+                None => None,
+            };
             #[allow(deprecated)]
             let params = InitializeParams {
                 process_id: pid,
@@ -243,7 +287,15 @@ impl LspClient {
                         },
                     );
                 }
-                Err(err) => warn!("[LSP] {} failed: {err}", InitializeRequest::METHOD),
+                Err(err) => {
+                    warn!("[LSP] {} failed: {err}", InitializeRequest::METHOD);
+                    emit(
+                        &tx,
+                        LspResponse::InitFailed {
+                            message: err.to_string(),
+                        },
+                    );
+                }
             }
         })
         .detach();
@@ -253,31 +305,52 @@ impl LspClient {
         self.response_rx.try_recv().ok()
     }
 
-    pub fn cleanup_timeouts(&self) {}
-
     pub fn is_ready(&self) -> bool {
         self.initialized
     }
 
+    /// Initiate a spec-ordered LSP shutdown: awaits the `shutdown` response,
+    /// emits [`LspShutdownAck`](crate::LspShutdownAck), and then sends `exit`.
     pub fn shutdown(&mut self) {
-        if self.server.is_none() {
+        let Some(server) = self.server.clone() else {
+            return;
+        };
+        if self.shutting_down.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.shutting_down.store(true, Ordering::Release);
-        self.send(LspMessage::Shutdown { id: 0 });
-        self.send(LspMessage::Exit);
+        self.abort_all_inflight();
+        let tx = self.response_tx.clone();
+        spawn_task(async move {
+            match server.request::<ShutdownRequest>(()).await {
+                Ok(()) => emit(&tx, LspResponse::ShutdownAck { id: 0 }),
+                Err(err) => warn!("[LSP] {} failed: {err}", ShutdownRequest::METHOD),
+            }
+            if let Err(err) = server.notify::<ExitNotif>(()) {
+                warn!("[LSP] {} failed: {err}", ExitNotif::METHOD);
+            }
+        })
+        .detach();
     }
 
     pub fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::Acquire)
     }
+
+    fn abort_all_inflight(&self) {
+        let mut guard = self.inflight_aborts.lock().unwrap();
+        for (_, handle) in guard.drain() {
+            handle.abort();
+        }
+    }
 }
 
 pub(crate) type Tx = async_channel::Sender<LspResponse>;
 
-pub(crate) fn spawn<R>(
+pub(crate) fn spawn_request<R>(
     server: &ServerSocket,
     tx: &Tx,
+    aborts: &InflightAborts,
+    id: Option<u64>,
     params: R::Params,
     map: impl FnOnce(R::Result, &Tx) + MaybeSend + 'static,
 ) where
@@ -287,18 +360,52 @@ pub(crate) fn spawn<R>(
 {
     let server = server.clone();
     let tx = tx.clone();
-    spawn_task(async move {
-        match server.request::<R>(params).await {
-            Ok(result) => map(result, &tx),
-            Err(err) => log_request_error::<R>(err),
+    let aborts_ref = aborts.clone();
+    let (fut, handle) = abortable(async move {
+        let res = server.request::<R>(params).await;
+        if let Some(id) = id {
+            aborts_ref.lock().unwrap().remove(&id);
         }
+        match res {
+            Ok(result) => map(result, &tx),
+            Err(err) => {
+                let code = error_code(&err);
+                log_request_error::<R>(&err);
+                if let Some(id) = id {
+                    emit(
+                        &tx,
+                        LspResponse::RequestFailed {
+                            id,
+                            method: R::METHOD,
+                            code,
+                            message: err.to_string(),
+                        },
+                    );
+                }
+            }
+        }
+    });
+    if let Some(id) = id {
+        if let Some(prev) = aborts.lock().unwrap().insert(id, handle) {
+            prev.abort();
+        }
+    }
+    spawn_task(async move {
+        let _ = fut.await;
     })
     .detach();
 }
 
-fn log_request_error<R: LspRequestTrait>(err: async_lsp::Error) {
+fn error_code(err: &async_lsp::Error) -> Option<i32> {
+    match err {
+        async_lsp::Error::Response(resp) => Some(resp.code.0),
+        _ => None,
+    }
+}
+
+fn log_request_error<R: LspRequestTrait>(err: &async_lsp::Error) {
     use async_lsp::{Error, ErrorCode};
-    if let Error::Response(ref resp) = err {
+    if let Error::Response(resp) = err {
         if resp.code == ErrorCode::CONTENT_MODIFIED || resp.code == ErrorCode::REQUEST_CANCELLED {
             debug!("[LSP] {} cancelled by server: {err}", R::METHOD);
             return;
@@ -340,19 +447,6 @@ fn build_router(tx: Tx, next_id: Arc<AtomicU64>, slots: Arc<InboundReplySlots>) 
             params.version,
             params.diagnostics.len(),
         );
-        for (i, d) in params.diagnostics.iter().enumerate() {
-            info!(
-                "[LSP]   raw diag[{}] line={} col={}..{} severity={:?} src={:?} code={:?} msg={:?}",
-                i,
-                d.range.start.line,
-                d.range.start.character,
-                d.range.end.character,
-                d.severity,
-                d.source,
-                d.code,
-                d.message,
-            );
-        }
         let _ = t.try_send(LspResponse::Diagnostics {
             uri: params.uri,
             version: params.version,
@@ -500,25 +594,25 @@ fn build_router(tx: Tx, next_id: Arc<AtomicU64>, slots: Arc<InboundReplySlots>) 
 
     let t = tx.clone();
     router.request::<SemanticTokensRefresh, _>(move |_, _params| {
-        let _ = t.try_send(LspResponse::SemanticTokensRefreshRequested);
+        let _ = t.try_send(LspResponse::SemanticTokensRefreshRequested {});
         async move { Ok(()) }
     });
 
     let t = tx.clone();
     router.request::<InlayHintRefreshRequest, _>(move |_, _params| {
-        let _ = t.try_send(LspResponse::InlayHintRefreshRequested);
+        let _ = t.try_send(LspResponse::InlayHintRefreshRequested {});
         async move { Ok(()) }
     });
 
     let t = tx.clone();
     router.request::<CodeLensRefresh, _>(move |_, _params| {
-        let _ = t.try_send(LspResponse::CodeLensRefreshRequested);
+        let _ = t.try_send(LspResponse::CodeLensRefreshRequested {});
         async move { Ok(()) }
     });
 
     let t = tx;
     router.request::<WorkspaceDiagnosticRefresh, _>(move |_, _params| {
-        let _ = t.try_send(LspResponse::DiagnosticsRefreshRequested);
+        let _ = t.try_send(LspResponse::DiagnosticsRefreshRequested {});
         async move { Ok(()) }
     });
 

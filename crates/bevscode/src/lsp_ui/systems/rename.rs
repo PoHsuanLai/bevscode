@@ -23,19 +23,22 @@ pub struct WorkspaceEditEvent {
 }
 
 pub fn on_lsp_prepare_rename(
-    mut events: MessageReader<LspPrepareRenameResponse>,
+    trigger: On<LspPrepareRenameResponse>,
     mut q: Query<&mut LspRenamePopup, With<CodeEditor>>,
 ) {
-    for ev in events.read() {
-        let Ok(mut rename_state) = q.get_mut(ev.entity) else {
-            continue;
-        };
-        trace!(
-            "[LSP] PrepareRename: range={:?}, placeholder={:?}",
-            ev.range,
-            ev.placeholder
-        );
-        rename_state.on_prepare_response(ev.range, ev.placeholder.clone());
+    let ev = trigger.event();
+    let Ok(mut rename_state) = q.get_mut(ev.entity) else {
+        return;
+    };
+    trace!(
+        "[LSP] PrepareRename: range={:?}, placeholder={:?}",
+        ev.range,
+        ev.placeholder
+    );
+    if let Some(range) = ev.range {
+        rename_state.on_prepare_response(range, ev.placeholder.clone());
+    } else {
+        rename_state.reset();
     }
 }
 
@@ -50,24 +53,25 @@ pub struct RenameResponseRow {
 }
 
 pub fn on_lsp_rename(
-    mut events: MessageReader<LspRenameResponse>,
+    trigger: On<LspRenameResponse>,
     mut q: Query<RenameResponseRow, With<CodeEditor>>,
     mut workspace_edit_events: MessageWriter<WorkspaceEditEvent>,
     mut replace_writer: MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
 ) {
-    for ev in events.read() {
-        let Ok(row) = q.get_mut(ev.entity) else {
-            continue;
-        };
-        let RenameResponseRowItem {
-            buffer,
-            lsp_document,
-            mut rename_state,
-        } = row;
-        #[cfg(debug_assertions)]
-        debug!("[LSP] Rename: workspace edit received");
+    let ev = trigger.event();
+    let Ok(row) = q.get_mut(ev.entity) else {
+        return;
+    };
+    let RenameResponseRowItem {
+        buffer,
+        lsp_document,
+        mut rename_state,
+    } = row;
+    #[cfg(debug_assertions)]
+    debug!("[LSP] Rename: workspace edit received");
 
-        if let Some(changes) = &ev.edit.changes {
+    if let Some(edit) = &ev.edit {
+        if let Some(changes) = &edit.changes {
             if let Some(doc) = lsp_document {
                 if let Some(edits) = changes.get(&doc.uri) {
                     apply_text_edits(ev.entity, buffer, edits.clone(), &mut replace_writer);
@@ -75,11 +79,9 @@ pub fn on_lsp_rename(
             }
         }
 
-        workspace_edit_events.write(WorkspaceEditEvent {
-            edit: ev.edit.clone(),
-        });
-        rename_state.reset();
+        workspace_edit_events.write(WorkspaceEditEvent { edit: edit.clone() });
     }
+    rename_state.reset();
 }
 
 /// Helper to request prepare rename
