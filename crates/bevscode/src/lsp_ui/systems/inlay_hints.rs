@@ -28,7 +28,7 @@ type RequestInlayHintsQuery<'w, 's> = Query<
         &'static bevy::text::LineHeight,
         &'static MonoCellWidth,
         Option<&'static crate::settings::Suggest>,
-        Option<&'static crate::lsp_ui::session::LspSession>,
+        Option<&'static bevy_lsp::LspServiceRef>,
     ),
     With<CodeEditor>,
 >;
@@ -69,7 +69,7 @@ pub fn request_inlay_hints(
         lh,
         _mono,
         suggest,
-        session,
+        service_ref,
     )) = query.get_mut(focused)
     else {
         return;
@@ -134,13 +134,13 @@ pub fn request_inlay_hints(
         return;
     }
 
-    lsp_w.write(crate::lsp_ui::session::lsp_request(
+    lsp_w.write(LspRequest::routed(
         entity,
-        session,
+        service_ref,
         LspMessage::InlayHint {
             uri: lsp_document.uri.clone(),
             range,
-            id: 0,
+            id: crate::lsp_ui::session::next_lsp_request_id(),
         },
     ));
 

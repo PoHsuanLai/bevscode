@@ -130,8 +130,10 @@ pub fn update_completion_filter(
 }
 
 #[cfg(feature = "lsp")]
+#[allow(clippy::too_many_arguments)]
 pub fn request_completion(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     cursor: &CursorState,
     rope: &Rope,
     completion_state: &mut LspCompletionPopup,
@@ -175,15 +177,15 @@ pub fn request_completion(
 
         if !can_refilter_locally {
             let id = completion_lc.new_request();
-            lsp_w.write(LspRequest {
+            lsp_w.write(LspRequest::routed(
                 entity,
-                origin: None,
-                msg: LspMessage::Completion {
+                service_ref,
+                LspMessage::Completion {
                     uri: doc.uri.clone(),
                     position: lsp_position,
                     id,
                 },
-            });
+            ));
             if completion_state.initial_query.is_empty() {
                 completion_state.initial_query = new_query.clone();
             }

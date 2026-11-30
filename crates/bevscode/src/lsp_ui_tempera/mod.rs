@@ -116,14 +116,25 @@ impl Plugin for LspUiTemperaPlugin {
         // before the render-update systems above so a grace-fired dismiss is
         // visible the same frame. Registering them from the renderer keeps
         // that ordering local instead of exporting `LspUiViewSet`.
+        use crate::lsp_ui::{
+            completion::LspCompletionPopup,
+            lifecycle::{
+                CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, RenameLifecycle,
+                SignatureLifecycle,
+            },
+            state::{
+                LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup,
+            },
+            systems::tick_popup_dismiss,
+        };
         app.add_systems(
             Update,
             (
-                crate::lsp_ui::systems::tick_popup_dismiss_hover,
-                crate::lsp_ui::systems::tick_popup_dismiss_completion,
-                crate::lsp_ui::systems::tick_popup_dismiss_signature,
-                crate::lsp_ui::systems::tick_popup_dismiss_code_actions,
-                crate::lsp_ui::systems::tick_popup_dismiss_rename,
+                tick_popup_dismiss::<HoverLifecycle, LspHoverPopup>,
+                tick_popup_dismiss::<CompletionLifecycle, LspCompletionPopup>,
+                tick_popup_dismiss::<SignatureLifecycle, LspSignatureHelpPopup>,
+                tick_popup_dismiss::<CodeActionsLifecycle, LspCodeActionsPopup>,
+                tick_popup_dismiss::<RenameLifecycle, LspRenamePopup>,
             )
                 .before(LspUiViewSet),
         );

@@ -323,11 +323,10 @@ pub type DispatchLspQuery<'w, 's> = Query<
     'w,
     's,
     (
-        &'static bevy_lsp::LspClient,
         Option<&'static mut bevy_lsp::LspDocument>,
-        &'static mut crate::lsp_ui::completion::LspCompletionPopup,
-        &'static mut crate::lsp_ui::state::CompletionLifecycle,
-        &'static crate::lsp_ui::state::LspRenamePopup,
+        Option<&'static mut crate::lsp_ui::completion::LspCompletionPopup>,
+        Option<&'static mut crate::lsp_ui::state::CompletionLifecycle>,
+        Option<&'static crate::lsp_ui::state::LspRenamePopup>,
         &'static crate::settings::LspConfig,
         Option<&'static crate::settings::Suggest>,
     ),
@@ -502,7 +501,7 @@ pub fn execute_editor_action(
     // than in the selection half so it holds for any frontend, not just
     // leafwing's.
     #[cfg(feature = "lsp")]
-    if let Ok((_, _, _, _, rename_state, _, _)) = lsp_q.get(focused) {
+    if let Ok((_, _, _, Some(rename_state), _, _)) = lsp_q.get(focused) {
         if rename_state.visible {
             return;
         }
@@ -533,10 +532,9 @@ pub fn execute_editor_action(
 
     #[cfg(feature = "lsp")]
     if let Ok((
-        _lsp_client,
         _lsp_document,
-        mut completion_state,
-        mut completion_lc,
+        Some(mut completion_state),
+        Some(mut completion_lc),
         _,
         lsp_settings,
         suggest,

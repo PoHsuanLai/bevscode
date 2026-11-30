@@ -12,12 +12,12 @@ use super::super::state::LspRenamePopup;
 use super::shared::apply_text_edits;
 use bevy_lsp::{
     LspDocument, LspMessage, LspPrepareRenameResponse, LspRenameResponse, LspRequest,
-    ServerCapabilities,
+    PositionEncoding, ServerCapabilities,
 };
 
 /// Message emitted when a workspace edit needs to be applied
 #[derive(bevy::prelude::Message, Clone, Debug)]
-pub struct WorkspaceEditEvent {
+pub struct WorkspaceEditRequested {
     /// The workspace edit to apply
     pub edit: WorkspaceEdit,
 }
@@ -49,13 +49,14 @@ pub fn on_lsp_prepare_rename(
 pub struct RenameResponseRow {
     buffer: &'static InstancedText<RopeBuffer>,
     lsp_document: Option<&'static LspDocument>,
+    capabilities: Option<&'static ServerCapabilities>,
     rename_state: &'static mut LspRenamePopup,
 }
 
 pub fn on_lsp_rename(
     trigger: On<LspRenameResponse>,
     mut q: Query<RenameResponseRow, With<CodeEditor>>,
-    mut workspace_edit_events: MessageWriter<WorkspaceEditEvent>,
+    mut workspace_edit_events: MessageWriter<WorkspaceEditRequested>,
     mut replace_writer: MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
 ) {
     let ev = trigger.event();
@@ -65,21 +66,31 @@ pub fn on_lsp_rename(
     let RenameResponseRowItem {
         buffer,
         lsp_document,
+        capabilities,
         mut rename_state,
     } = row;
     #[cfg(debug_assertions)]
     debug!("[LSP] Rename: workspace edit received");
 
+    let encoding = capabilities
+        .map(ServerCapabilities::position_encoding)
+        .unwrap_or(PositionEncoding::Utf16);
     if let Some(edit) = &ev.edit {
         if let Some(changes) = &edit.changes {
             if let Some(doc) = lsp_document {
                 if let Some(edits) = changes.get(&doc.uri) {
-                    apply_text_edits(ev.entity, buffer, edits.clone(), &mut replace_writer);
+                    apply_text_edits(
+                        ev.entity,
+                        buffer,
+                        encoding,
+                        edits.clone(),
+                        &mut replace_writer,
+                    );
                 }
             }
         }
 
-        workspace_edit_events.write(WorkspaceEditEvent { edit: edit.clone() });
+        workspace_edit_events.write(WorkspaceEditRequested { edit: edit.clone() });
     }
     rename_state.reset();
 }
@@ -87,26 +98,28 @@ pub fn on_lsp_rename(
 /// Helper to request prepare rename
 pub fn request_prepare_rename(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     capabilities: &ServerCapabilities,
     uri: &Url,
     position: Position,
     lsp_w: &mut MessageWriter<LspRequest>,
 ) {
     if capabilities.supports_prepare_rename() {
-        lsp_w.write(LspRequest {
+        lsp_w.write(LspRequest::routed(
             entity,
-            origin: None,
-            msg: LspMessage::PrepareRename {
+            service_ref,
+            LspMessage::PrepareRename {
                 uri: uri.clone(),
                 position,
-                id: 0,
+                id: crate::lsp_ui::session::next_lsp_request_id(),
             },
-        });
+        ));
     }
 }
 
 pub fn execute_rename(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     capabilities: &ServerCapabilities,
     uri: &Url,
     position: Position,
@@ -114,15 +127,15 @@ pub fn execute_rename(
     lsp_w: &mut MessageWriter<LspRequest>,
 ) {
     if capabilities.supports_rename() {
-        lsp_w.write(LspRequest {
+        lsp_w.write(LspRequest::routed(
             entity,
-            origin: None,
-            msg: LspMessage::Rename {
+            service_ref,
+            LspMessage::Rename {
                 uri: uri.clone(),
                 position,
                 new_name,
-                id: 0,
+                id: crate::lsp_ui::session::next_lsp_request_id(),
             },
-        });
+        ));
     }
 }

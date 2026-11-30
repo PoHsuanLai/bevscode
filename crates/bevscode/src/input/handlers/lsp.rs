@@ -10,18 +10,35 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 
+type CompletionLspQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static bevy_lsp::LspDocument>,
+        Option<&'static bevy_lsp::LspServiceRef>,
+        &'static mut crate::lsp_ui::completion::LspCompletionPopup,
+        &'static mut crate::lsp_ui::state::CompletionLifecycle,
+    ),
+    With<CodeEditor>,
+>;
+
+type RenameLspQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static bevy_lsp::LspDocument>,
+        Option<&'static bevy_lsp::LspServiceRef>,
+        &'static bevy_lsp::ServerCapabilities,
+        &'static mut crate::lsp_ui::state::LspRenamePopup,
+    ),
+    With<CodeEditor>,
+>;
+
 pub fn handle_request_completion(
     mut events: MessageReader<RequestCompletionRequested>,
     input_focus: Res<InputFocus>,
     editor_q: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
-    mut lsp_q: Query<
-        (
-            Option<&bevy_lsp::LspDocument>,
-            &mut crate::lsp_ui::completion::LspCompletionPopup,
-            &mut crate::lsp_ui::state::CompletionLifecycle,
-        ),
-        With<CodeEditor>,
-    >,
+    mut lsp_q: CompletionLspQuery,
     mut lsp_w: MessageWriter<bevy_lsp::LspRequest>,
 ) {
     if events.read().next().is_none() {
@@ -33,11 +50,14 @@ pub fn handle_request_completion(
     let Ok((cursor, buffer)) = editor_q.get(entity) else {
         return;
     };
-    let Ok((lsp_document, mut completion_state, mut completion_lc)) = lsp_q.get_mut(entity) else {
+    let Ok((lsp_document, service_ref, mut completion_state, mut completion_lc)) =
+        lsp_q.get_mut(entity)
+    else {
         return;
     };
     request_completion(
         entity,
+        service_ref,
         cursor,
         buffer.rope(),
         &mut completion_state,
@@ -51,14 +71,7 @@ pub fn handle_rename_symbol(
     mut events: MessageReader<RenameSymbolRequested>,
     input_focus: Res<InputFocus>,
     editor_q: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
-    mut lsp_q: Query<
-        (
-            Option<&bevy_lsp::LspDocument>,
-            &bevy_lsp::ServerCapabilities,
-            &mut crate::lsp_ui::state::LspRenamePopup,
-        ),
-        With<CodeEditor>,
-    >,
+    mut lsp_q: RenameLspQuery,
     mut lsp_w: MessageWriter<bevy_lsp::LspRequest>,
 ) {
     if events.read().next().is_none() {
@@ -70,7 +83,8 @@ pub fn handle_rename_symbol(
     let Ok((cursor, buffer)) = editor_q.get(entity) else {
         return;
     };
-    let Ok((lsp_document, capabilities, mut rename_state)) = lsp_q.get_mut(entity) else {
+    let Ok((lsp_document, service_ref, capabilities, mut rename_state)) = lsp_q.get_mut(entity)
+    else {
         return;
     };
     if !capabilities.supports_rename() {
@@ -82,11 +96,12 @@ pub fn handle_rename_symbol(
     let position = bevy_lsp::rope_char_to_lsp_position(
         buffer.rope(),
         cursor.cursor_pos,
-        bevy_lsp::PositionEncoding::Utf16,
+        capabilities.position_encoding(),
     );
     rename_state.start_prepare(position);
     crate::lsp_ui::systems::request_prepare_rename(
         entity,
+        service_ref,
         capabilities,
         &doc.uri,
         position,

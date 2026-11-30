@@ -35,18 +35,18 @@ pub fn on_lsp_signature_help(
 /// [`SignatureLifecycle`] so the response handler can drop stale results.
 pub fn request_signature_help(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     capabilities: &ServerCapabilities,
     uri: &Url,
     position: Position,
     sig_lc: &mut SignatureLifecycle,
     lsp_w: &mut MessageWriter<LspRequest>,
-    session: Option<&crate::lsp_ui::session::LspSession>,
 ) {
     if capabilities.supports_signature_help() {
         let id = sig_lc.new_request();
-        lsp_w.write(crate::lsp_ui::session::lsp_request(
+        lsp_w.write(LspRequest::routed(
             entity,
-            session,
+            service_ref,
             LspMessage::SignatureHelp {
                 uri: uri.clone(),
                 position,

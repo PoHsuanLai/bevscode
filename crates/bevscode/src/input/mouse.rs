@@ -110,17 +110,16 @@ type HoverTimerStateQuery<'w, 's> = Query<
     (
         Entity,
         Option<&'static bevy_lsp::LspDocument>,
+        Option<&'static bevy_lsp::ServerCapabilities>,
         &'static mut crate::lsp_ui::state::LspHoverPopup,
         &'static mut crate::lsp_ui::state::HoverLifecycle,
-        Option<&'static crate::lsp_ui::session::LspSession>,
+        Option<&'static bevy_lsp::LspServiceRef>,
     ),
     With<CodeEditor>,
 >;
 
 #[cfg(feature = "lsp")]
-use crate::lsp_ui::reset_hover_state;
-#[cfg(feature = "lsp")]
-use bevy_lsp::LspMessage;
+use bevy_lsp::{LspMessage, LspRequest};
 
 /// Convert a Bevy picking [`HitData`] position to viewport-local pixel
 /// coordinates. The UI picking backend reports `hit.position` as a
@@ -366,11 +365,23 @@ pub fn on_alt_click(
     #[cfg(feature = "lsp")]
     {
         if let Ok((mut hover_state, mut hover_lc)) = lsp_query.get_mut(entity) {
-            reset_hover_state(&mut hover_state);
+            hover_state.reset();
             hover_lc.dismiss();
         }
     }
 }
+
+#[cfg(feature = "lsp")]
+type CtrlClickLspQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static bevy_lsp::LspDocument>,
+        Option<&'static bevy_lsp::LspServiceRef>,
+        Option<&'static bevy_lsp::ServerCapabilities>,
+    ),
+    With<CodeEditor>,
+>;
 
 /// Ctrl+click observer: trigger an LSP `goto-definition` at the clicked
 /// character. Editor crate only; under `feature = "lsp"`.
@@ -378,15 +389,9 @@ pub fn on_alt_click(
 pub fn on_ctrl_click_goto_definition(
     trigger: On<Pointer<Press>>,
     editor_query: CtrlClickQuery,
-    lsp_query: Query<
-        (
-            Option<&bevy_lsp::LspDocument>,
-            Option<&crate::lsp_ui::session::LspSession>,
-        ),
-        With<CodeEditor>,
-    >,
+    lsp_query: CtrlClickLspQuery,
     keyboard: Res<ButtonInput<KeyCode>>,
-    mut lsp_w: MessageWriter<bevy_lsp::LspRequest>,
+    mut lsp_w: MessageWriter<LspRequest>,
 ) {
     if trigger.event().button != PointerButton::Primary {
         return;
@@ -400,7 +405,7 @@ pub fn on_ctrl_click_goto_definition(
     else {
         return;
     };
-    let Ok((lsp_document, session)) = lsp_query.get(entity) else {
+    let Ok((lsp_document, service_ref, capabilities)) = lsp_query.get(entity) else {
         return;
     };
     let Some(doc) = lsp_document else {
@@ -435,18 +440,17 @@ pub fn on_ctrl_click_goto_definition(
         return;
     }
 
-    let lsp_position = bevy_lsp::rope_char_to_lsp_position(
-        buffer.rope(),
-        char_pos,
-        bevy_lsp::PositionEncoding::Utf16,
-    );
-    lsp_w.write(crate::lsp_ui::session::lsp_request(
+    let encoding = capabilities
+        .map(bevy_lsp::ServerCapabilities::position_encoding)
+        .unwrap_or(bevy_lsp::PositionEncoding::Utf16);
+    let lsp_position = bevy_lsp::rope_char_to_lsp_position(buffer.rope(), char_pos, encoding);
+    lsp_w.write(LspRequest::routed(
         entity,
-        session,
+        service_ref,
         LspMessage::GotoDefinition {
             uri: doc.uri.clone(),
             position: lsp_position,
-            id: 0,
+            id: crate::lsp_ui::session::next_lsp_request_id(),
         },
     ));
 }
@@ -595,7 +599,9 @@ pub fn tick_lsp_hover_timer(
     time: Res<Time>,
     mut lsp_w: MessageWriter<bevy_lsp::LspRequest>,
 ) {
-    for (entity, lsp_document, mut hover_state, mut hover_lc, session) in state_query.iter_mut() {
+    for (entity, lsp_document, capabilities, mut hover_state, mut hover_lc, service_ref) in
+        state_query.iter_mut()
+    {
         let Ok(buffer) = editor_query.get(entity) else {
             continue;
         };
@@ -616,16 +622,15 @@ pub fn tick_lsp_hover_timer(
         let line_start = buffer.line_to_char(line_index);
         let line_len = buffer.line(line_index).len_chars();
         let clamped = line_start + (current_char_pos - line_start).min(line_len.saturating_sub(1));
-        let lsp_position = bevy_lsp::rope_char_to_lsp_position(
-            buffer.rope(),
-            clamped,
-            bevy_lsp::PositionEncoding::Utf16,
-        );
+        let encoding = capabilities
+            .map(bevy_lsp::ServerCapabilities::position_encoding)
+            .unwrap_or(bevy_lsp::PositionEncoding::Utf16);
+        let lsp_position = bevy_lsp::rope_char_to_lsp_position(buffer.rope(), clamped, encoding);
 
         let id = hover_lc.new_request();
-        lsp_w.write(crate::lsp_ui::session::lsp_request(
+        lsp_w.write(LspRequest::routed(
             entity,
-            session,
+            service_ref,
             LspMessage::Hover {
                 uri: doc.uri.clone(),
                 position: lsp_position,

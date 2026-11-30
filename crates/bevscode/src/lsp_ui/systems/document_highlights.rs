@@ -23,7 +23,7 @@ type RequestDocumentHighlightsQuery<'w, 's> = Query<
         Option<&'static LspDocument>,
         &'static mut LspDocumentHighlights,
         &'static crate::settings::LspConfig,
-        Option<&'static crate::lsp_ui::session::LspSession>,
+        Option<&'static bevy_lsp::LspServiceRef>,
     ),
     With<CodeEditor>,
 >;
@@ -67,7 +67,7 @@ pub fn request_document_highlights(
         lsp_document,
         mut highlight_state,
         settings,
-        session,
+        service_ref,
     )) = query.get_mut(focused)
     else {
         return;
@@ -115,13 +115,13 @@ pub fn request_document_highlights(
         cursor_pos,
         capabilities.position_encoding(),
     );
-    lsp_w.write(crate::lsp_ui::session::lsp_request(
+    lsp_w.write(LspRequest::routed(
         entity,
-        session,
+        service_ref,
         LspMessage::DocumentHighlight {
             uri: lsp_document.uri.clone(),
             position,
-            id: 0,
+            id: crate::lsp_ui::session::next_lsp_request_id(),
         },
     ));
 }

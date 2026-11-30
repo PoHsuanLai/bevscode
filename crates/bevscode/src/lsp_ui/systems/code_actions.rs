@@ -40,8 +40,10 @@ pub fn on_lsp_code_actions(
 /// "lightbulb / quick-fix" trigger system (cursor-on-diagnostic or
 /// explicit `Ctrl+.`) will call this directly with the relevant range
 /// and the diagnostics intersecting it.
+#[allow(clippy::too_many_arguments)]
 pub fn request_code_actions(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     capabilities: &ServerCapabilities,
     uri: &Url,
     range: Range,
@@ -51,22 +53,23 @@ pub fn request_code_actions(
 ) {
     if capabilities.supports_code_actions() {
         let id = action_lc.new_request();
-        lsp_w.write(LspRequest {
+        lsp_w.write(LspRequest::routed(
             entity,
-            origin: None,
-            msg: LspMessage::CodeAction {
+            service_ref,
+            LspMessage::CodeAction {
                 uri: uri.clone(),
                 range,
                 diagnostics,
                 id,
             },
-        });
+        ));
     }
 }
 
 /// Execute a code action
 pub fn execute_code_action(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     action: &CodeActionOrCommand,
     lsp_w: &mut MessageWriter<LspRequest>,
 ) {
@@ -78,25 +81,25 @@ pub fn execute_code_action(
             }
 
             if let Some(command) = &action.command {
-                lsp_w.write(LspRequest {
+                lsp_w.write(LspRequest::routed(
                     entity,
-                    origin: None,
-                    msg: LspMessage::ExecuteCommand {
+                    service_ref,
+                    LspMessage::ExecuteCommand {
                         command: command.command.clone(),
                         arguments: command.arguments.clone(),
                     },
-                });
+                ));
             }
         }
         CodeActionOrCommand::Command(command) => {
-            lsp_w.write(LspRequest {
+            lsp_w.write(LspRequest::routed(
                 entity,
-                origin: None,
-                msg: LspMessage::ExecuteCommand {
+                service_ref,
+                LspMessage::ExecuteCommand {
                     command: command.command.clone(),
                     arguments: command.arguments.clone(),
                 },
-            });
+            ));
         }
     }
 }

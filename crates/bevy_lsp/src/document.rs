@@ -3,36 +3,6 @@
 use bevy_ecs::prelude::*;
 use lsp_types::{TextDocumentContentChangeEvent, Url};
 
-/// Relationship pointing a document/editor entity at the entity carrying its
-/// [`crate::LspClient`].
-///
-/// Bevy automatically maintains the inverse [`LspAttachedDocuments`]
-/// component on the service entity. When absent, [`crate::LspPlugin`] falls
-/// back to assuming the [`crate::LspClient`] lives on the same entity.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-#[relationship(relationship_target = LspAttachedDocuments)]
-pub struct LspServiceRef(pub Entity);
-
-/// Automatically maintained list of document/editor entities pointing to a
-/// [`crate::LspClient`] service entity via [`LspServiceRef`].
-#[derive(Component, Debug, Default)]
-#[relationship_target(relationship = LspServiceRef)]
-pub struct LspAttachedDocuments(Vec<Entity>);
-
-impl LspAttachedDocuments {
-    pub fn iter(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.0.iter().copied()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-}
-
 /// One open LSP document. [`crate::LspPlugin`] auto-sends
 /// `textDocument/didChange` on mutation via Bevy change detection.
 #[derive(Component, Debug, Clone)]

@@ -15,10 +15,10 @@ pub mod client;
 mod dispatch;
 pub mod document;
 pub mod messages;
-pub mod origins;
 pub mod plugin;
 pub mod pos;
 pub mod prelude;
+pub mod routing;
 pub mod transport;
 
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
@@ -26,14 +26,14 @@ pub mod test_support;
 
 pub use crate::capabilities::ServerCapabilities;
 pub use crate::client::LspClient;
-pub use crate::document::{LspAttachedDocuments, LspDocument, LspServiceRef};
-pub use crate::messages::{LspRequest, *};
-pub use crate::origins::LspRequestOrigins;
+pub use crate::document::LspDocument;
+pub use crate::messages::*;
 pub use crate::plugin::{LspPlugin, LspSystems};
 pub use crate::pos::{
     lsp_position_to_rope_byte, lsp_position_to_rope_char, rope_byte_to_lsp_position,
     rope_char_to_lsp_position, rope_range_to_lsp_range, PositionEncoding,
 };
+pub use crate::routing::{LspAttachedDocuments, LspRequestOrigins, LspServiceRef};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::transport::StdioTransport;
 #[cfg(target_arch = "wasm32")]

@@ -9,9 +9,9 @@ use bevy_log::{debug, info, trace};
 
 use crate::capabilities::ServerCapabilities;
 use crate::client::LspClient;
-use crate::document::{LspAttachedDocuments, LspDocument, LspServiceRef};
+use crate::document::LspDocument;
 use crate::messages::*;
-use crate::origins::LspRequestOrigins;
+use crate::routing::{LspAttachedDocuments, LspRequestOrigins, LspServiceRef};
 
 /// Ordered system sets registered in [`Update`] by [`LspPlugin`].
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,6 +81,22 @@ type LspClientQuery<'w, 's> = Query<
     ),
 >;
 
+fn trigger_attached<E: EntityEvent + Clone>(
+    commands: &mut Commands,
+    service_entity: Entity,
+    attached: Option<&LspAttachedDocuments>,
+    make_event: impl Fn(Entity) -> E,
+) where
+    for<'a> E::Trigger<'a>: Default,
+{
+    commands.trigger(make_event(service_entity));
+    if let Some(attached) = attached {
+        for doc_entity in attached.iter() {
+            commands.trigger(make_event(doc_entity));
+        }
+    }
+}
+
 fn drain_lsp_responses(
     mut commands: Commands,
     mut clients: LspClientQuery,
@@ -97,39 +113,47 @@ fn drain_lsp_responses(
             );
             match response {
                 R::Initialized { capabilities } => {
-                    client.initialized = true;
-                    server_caps.set((*capabilities).clone());
-                    for msg in std::mem::take(&mut client.pre_init_queue) {
-                        client.send(msg);
-                    }
                     let caps = *capabilities;
-                    commands.trigger(LspServerInitialized {
-                        entity: service_entity,
-                        capabilities: caps.clone(),
-                    });
-                    if let Some(attached) = attached {
-                        for doc_entity in attached.iter() {
-                            commands.trigger(LspServerInitialized {
-                                entity: doc_entity,
-                                capabilities: caps.clone(),
-                            });
+                    server_caps.set(caps.clone());
+                    client.complete_initialize();
+                    trigger_attached(&mut commands, service_entity, attached, |entity| {
+                        LspServerInitialized {
+                            entity,
+                            capabilities: caps.clone(),
                         }
-                    }
+                    });
                 }
                 R::InitFailed { message } => {
-                    client.pre_init_queue.clear();
-                    commands.trigger(LspServerInitFailed {
-                        entity: service_entity,
-                        message: message.clone(),
-                    });
-                    if let Some(attached) = attached {
-                        for doc_entity in attached.iter() {
-                            commands.trigger(LspServerInitFailed {
-                                entity: doc_entity,
-                                message: message.clone(),
-                            });
+                    client.fail_initialize();
+                    trigger_attached(&mut commands, service_entity, attached, |entity| {
+                        LspServerInitFailed {
+                            entity,
+                            message: message.clone(),
                         }
+                    });
+                }
+                R::Crashed {} => {
+                    client.on_crashed();
+                    if let Some(origins) = origins.as_deref_mut() {
+                        origins.clear();
                     }
+                    R::Crashed {}.trigger_entity_event(
+                        service_entity,
+                        attached,
+                        origins.as_deref_mut(),
+                        &mut commands,
+                    );
+                }
+                R::ShutdownAck {} => {
+                    if let Some(origins) = origins.as_deref_mut() {
+                        origins.clear();
+                    }
+                    R::ShutdownAck {}.trigger_entity_event(
+                        service_entity,
+                        attached,
+                        origins.as_deref_mut(),
+                        &mut commands,
+                    );
                 }
                 R::Diagnostics {
                     uri,
@@ -247,14 +271,24 @@ fn dispatch_lsp_requests(
             );
             continue;
         };
-        if let LspMessage::CancelRequest { id } = &req.msg {
-            if let Some(origins) = origins.as_deref_mut() {
-                origins.remove(*id);
+        match &req.msg {
+            LspMessage::CancelRequest { id } => {
+                if let Some(origins) = origins.as_deref_mut() {
+                    origins.cancel(*id);
+                }
             }
-        } else if let (Some(origin), Some(id), Some(origins)) =
-            (req.origin, req.msg.request_id(), origins.as_deref_mut())
-        {
-            origins.track(id, origin);
+            LspMessage::Shutdown | LspMessage::Exit => {
+                if let Some(origins) = origins.as_deref_mut() {
+                    origins.clear();
+                }
+            }
+            _ => {
+                if let (Some(origin), Some(id), Some(origins)) =
+                    (req.origin, req.msg.request_id(), origins.as_deref_mut())
+                {
+                    origins.track(id, origin);
+                }
+            }
         }
         client.send(req.msg);
     }

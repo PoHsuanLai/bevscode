@@ -4,7 +4,7 @@
 //! rename) plus inline decorations (inlay hints, document highlights)
 //! ship inside `CodeEditorPlugins` under the `lsp` feature — no host UI
 //! code required. The host spawns a `LanguageService` entity (owns the
-//! LSP transport), spawns an editor with `LspSession` pointing at it,
+//! LSP transport), spawns an editor with `LspServiceRef` pointing at it,
 //! and sends the `Initialize` / `DidOpen` requests.
 //!
 //! Run: `cargo run --example editor_lsp --features lsp`. Requires

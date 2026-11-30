@@ -51,11 +51,12 @@ type KeyboardLspQuery<'w, 's> = Query<
     's,
     (
         Option<&'static mut bevy_lsp::LspDocument>,
-        &'static bevy_lsp::ServerCapabilities,
-        &'static mut crate::lsp_ui::completion::LspCompletionPopup,
-        &'static mut crate::lsp_ui::state::LspRenamePopup,
-        &'static mut crate::lsp_ui::state::CompletionLifecycle,
-        &'static mut crate::lsp_ui::state::RenameLifecycle,
+        Option<&'static bevy_lsp::LspServiceRef>,
+        Option<&'static bevy_lsp::ServerCapabilities>,
+        Option<&'static mut crate::lsp_ui::completion::LspCompletionPopup>,
+        Option<&'static mut crate::lsp_ui::state::LspRenamePopup>,
+        Option<&'static mut crate::lsp_ui::state::CompletionLifecycle>,
+        Option<&'static mut crate::lsp_ui::state::RenameLifecycle>,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
         &'static LspConfig,
     ),
@@ -86,19 +87,7 @@ pub fn on_focused_keyboard(
     }
 
     #[cfg(feature = "lsp")]
-    let Ok((
-        mut lsp_document,
-        capabilities,
-        mut completion_state,
-        mut rename_state,
-        mut completion_lc,
-        mut rename_lc,
-        syntax_tree,
-        lsp,
-    )) = lsp_query.get_mut(entity)
-    else {
-        return;
-    };
+    let mut lsp_state = lsp_query.get_mut(entity).ok();
 
     let event = &trigger.event().input;
     if !event.state.is_pressed() {
@@ -107,44 +96,60 @@ pub fn on_focused_keyboard(
 
     // Rename modal eats input until dismissed.
     #[cfg(feature = "lsp")]
-    if rename_state.visible {
-        match &event.logical_key {
-            Key::Character(text) => {
-                for c in text.chars() {
-                    if !c.is_control() {
-                        rename_state.new_name.push(c);
+    if let Some((
+        ref lsp_document,
+        ref service_ref,
+        ref capabilities,
+        _,
+        Some(ref mut rename_state),
+        _,
+        Some(ref mut rename_lc),
+        _,
+        _,
+    )) = lsp_state
+    {
+        if rename_state.visible {
+            match &event.logical_key {
+                Key::Character(text) => {
+                    for c in text.chars() {
+                        if !c.is_control() {
+                            rename_state.new_name.push(c);
+                        }
                     }
                 }
-            }
-            Key::Space => rename_state.new_name.push(' '),
-            Key::Backspace => {
-                rename_state.new_name.pop();
-            }
-            Key::Enter => {
-                if rename_state.can_submit() {
-                    if let (Some(position), Some(doc)) =
-                        (rename_state.position, lsp_document.as_deref())
-                    {
-                        crate::lsp_ui::systems::execute_rename(
-                            entity,
-                            capabilities,
-                            &doc.uri,
-                            position,
-                            rename_state.new_name.clone(),
-                            &mut lsp_w,
-                        );
-                    }
+                Key::Space => rename_state.new_name.push(' '),
+                Key::Backspace => {
+                    rename_state.new_name.pop();
                 }
-                rename_state.reset();
-                rename_lc.dismiss();
+                Key::Enter => {
+                    if rename_state.can_submit() {
+                        if let (Some(position), Some(doc), Some(caps)) = (
+                            rename_state.position,
+                            lsp_document.as_deref(),
+                            capabilities.as_deref(),
+                        ) {
+                            crate::lsp_ui::systems::execute_rename(
+                                entity,
+                                service_ref.as_deref(),
+                                caps,
+                                &doc.uri,
+                                position,
+                                rename_state.new_name.clone(),
+                                &mut lsp_w,
+                            );
+                        }
+                    }
+                    rename_state.reset();
+                    rename_lc.dismiss();
+                }
+                Key::Escape => {
+                    rename_state.reset();
+                    rename_lc.dismiss();
+                }
+                _ => {}
             }
-            Key::Escape => {
-                rename_state.reset();
-                rename_lc.dismiss();
-            }
-            _ => {}
+            return;
         }
-        return;
     }
 
     // Shortcut keystrokes (Ctrl+C, Cmd+S, …) are handled by the action
@@ -173,17 +178,30 @@ pub fn on_focused_keyboard(
                         indentation,
                     },
                     #[cfg(feature = "lsp")]
-                    &mut InsertCharLspCtx {
-                        lsp,
-                        entity,
+                    lsp_state.as_mut().and_then(|(
+                        lsp_document,
+                        service_ref,
                         capabilities,
-                        completion_state: &mut completion_state,
-                        completion_lc: &mut completion_lc,
-                        lsp_document: lsp_document.as_deref_mut(),
+                        completion_state,
+                        _,
+                        completion_lc,
+                        _,
                         syntax_tree,
-                        lsp_w: &mut lsp_w,
-                        suggest,
-                    },
+                        lsp,
+                    )| {
+                        Some(InsertCharLspCtx {
+                            lsp,
+                            entity,
+                            service_ref: service_ref.as_deref(),
+                            capabilities: capabilities.as_deref()?,
+                            completion_state: completion_state.as_deref_mut()?,
+                            completion_lc: completion_lc.as_deref_mut()?,
+                            lsp_document: lsp_document.as_deref_mut(),
+                            syntax_tree: *syntax_tree,
+                            lsp_w: &mut lsp_w,
+                            suggest,
+                        })
+                    }),
                 );
             }
         }
@@ -196,8 +214,9 @@ pub fn on_focused_keyboard(
                 ' ',
             );
             #[cfg(feature = "lsp")]
+            if let Some((_, _, _, Some(completion_state), _, Some(completion_lc), _, _, _)) =
+                &mut lsp_state
             {
-                let _ = &lsp_document;
                 completion_state.dismiss();
                 completion_lc.dismiss();
             }
@@ -219,6 +238,7 @@ struct InsertCharCtx<'a> {
 struct InsertCharLspCtx<'a, 'w> {
     lsp: &'a LspConfig,
     entity: Entity,
+    service_ref: Option<&'a bevy_lsp::LspServiceRef>,
     capabilities: &'a bevy_lsp::ServerCapabilities,
     completion_state: &'a mut crate::lsp_ui::completion::LspCompletionPopup,
     completion_lc: &'a mut crate::lsp_ui::state::CompletionLifecycle,
@@ -231,7 +251,7 @@ struct InsertCharLspCtx<'a, 'w> {
 fn insert_typed_char(
     c: char,
     ctx: &mut InsertCharCtx<'_>,
-    #[cfg(feature = "lsp")] lsp_ctx: &mut InsertCharLspCtx<'_, '_>,
+    #[cfg(feature = "lsp")] mut lsp_ctx: Option<InsertCharLspCtx<'_, '_>>,
 ) {
     let InsertCharCtx {
         sel,
@@ -342,18 +362,19 @@ fn insert_typed_char(
     }
 
     #[cfg(feature = "lsp")]
+    if let Some(InsertCharLspCtx {
+        lsp,
+        entity,
+        service_ref,
+        capabilities,
+        completion_state,
+        completion_lc,
+        lsp_document,
+        syntax_tree,
+        lsp_w,
+        suggest,
+    }) = lsp_ctx.as_mut()
     {
-        let InsertCharLspCtx {
-            lsp,
-            entity,
-            capabilities,
-            completion_state,
-            completion_lc,
-            lsp_document,
-            syntax_tree,
-            lsp_w,
-            suggest,
-        } = lsp_ctx;
         let entity = *entity;
 
         if lsp.completion.enabled {
@@ -412,6 +433,7 @@ fn insert_typed_char(
                 completion_lc.dismiss();
                 request_completion(
                     entity,
+                    *service_ref,
                     cursor,
                     buffer.rope(),
                     completion_state,
@@ -429,6 +451,7 @@ fn insert_typed_char(
                         completion_state.start_char_index = word_start;
                         request_completion(
                             entity,
+                            *service_ref,
                             cursor,
                             buffer.rope(),
                             completion_state,

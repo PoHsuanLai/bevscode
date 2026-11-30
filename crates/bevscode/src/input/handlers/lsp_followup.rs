@@ -22,7 +22,6 @@ pub fn lsp_followup(
     editor_q: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
     mut lsp_q: Query<
         (
-            &bevy_lsp::LspClient,
             Option<&mut bevy_lsp::LspDocument>,
             &mut crate::lsp_ui::completion::LspCompletionPopup,
             &mut crate::lsp_ui::state::CompletionLifecycle,
@@ -42,8 +41,7 @@ pub fn lsp_followup(
     let Ok((cursor, buffer)) = editor_q.get(entity) else {
         return;
     };
-    let Ok((lsp_client, lsp_document, mut completion_state, mut completion_lc)) =
-        lsp_q.get_mut(entity)
+    let Ok((lsp_document, mut completion_state, mut completion_lc)) = lsp_q.get_mut(entity)
     else {
         return;
     };
@@ -68,5 +66,5 @@ pub fn lsp_followup(
         }
     }
 
-    let _ = (buffer, lsp_client, lsp_document);
+    let _ = (buffer, lsp_document);
 }

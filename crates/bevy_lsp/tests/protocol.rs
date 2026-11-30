@@ -1,5 +1,6 @@
 #![cfg(all(not(target_arch = "wasm32"), feature = "test-support"))]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -8,14 +9,20 @@ use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
 use bevy_lsp::test_support::FakeLanguageServer;
 use bevy_lsp::{
-    LspAttachedDocuments, LspClient, LspDiagnosticsUpdated, LspDocument, LspHoverResponse,
-    LspMessage, LspPlugin, LspRequest, LspRequestFailed, LspRequestOrigins, LspServerCrashed,
-    LspServerInitFailed, LspServerInitialized, LspServiceRef, LspShutdownAck, ServerCapabilities,
+    LspAttachedDocuments, LspClient, LspConfigurationRequested, LspDiagnosticsUpdated, LspDocument,
+    LspHoverResponse, LspMessage, LspPlugin, LspRequest, LspRequestFailed, LspRequestOrigins,
+    LspServerCrashed, LspServerInitFailed, LspServerInitialized, LspServiceRef, LspShutdownAck,
+    ServerCapabilities,
 };
-use lsp_types::notification::{DidChangeTextDocument, DidOpenTextDocument, Notification, PublishDiagnostics};
-use lsp_types::request::{GotoDefinition, HoverRequest, Initialize, Request, Shutdown};
+use lsp_types::notification::{
+    Cancel, DidChangeTextDocument, DidOpenTextDocument, Exit, Notification, PublishDiagnostics,
+};
+use lsp_types::request::{
+    GotoDefinition, HoverRequest, Initialize, Request, Shutdown, WorkspaceConfiguration,
+};
 use lsp_types::{
-    ClientCapabilities, Position, PublishDiagnosticsParams, Range, ServerCapabilities as LspServerCaps,
+    ClientCapabilities, ConfigurationItem, ConfigurationParams, Position,
+    PublishDiagnosticsParams, Range, ServerCapabilities as LspServerCaps,
     TextDocumentContentChangeEvent, Url,
 };
 
@@ -395,4 +402,221 @@ fn flush_document_changes_dispatches_in_single_frame() {
         false
     });
     assert!(saw_did_change, "didChange never arrived");
+}
+
+#[test]
+fn manual_shutdown_and_exit_does_not_emit_crash() {
+    #[derive(Resource, Default)]
+    struct State {
+        acks: usize,
+        crashes: usize,
+    }
+
+    let mut app = setup_app();
+    app.init_resource::<State>();
+    app.add_observer(|_t: On<LspShutdownAck>, mut s: ResMut<State>| {
+        s.acks += 1;
+    });
+    app.add_observer(|_t: On<LspServerCrashed>, mut s: ResMut<State>| {
+        s.crashes += 1;
+    });
+
+    let (transport, mut fake) = FakeLanguageServer::new(LspServerCaps::default());
+    let mut client = LspClient::new();
+    client.start_with(transport);
+    let service = app.world_mut().spawn(client).id();
+    init_service(&mut app, service);
+
+    app.world_mut().write_message(LspRequest {
+        entity: service,
+        origin: None,
+        msg: LspMessage::Shutdown,
+    });
+    assert!(run_until(&mut app, Duration::from_secs(5), |app| {
+        app.world().resource::<State>().acks == 1
+    }));
+
+    app.world_mut().write_message(LspRequest {
+        entity: service,
+        origin: None,
+        msg: LspMessage::Exit,
+    });
+    let saw_exit = run_until(&mut app, Duration::from_secs(5), |_| {
+        while let Some(n) = fake.try_recv_notification() {
+            if n.method == Exit::METHOD {
+                return true;
+            }
+        }
+        false
+    });
+    assert!(saw_exit, "exit notification never arrived");
+
+    fake.simulate_exit();
+    for _ in 0..10 {
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.world().resource::<State>().crashes, 0);
+}
+
+#[test]
+fn pre_init_cancel_request_drops_queued_item_without_sending() {
+    let mut app = setup_app();
+    let (transport, fake) = FakeLanguageServer::new(LspServerCaps {
+        hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
+        ..Default::default()
+    });
+    let hover_hits = Arc::new(AtomicUsize::new(0));
+    let hover_hits_clone = hover_hits.clone();
+    fake.set_request_handler::<HoverRequest, _, _>(move |_| {
+        hover_hits_clone.fetch_add(1, Ordering::SeqCst);
+        async move { Ok(None) }
+    });
+
+    let mut client = LspClient::new();
+    client.start_with(transport);
+    let service = app.world_mut().spawn(client).id();
+    let uri = Url::parse("file:///tmp/test/pre_cancel.rs").unwrap();
+    let editor = app
+        .world_mut()
+        .spawn((LspDocument::new(uri.clone(), "rust"), LspServiceRef(service)))
+        .id();
+
+    app.world_mut().write_message(LspRequest {
+        entity: service,
+        origin: Some(editor),
+        msg: LspMessage::Hover {
+            uri,
+            position: Position::new(0, 0),
+            id: 42,
+        },
+    });
+    app.update();
+
+    app.world_mut().write_message(LspRequest {
+        entity: service,
+        origin: None,
+        msg: LspMessage::CancelRequest { id: 42 },
+    });
+    app.update();
+
+    init_service(&mut app, service);
+    for _ in 0..10 {
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    assert_eq!(hover_hits.load(Ordering::SeqCst), 0);
+    let mut origins = app.world_mut().get_mut::<LspRequestOrigins>(service).unwrap();
+    assert_eq!(origins.resolve(42), None);
+    while let Some(n) = fake.try_recv_notification() {
+        assert_ne!(n.method, Cancel::METHOD, "should not send $/cancelRequest for un-sent item");
+    }
+}
+
+#[test]
+fn double_start_with_and_double_initialize_are_clean() {
+    #[derive(Resource, Default)]
+    struct Counts {
+        inits: usize,
+        crashes: usize,
+    }
+
+    let mut app = setup_app();
+    app.init_resource::<Counts>();
+    app.add_observer(|_t: On<LspServerInitialized>, mut c: ResMut<Counts>| {
+        c.inits += 1;
+    });
+    app.add_observer(|_t: On<LspServerCrashed>, mut c: ResMut<Counts>| {
+        c.crashes += 1;
+    });
+
+    let (transport1, _fake1) = FakeLanguageServer::new(LspServerCaps::default());
+    let (transport2, _fake2) = FakeLanguageServer::new(LspServerCaps {
+        hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
+        ..Default::default()
+    });
+
+    let mut client = LspClient::new();
+    client.start_with(transport1);
+    let service = app.world_mut().spawn(client).id();
+    app.update();
+
+    app.world_mut()
+        .get_mut::<LspClient>(service)
+        .unwrap()
+        .start_with(transport2);
+    for _ in 0..5 {
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        app.world().resource::<Counts>().crashes,
+        0,
+        "replacing transport cleanly must not emit LspServerCrashed"
+    );
+
+    init_service(&mut app, service);
+    app.world_mut().write_message(LspRequest {
+        entity: service,
+        origin: None,
+        msg: LspMessage::Initialize {
+            root_uri: Url::parse("file:///tmp/test").unwrap(),
+            capabilities: Box::new(ClientCapabilities::default()),
+        },
+    });
+    for _ in 0..5 {
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let counts = app.world().resource::<Counts>();
+    assert_eq!(counts.inits, 1, "duplicate initialize should be ignored");
+    assert_eq!(counts.crashes, 0);
+    assert!(app.world().get::<LspClient>(service).unwrap().is_ready());
+}
+
+#[test]
+fn inbound_workspace_configuration_roundtrips_response() {
+    let mut app = setup_app();
+    let (transport, fake) = FakeLanguageServer::new(LspServerCaps::default());
+    let mut client = LspClient::new();
+    client.start_with(transport);
+    let service = app.world_mut().spawn(client).id();
+
+    app.add_observer(
+        |trigger: On<LspConfigurationRequested>, mut lsp_w: MessageWriter<LspRequest>| {
+            let ev = trigger.event();
+            lsp_w.write(LspRequest {
+                entity: ev.entity,
+                origin: None,
+                msg: LspMessage::RespondConfiguration {
+                    request_id: ev.request_id,
+                    items: vec![serde_json::json!({"tabSize": 4})],
+                },
+            });
+        },
+    );
+
+    init_service(&mut app, service);
+
+    let reply_rx = fake.send_request::<WorkspaceConfiguration>(ConfigurationParams {
+        items: vec![ConfigurationItem {
+            scope_uri: None,
+            section: Some("editor".into()),
+        }],
+    });
+
+    let mut response = None;
+    assert!(run_until(&mut app, Duration::from_secs(5), |_| {
+        if let Ok(res) = reply_rx.try_recv() {
+            response = Some(res);
+            return true;
+        }
+        false
+    }));
+    let values = response
+        .unwrap()
+        .expect("workspace/configuration response should succeed");
+    assert_eq!(values, vec![serde_json::json!({"tabSize": 4})]);
 }

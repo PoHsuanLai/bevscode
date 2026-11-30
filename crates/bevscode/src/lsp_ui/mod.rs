@@ -71,15 +71,15 @@ pub mod prelude {
     };
     pub use super::systems::{
         execute_code_action, request_code_actions, request_inlay_hints, request_signature_help,
-        sync_lsp_document, DiagnosticMarker, LocationType, MultipleLocationsEvent,
-        NavigateToFileEvent,
+        sync_lsp_document, DiagnosticMarker, LocationType, MultipleLocations, NavigateToFile,
+        WorkspaceEditRequested,
     };
 }
 
 pub use bevy_lsp::{
     CodeActionOrCommand, LspAttachedDocuments, LspClient, LspDocument, LspMessage, LspRequest,
-    LspRequestFailed, LspRequestOrigins, LspResponse, LspServerInitFailed, LspServiceRef,
-    LspSystems, ServerCapabilities,
+    LspRequestFailed, LspRequestOrigins, LspServerInitFailed, LspServiceRef, LspSystems,
+    ServerCapabilities,
 };
 pub use completion::{
     LspCompletionPopup, UnifiedCompletionItem, WordCompletionItem, COMPLETION_MAX_VISIBLE_DEFAULT,
@@ -90,15 +90,12 @@ pub use lifecycle::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use session::spawn_language_service;
-pub use session::{attach_lsp, lsp_request, LspCaps, LspReady, LspSession};
+pub use session::{attach_lsp, LspReady};
 pub use state::{
     LspCodeActionsPopup, LspDebounceTimers, LspDidChangeBatcher, LspDocumentHighlights,
     LspHoverPopup, LspInlayHints, LspRenamePopup, LspSignatureHelpPopup, PendingLspRequest,
 };
 pub use systems::{
-    sync_lsp_document, DiagnosticMarker, LocationType, MultipleLocationsEvent, NavigateToFileEvent,
+    sync_lsp_document, DiagnosticMarker, LocationType, MultipleLocations, NavigateToFile,
+    WorkspaceEditRequested,
 };
-
-pub fn reset_hover_state(hover_state: &mut state::LspHoverPopup) {
-    hover_state.reset();
-}

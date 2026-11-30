@@ -85,6 +85,15 @@ impl PopupLifecycleData {
         true
     }
 
+    /// Marks the request `id` as failed. Dismisses only when `id` matches
+    /// the latest issued request (`request_id`) so older cancellations do
+    /// not hide a newer request.
+    pub fn fail_request(&mut self, id: u64) {
+        if id != 0 && id == self.request_id {
+            self.dismiss();
+        }
+    }
+
     /// Schedule dismissal after `ms` milliseconds. Cancelled by setting
     /// `dismiss_after = None` (e.g. when the pointer re-enters the
     /// popup or the hot zone).
