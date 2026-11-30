@@ -71,8 +71,8 @@ pub fn on_focused_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
     mut editor_query: FocusedKeyboardEditorQuery,
     #[cfg(feature = "lsp")] mut lsp_query: KeyboardLspQuery,
-    #[cfg(feature = "lsp")] mut lsp_w: MessageWriter<bevy_lsp::LspRequest>,
-    #[cfg(feature = "lsp")] suggest_q: Query<&crate::settings::Suggest, With<CodeEditor>>,
+    #[cfg(feature = "lsp")] mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
+    #[cfg(feature = "lsp")] suggest_query: Query<&crate::settings::Suggest, With<CodeEditor>>,
     keyboard: Res<ButtonInput<KeyCode>>,
 ) {
     let entity = trigger.event().focused_entity;
@@ -103,7 +103,7 @@ pub fn on_focused_keyboard(
         _,
         Some(ref mut rename_state),
         _,
-        Some(ref mut rename_lc),
+        Some(ref mut rename_lifecycle),
         _,
         _,
     )) = lsp_state
@@ -135,16 +135,16 @@ pub fn on_focused_keyboard(
                                 &doc.uri,
                                 position,
                                 rename_state.new_name.clone(),
-                                &mut lsp_w,
+                                &mut lsp_requests,
                             );
                         }
                     }
                     rename_state.reset();
-                    rename_lc.dismiss();
+                    rename_lifecycle.dismiss();
                 }
                 Key::Escape => {
                     rename_state.reset();
-                    rename_lc.dismiss();
+                    rename_lifecycle.dismiss();
                 }
                 _ => {}
             }
@@ -159,7 +159,7 @@ pub fn on_focused_keyboard(
     }
 
     #[cfg(feature = "lsp")]
-    let suggest = suggest_q.get(entity).ok();
+    let suggest = suggest_query.get(entity).ok();
 
     match &event.logical_key {
         Key::Character(text) => {
@@ -184,7 +184,7 @@ pub fn on_focused_keyboard(
                         capabilities,
                         completion_state,
                         _,
-                        completion_lc,
+                        completion_lifecycle,
                         _,
                         syntax_tree,
                         lsp,
@@ -195,10 +195,10 @@ pub fn on_focused_keyboard(
                             service_ref: service_ref.as_deref(),
                             capabilities: capabilities.as_deref()?,
                             completion_state: completion_state.as_deref_mut()?,
-                            completion_lc: completion_lc.as_deref_mut()?,
+                            completion_lifecycle: completion_lifecycle.as_deref_mut()?,
                             lsp_document: lsp_document.as_deref_mut(),
                             syntax_tree: *syntax_tree,
-                            lsp_w: &mut lsp_w,
+                            lsp_requests: &mut lsp_requests,
                             suggest,
                         })
                     }),
@@ -214,11 +214,11 @@ pub fn on_focused_keyboard(
                 ' ',
             );
             #[cfg(feature = "lsp")]
-            if let Some((_, _, _, Some(completion_state), _, Some(completion_lc), _, _, _)) =
+            if let Some((_, _, _, Some(completion_state), _, Some(completion_lifecycle), _, _, _)) =
                 &mut lsp_state
             {
                 completion_state.dismiss();
-                completion_lc.dismiss();
+                completion_lifecycle.dismiss();
             }
         }
         _ => {}
@@ -241,10 +241,10 @@ struct InsertCharLspCtx<'a, 'w> {
     service_ref: Option<&'a bevy_lsp::LspServiceRef>,
     capabilities: &'a bevy_lsp::ServerCapabilities,
     completion_state: &'a mut crate::lsp_ui::completion::LspCompletionPopup,
-    completion_lc: &'a mut crate::lsp_ui::state::CompletionLifecycle,
+    completion_lifecycle: &'a mut crate::lsp_ui::state::CompletionLifecycle,
     lsp_document: Option<&'a mut bevy_lsp::LspDocument>,
     syntax_tree: Option<&'a bevy_tree_sitter::SyntaxTree>,
-    lsp_w: &'a mut MessageWriter<'w, bevy_lsp::LspRequest>,
+    lsp_requests: &'a mut MessageWriter<'w, bevy_lsp::LspRequest>,
     suggest: Option<&'a crate::settings::Suggest>,
 }
 
@@ -368,10 +368,10 @@ fn insert_typed_char(
         service_ref,
         capabilities,
         completion_state,
-        completion_lc,
+        completion_lifecycle,
         lsp_document,
         syntax_tree,
-        lsp_w,
+        lsp_requests,
         suggest,
     }) = lsp_ctx.as_mut()
     {
@@ -430,16 +430,16 @@ fn insert_typed_char(
 
             if is_trigger && in_completion_context {
                 completion_state.dismiss();
-                completion_lc.dismiss();
+                completion_lifecycle.dismiss();
                 request_completion(
                     entity,
                     *service_ref,
                     cursor,
                     buffer.rope(),
                     completion_state,
-                    completion_lc,
+                    completion_lifecycle,
                     lsp_document.as_deref(),
-                    lsp_w,
+                    lsp_requests,
                 );
             } else if (c.is_alphanumeric() || c == '_') && in_completion_context {
                 if completion_state.visible {
@@ -455,15 +455,15 @@ fn insert_typed_char(
                             cursor,
                             buffer.rope(),
                             completion_state,
-                            completion_lc,
+                            completion_lifecycle,
                             lsp_document.as_deref(),
-                            lsp_w,
+                            lsp_requests,
                         );
                     }
                 }
             } else if completion_state.visible {
                 completion_state.dismiss();
-                completion_lc.dismiss();
+                completion_lifecycle.dismiss();
             }
         }
     }

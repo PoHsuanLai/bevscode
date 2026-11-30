@@ -165,7 +165,7 @@ impl FakeLanguageServer {
     }
 
     /// Triggers the transport exit signal and drops the server driver,
-    /// causing the client to observe [`crate::LspResponse::Crashed`].
+    /// causing the client to observe [`crate::LspServerCrashed`].
     pub fn simulate_exit(&mut self) {
         if let Some(tx) = self.exit_tx.take() {
             let _ = tx.send(());

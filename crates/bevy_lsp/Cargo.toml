@@ -14,6 +14,7 @@ categories = ["game-development", "development-tools"]
 bevy_app = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_log = { workspace = true }
+bevy_lsp_macros = { path = "../bevy_lsp_macros" }
 bevy_tasks = { workspace = true }
 
 async-lsp = { version = "0.2", default-features = false, features = ["tracing"] }

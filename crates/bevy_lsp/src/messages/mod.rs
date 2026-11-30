@@ -3,6 +3,7 @@
 
 mod events;
 mod outbound;
+mod response;
 
 pub use events::{
     LspApplyEditRequested, LspCallHierarchyIncomingCallsResponse,
@@ -27,5 +28,5 @@ pub use events::{
     LspWillSaveWaitUntilResponse, LspWorkDoneProgressCreateRequested,
     LspWorkspaceDiagnosticResponse, LspWorkspaceFoldersRequested, LspWorkspaceSymbolsResponse,
 };
-pub(crate) use events::LspResponse;
 pub use outbound::{CodeActionOrCommand, LspMessage, LspRequest, WorkspaceSymbolResponseItem};
+pub(crate) use response::LspResponse;

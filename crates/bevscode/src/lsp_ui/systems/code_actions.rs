@@ -12,10 +12,10 @@ use bevy_lsp::{
 
 pub fn on_lsp_code_actions(
     trigger: On<LspCodeActionsResponse>,
-    mut q: Query<(&mut LspCodeActionsPopup, &mut CodeActionsLifecycle), With<CodeEditor>>,
+    mut query: Query<(&mut LspCodeActionsPopup, &mut CodeActionsLifecycle), With<CodeEditor>>,
 ) {
     let ev = trigger.event();
-    let Ok((mut action_state, mut action_lc)) = q.get_mut(ev.entity) else {
+    let Ok((mut action_state, mut actions_lifecycle)) = query.get_mut(ev.entity) else {
         return;
     };
     #[cfg(debug_assertions)]
@@ -24,7 +24,7 @@ pub fn on_lsp_code_actions(
         ev.id,
         ev.actions.len()
     );
-    if !action_lc.accept_response(ev.id) {
+    if !actions_lifecycle.accept_response(ev.id) {
         return;
     }
     action_state.actions = ev.actions.clone();
@@ -48,12 +48,12 @@ pub fn request_code_actions(
     uri: &Url,
     range: Range,
     diagnostics: Vec<Diagnostic>,
-    action_lc: &mut CodeActionsLifecycle,
-    lsp_w: &mut MessageWriter<LspRequest>,
+    actions_lifecycle: &mut CodeActionsLifecycle,
+    lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     if capabilities.supports_code_actions() {
-        let id = action_lc.new_request();
-        lsp_w.write(LspRequest::routed(
+        let id = actions_lifecycle.new_request();
+        lsp_requests.write(LspRequest::routed(
             entity,
             service_ref,
             LspMessage::CodeAction {
@@ -71,7 +71,7 @@ pub fn execute_code_action(
     entity: Entity,
     service_ref: Option<&bevy_lsp::LspServiceRef>,
     action: &CodeActionOrCommand,
-    lsp_w: &mut MessageWriter<LspRequest>,
+    lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     match action {
         CodeActionOrCommand::Action(action) => {
@@ -81,7 +81,7 @@ pub fn execute_code_action(
             }
 
             if let Some(command) = &action.command {
-                lsp_w.write(LspRequest::routed(
+                lsp_requests.write(LspRequest::routed(
                     entity,
                     service_ref,
                     LspMessage::ExecuteCommand {
@@ -92,7 +92,7 @@ pub fn execute_code_action(
             }
         }
         CodeActionOrCommand::Command(command) => {
-            lsp_w.write(LspRequest::routed(
+            lsp_requests.write(LspRequest::routed(
                 entity,
                 service_ref,
                 LspMessage::ExecuteCommand {

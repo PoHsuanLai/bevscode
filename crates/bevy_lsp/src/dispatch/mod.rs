@@ -5,6 +5,7 @@ mod features;
 use std::sync::Arc;
 
 use async_lsp::ServerSocket;
+use bevy_ecs::prelude::Entity;
 use lsp_types::notification::{
     DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles,
     DidChangeWorkspaceFolders, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
@@ -17,16 +18,72 @@ use lsp_types::request::{
     ExecuteCommand, FoldingRangeRequest, Formatting, GotoDeclaration, GotoDefinition,
     GotoImplementation, GotoTypeDefinition, InlayHintRequest, InlayHintResolveRequest,
     LinkedEditingRange, MonikerRequest, OnTypeFormatting, RangeFormatting, References, Rename,
-    ResolveCompletionItem, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
-    SemanticTokensFullRequest, SemanticTokensRangeRequest, TypeHierarchyPrepare,
-    TypeHierarchySubtypes, TypeHierarchySupertypes, WillSaveWaitUntil, WorkspaceDiagnosticRequest,
-    WorkspaceSymbolRequest, WorkspaceSymbolResolve,
+    Request as LspRequestTrait, ResolveCompletionItem, SelectionRangeRequest,
+    SemanticTokensFullDeltaRequest, SemanticTokensFullRequest, SemanticTokensRangeRequest,
+    TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes, WillSaveWaitUntil,
+    WorkspaceDiagnosticRequest, WorkspaceSymbolRequest, WorkspaceSymbolResolve,
 };
 use lsp_types::*;
 
 use crate::client::fulfill_slot;
 use crate::client::{emit, fire, spawn_request, text_pos, InboundReplySlots, InflightAborts, Tx};
-use crate::messages::{LspMessage, LspResponse, WorkspaceSymbolResponseItem};
+use crate::messages::{
+    LspCallHierarchyIncomingCallsResponse, LspCallHierarchyOutgoingCallsResponse,
+    LspColorPresentationsResponse, LspDeclarationResponse, LspDefinitionResponse,
+    LspDocumentColorsResponse, LspDocumentDiagnosticResponse, LspDocumentHighlightsResponse,
+    LspDocumentLinksResponse, LspDocumentSymbolsResponse, LspFoldingRangesResponse,
+    LspFormatResponse, LspImplementationResponse, LspInlayHintsResponse,
+    LspLinkedEditingRangesResponse, LspMessage, LspMonikersResponse, LspOnTypeFormattingResponse,
+    LspPrepareCallHierarchyResponse, LspPrepareTypeHierarchyResponse, LspRangeFormattingResponse,
+    LspReferencesResponse, LspRenameResponse, LspResolvedCodeAction, LspResolvedCompletionItem,
+    LspResolvedDocumentLink, LspResolvedInlayHint, LspResolvedWorkspaceSymbol, LspResponse,
+    LspSelectionRangesResponse, LspSemanticTokensDeltaResponse, LspSemanticTokensRangeResponse,
+    LspSemanticTokensResponse, LspTypeDefinitionResponse, LspTypeHierarchySubtypesResponse,
+    LspTypeHierarchySupertypesResponse, LspWillSaveWaitUntilResponse,
+    LspWorkspaceDiagnosticResponse, LspWorkspaceSymbolsResponse, WorkspaceSymbolResponseItem,
+};
+use crate::transport::MaybeSend;
+
+fn spawn_reply<R, F>(
+    server: &ServerSocket,
+    tx: &Tx,
+    aborts: &InflightAborts,
+    id: u64,
+    params: R::Params,
+    into_response: F,
+) where
+    R: LspRequestTrait + 'static,
+    R::Params: MaybeSend + 'static,
+    R::Result: MaybeSend + 'static,
+    F: FnOnce(u64, R::Result) -> LspResponse + MaybeSend + 'static,
+{
+    spawn_request::<R>(server, tx, aborts, Some(id), params, move |result, tx| {
+        emit(tx, into_response(id, result));
+    });
+}
+
+fn spawn_goto<R, F>(
+    server: &ServerSocket,
+    tx: &Tx,
+    aborts: &InflightAborts,
+    uri: Url,
+    position: Position,
+    id: u64,
+    build: F,
+) where
+    R: LspRequestTrait<Params = GotoDefinitionParams, Result = Option<GotoDefinitionResponse>>
+        + 'static,
+    F: FnOnce(u64, Vec<Location>) -> LspResponse + MaybeSend + 'static,
+{
+    let params = GotoDefinitionParams {
+        text_document_position_params: text_pos(uri, position),
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    };
+    spawn_reply::<R, _>(server, tx, aborts, id, params, move |id, result| {
+        build(id, flatten_goto(result))
+    });
+}
 
 pub(crate) fn dispatch(
     server: &ServerSocket,
@@ -36,76 +93,6 @@ pub(crate) fn dispatch(
     message: LspMessage,
 ) {
     use LspMessage as M;
-
-    macro_rules! goto_req {
-        ($req:ty, $resp_var:ident, $uri:expr, $pos:expr, $id:expr) => {{
-            let id = $id;
-            let params = GotoDefinitionParams {
-                text_document_position_params: text_pos($uri, $pos),
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            };
-            spawn_request::<$req>(server, tx, aborts, Some(id), params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::$resp_var {
-                        id,
-                        locations: flatten_goto(result),
-                    },
-                );
-            });
-        }};
-    }
-
-    macro_rules! opt_req {
-        ($req:ty, $params:expr, $id:expr, $resp_var:ident . $field:ident) => {{
-            let id = $id;
-            spawn_request::<$req>(server, tx, aborts, Some(id), $params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::$resp_var {
-                        id,
-                        $field: result.unwrap_or_default(),
-                    },
-                );
-            });
-        }};
-    }
-
-    macro_rules! raw_req {
-        ($req:ty, $params:expr, $id:expr, $resp_var:ident . $field:ident) => {{
-            let id = $id;
-            spawn_request::<$req>(server, tx, aborts, Some(id), $params, move |result, tx| {
-                emit(
-                    tx,
-                    LspResponse::$resp_var {
-                        id,
-                        $field: result,
-                    },
-                );
-            });
-        }};
-    }
-
-    macro_rules! doc_params {
-        ($ty:ident, $uri:expr) => {
-            $ty {
-                text_document: TextDocumentIdentifier { uri: $uri },
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            }
-        };
-    }
-
-    macro_rules! pos_params {
-        ($ty:ident, $uri:expr, $pos:expr) => {
-            $ty {
-                text_document_position_params: text_pos($uri, $pos),
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            }
-        };
-    }
 
     match message {
         // Handled directly in `LspClient::send`.
@@ -161,14 +148,23 @@ pub(crate) fn dispatch(
                 reason,
             },
         ),
-        M::WillSaveWaitUntil { uri, reason, id } => opt_req!(
-            WillSaveWaitUntil,
+        M::WillSaveWaitUntil { uri, reason, id } => spawn_reply::<WillSaveWaitUntil, _>(
+            server,
+            tx,
+            aborts,
+            id,
             WillSaveTextDocumentParams {
                 text_document: TextDocumentIdentifier { uri },
                 reason,
             },
-            id,
-            WillSaveWaitUntil.edits
+            |id, result| {
+                LspWillSaveWaitUntilResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    edits: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
         M::DidChangeConfiguration { settings } => {
             fire::<DidChangeConfiguration>(server, DidChangeConfigurationParams { settings })
@@ -184,7 +180,14 @@ pub(crate) fn dispatch(
             features::completion(server, tx, aborts, uri, position, id)
         }
         M::ResolveCompletionItem { item, id } => {
-            raw_req!(ResolveCompletionItem, *item, id, ResolvedCompletionItem.item)
+            spawn_reply::<ResolveCompletionItem, _>(server, tx, aborts, id, *item, |id, item| {
+                LspResolvedCompletionItem {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    item,
+                }
+                .into()
+            })
         }
         M::Hover { uri, position, id } => features::hover(server, tx, aborts, uri, position, id),
         M::SignatureHelp { uri, position, id } => {
@@ -192,20 +195,63 @@ pub(crate) fn dispatch(
         }
 
         M::GotoDeclaration { uri, position, id } => {
-            goto_req!(GotoDeclaration, Declaration, uri, position, id)
+            spawn_goto::<GotoDeclaration, _>(server, tx, aborts, uri, position, id, |id, locs| {
+                LspDeclarationResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    locations: locs,
+                }
+                .into()
+            })
         }
         M::GotoDefinition { uri, position, id } => {
-            goto_req!(GotoDefinition, Definition, uri, position, id)
+            spawn_goto::<GotoDefinition, _>(server, tx, aborts, uri, position, id, |id, locs| {
+                LspDefinitionResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    locations: locs,
+                }
+                .into()
+            })
         }
-        M::GotoTypeDefinition { uri, position, id } => {
-            goto_req!(GotoTypeDefinition, TypeDefinition, uri, position, id)
-        }
-        M::GotoImplementation { uri, position, id } => {
-            goto_req!(GotoImplementation, Implementation, uri, position, id)
-        }
+        M::GotoTypeDefinition { uri, position, id } => spawn_goto::<GotoTypeDefinition, _>(
+            server,
+            tx,
+            aborts,
+            uri,
+            position,
+            id,
+            |id, locs| {
+                LspTypeDefinitionResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    locations: locs,
+                }
+                .into()
+            },
+        ),
+        M::GotoImplementation { uri, position, id } => spawn_goto::<GotoImplementation, _>(
+            server,
+            tx,
+            aborts,
+            uri,
+            position,
+            id,
+            |id, locs| {
+                LspImplementationResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    locations: locs,
+                }
+                .into()
+            },
+        ),
 
-        M::References { uri, position, id } => opt_req!(
-            References,
+        M::References { uri, position, id } => spawn_reply::<References, _>(
+            server,
+            tx,
+            aborts,
+            id,
             ReferenceParams {
                 text_document_position: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
@@ -214,41 +260,70 @@ pub(crate) fn dispatch(
                     include_declaration: true,
                 },
             },
-            id,
-            References.locations
+            |id, result| {
+                LspReferencesResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    locations: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
-        M::DocumentHighlight { uri, position, id } => opt_req!(
-            DocumentHighlightRequest,
-            pos_params!(DocumentHighlightParams, uri, position),
-            id,
-            DocumentHighlights.highlights
-        ),
-        M::DocumentSymbol { uri, id } => spawn_request::<DocumentSymbolRequest>(
+        M::DocumentHighlight { uri, position, id } => spawn_reply::<DocumentHighlightRequest, _>(
             server,
             tx,
             aborts,
-            Some(id),
-            doc_params!(DocumentSymbolParams, uri),
-            move |result, tx| {
+            id,
+            DocumentHighlightParams {
+                text_document_position_params: text_pos(uri, position),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+            |id, result| {
+                LspDocumentHighlightsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    highlights: result.unwrap_or_default(),
+                }
+                .into()
+            },
+        ),
+        M::DocumentSymbol { uri, id } => spawn_reply::<DocumentSymbolRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
+            DocumentSymbolParams {
+                text_document: TextDocumentIdentifier { uri },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+            |id, result| {
                 let (flat, nested) = match result {
                     Some(DocumentSymbolResponse::Flat(items)) => (items, Vec::new()),
                     Some(DocumentSymbolResponse::Nested(items)) => (Vec::new(), items),
                     None => (Vec::new(), Vec::new()),
                 };
-                emit(tx, LspResponse::DocumentSymbols { id, flat, nested });
+                LspDocumentSymbolsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    flat,
+                    nested,
+                }
+                .into()
             },
         ),
-        M::WorkspaceSymbol { query, id } => spawn_request::<WorkspaceSymbolRequest>(
+        M::WorkspaceSymbol { query, id } => spawn_reply::<WorkspaceSymbolRequest, _>(
             server,
             tx,
             aborts,
-            Some(id),
+            id,
             WorkspaceSymbolParams {
                 query,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            move |result, tx| {
+            |id, result| {
                 let symbols = match result {
                     Some(WorkspaceSymbolResponse::Flat(items)) => items
                         .into_iter()
@@ -260,34 +335,63 @@ pub(crate) fn dispatch(
                         .collect(),
                     None => Vec::new(),
                 };
-                emit(tx, LspResponse::WorkspaceSymbols { id, symbols });
+                LspWorkspaceSymbolsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    symbols,
+                }
+                .into()
             },
         ),
         M::WorkspaceSymbolResolve { symbol, id } => {
-            raw_req!(
-                WorkspaceSymbolResolve,
-                symbol,
-                id,
-                ResolvedWorkspaceSymbol.symbol
-            )
+            spawn_reply::<WorkspaceSymbolResolve, _>(server, tx, aborts, id, symbol, |id, symbol| {
+                LspResolvedWorkspaceSymbol {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    symbol,
+                }
+                .into()
+            })
         }
 
-        M::FoldingRange { uri, id } => opt_req!(
-            FoldingRangeRequest,
-            doc_params!(FoldingRangeParams, uri),
+        M::FoldingRange { uri, id } => spawn_reply::<FoldingRangeRequest, _>(
+            server,
+            tx,
+            aborts,
             id,
-            FoldingRanges.ranges
+            FoldingRangeParams {
+                text_document: TextDocumentIdentifier { uri },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+            |id, result| {
+                LspFoldingRangesResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    ranges: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
-        M::SelectionRange { uri, positions, id } => opt_req!(
-            SelectionRangeRequest,
+        M::SelectionRange { uri, positions, id } => spawn_reply::<SelectionRangeRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
             SelectionRangeParams {
                 text_document: TextDocumentIdentifier { uri },
                 positions,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            SelectionRanges.ranges
+            |id, result| {
+                LspSelectionRangesResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    ranges: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
 
         M::CodeAction {
@@ -296,39 +400,64 @@ pub(crate) fn dispatch(
             diagnostics,
             id,
         } => features::code_action(server, tx, aborts, uri, range, diagnostics, id),
-        M::CodeActionResolve { action, id } => {
-            raw_req!(
-                CodeActionResolveRequest,
-                *action,
-                id,
-                ResolvedCodeAction.action
-            )
-        }
-        M::Format { uri, options, id } => opt_req!(
-            Formatting,
+        M::CodeActionResolve { action, id } => spawn_reply::<CodeActionResolveRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
+            *action,
+            |id, action| {
+                LspResolvedCodeAction {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    action,
+                }
+                .into()
+            },
+        ),
+        M::Format { uri, options, id } => spawn_reply::<Formatting, _>(
+            server,
+            tx,
+            aborts,
+            id,
             DocumentFormattingParams {
                 text_document: TextDocumentIdentifier { uri },
                 options,
                 work_done_progress_params: Default::default(),
             },
-            id,
-            Format.edits
+            |id, result| {
+                LspFormatResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    edits: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
         M::RangeFormatting {
             uri,
             range,
             options,
             id,
-        } => opt_req!(
-            RangeFormatting,
+        } => spawn_reply::<RangeFormatting, _>(
+            server,
+            tx,
+            aborts,
+            id,
             DocumentRangeFormattingParams {
                 text_document: TextDocumentIdentifier { uri },
                 range,
                 options,
                 work_done_progress_params: Default::default(),
             },
-            id,
-            RangeFormatting.edits
+            |id, result| {
+                LspRangeFormattingResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    edits: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
         M::OnTypeFormatting {
             uri,
@@ -336,15 +465,24 @@ pub(crate) fn dispatch(
             ch,
             options,
             id,
-        } => opt_req!(
-            OnTypeFormatting,
+        } => spawn_reply::<OnTypeFormatting, _>(
+            server,
+            tx,
+            aborts,
+            id,
             DocumentOnTypeFormattingParams {
                 text_document_position: text_pos(uri, position),
                 ch,
                 options,
             },
-            id,
-            OnTypeFormatting.edits
+            |id, result| {
+                LspOnTypeFormattingResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    edits: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
         M::ExecuteCommand { command, arguments } => spawn_request::<ExecuteCommand>(
             server,
@@ -359,41 +497,93 @@ pub(crate) fn dispatch(
             |_result, _tx| {},
         ),
 
-        M::InlayHint { uri, range, id } => opt_req!(
-            InlayHintRequest,
+        M::InlayHint { uri, range, id } => spawn_reply::<InlayHintRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
             InlayHintParams {
                 text_document: TextDocumentIdentifier { uri },
                 range,
                 work_done_progress_params: Default::default(),
             },
-            id,
-            InlayHints.hints
+            |id, result| {
+                LspInlayHintsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    hints: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
         M::InlayHintResolve { hint, id } => {
-            raw_req!(InlayHintResolveRequest, hint, id, ResolvedInlayHint.hint)
+            spawn_reply::<InlayHintResolveRequest, _>(server, tx, aborts, id, hint, |id, hint| {
+                LspResolvedInlayHint {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    hint,
+                }
+                .into()
+            })
         }
-        M::DocumentLink { uri, id } => opt_req!(
-            DocumentLinkRequest,
-            doc_params!(DocumentLinkParams, uri),
+        M::DocumentLink { uri, id } => spawn_reply::<DocumentLinkRequest, _>(
+            server,
+            tx,
+            aborts,
             id,
-            DocumentLinks.links
+            DocumentLinkParams {
+                text_document: TextDocumentIdentifier { uri },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+            |id, result| {
+                LspDocumentLinksResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    links: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
         M::DocumentLinkResolve { link, id } => {
-            raw_req!(DocumentLinkResolve, link, id, ResolvedDocumentLink.link)
+            spawn_reply::<DocumentLinkResolve, _>(server, tx, aborts, id, link, |id, link| {
+                LspResolvedDocumentLink {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    link,
+                }
+                .into()
+            })
         }
-        M::DocumentColor { uri, id } => raw_req!(
-            DocumentColor,
-            doc_params!(DocumentColorParams, uri),
+        M::DocumentColor { uri, id } => spawn_reply::<DocumentColor, _>(
+            server,
+            tx,
+            aborts,
             id,
-            DocumentColors.colors
+            DocumentColorParams {
+                text_document: TextDocumentIdentifier { uri },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+            |id, colors| {
+                LspDocumentColorsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    colors,
+                }
+                .into()
+            },
         ),
         M::ColorPresentation {
             uri,
             color,
             range,
             id,
-        } => raw_req!(
-            ColorPresentationRequest,
+        } => spawn_reply::<ColorPresentationRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
             ColorPresentationParams {
                 text_document: TextDocumentIdentifier { uri },
                 color,
@@ -401,23 +591,51 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            ColorPresentations.presentations
+            |id, presentations| {
+                LspColorPresentationsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    presentations,
+                }
+                .into()
+            },
         ),
-        M::LinkedEditingRange { uri, position, id } => raw_req!(
-            LinkedEditingRange,
+        M::LinkedEditingRange { uri, position, id } => spawn_reply::<LinkedEditingRange, _>(
+            server,
+            tx,
+            aborts,
+            id,
             LinkedEditingRangeParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
             },
-            id,
-            LinkedEditingRanges.ranges
+            |id, ranges| {
+                LspLinkedEditingRangesResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    ranges,
+                }
+                .into()
+            },
         ),
-        M::Moniker { uri, position, id } => opt_req!(
-            MonikerRequest,
-            pos_params!(MonikerParams, uri, position),
+        M::Moniker { uri, position, id } => spawn_reply::<MonikerRequest, _>(
+            server,
+            tx,
+            aborts,
             id,
-            Monikers.monikers
+            MonikerParams {
+                text_document_position_params: text_pos(uri, position),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+            |id, result| {
+                LspMonikersResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    monikers: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
 
         M::PrepareRename { uri, position, id } => {
@@ -428,108 +646,202 @@ pub(crate) fn dispatch(
             position,
             new_name,
             id,
-        } => raw_req!(
-            Rename,
+        } => spawn_reply::<Rename, _>(
+            server,
+            tx,
+            aborts,
+            id,
             RenameParams {
                 text_document_position: text_pos(uri, position),
                 new_name,
                 work_done_progress_params: Default::default(),
             },
-            id,
-            Rename.edit
+            |id, edit| {
+                LspRenameResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    edit,
+                }
+                .into()
+            },
         ),
 
-        M::PrepareCallHierarchy { uri, position, id } => opt_req!(
-            CallHierarchyPrepare,
+        M::PrepareCallHierarchy { uri, position, id } => spawn_reply::<CallHierarchyPrepare, _>(
+            server,
+            tx,
+            aborts,
+            id,
             CallHierarchyPrepareParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
             },
-            id,
-            PrepareCallHierarchy.items
+            |id, result| {
+                LspPrepareCallHierarchyResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    items: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
-        M::CallHierarchyIncomingCalls { item, id } => opt_req!(
-            CallHierarchyIncomingCalls,
+        M::CallHierarchyIncomingCalls { item, id } => spawn_reply::<CallHierarchyIncomingCalls, _>(
+            server,
+            tx,
+            aborts,
+            id,
             CallHierarchyIncomingCallsParams {
                 item,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            CallHierarchyIncomingCalls.calls
+            |id, result| {
+                LspCallHierarchyIncomingCallsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    calls: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
-        M::CallHierarchyOutgoingCalls { item, id } => opt_req!(
-            CallHierarchyOutgoingCalls,
+        M::CallHierarchyOutgoingCalls { item, id } => spawn_reply::<CallHierarchyOutgoingCalls, _>(
+            server,
+            tx,
+            aborts,
+            id,
             CallHierarchyOutgoingCallsParams {
                 item,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            CallHierarchyOutgoingCalls.calls
+            |id, result| {
+                LspCallHierarchyOutgoingCallsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    calls: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
 
-        M::PrepareTypeHierarchy { uri, position, id } => opt_req!(
-            TypeHierarchyPrepare,
+        M::PrepareTypeHierarchy { uri, position, id } => spawn_reply::<TypeHierarchyPrepare, _>(
+            server,
+            tx,
+            aborts,
+            id,
             TypeHierarchyPrepareParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
             },
-            id,
-            PrepareTypeHierarchy.items
+            |id, result| {
+                LspPrepareTypeHierarchyResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    items: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
-        M::TypeHierarchySupertypes { item, id } => opt_req!(
-            TypeHierarchySupertypes,
+        M::TypeHierarchySupertypes { item, id } => spawn_reply::<TypeHierarchySupertypes, _>(
+            server,
+            tx,
+            aborts,
+            id,
             TypeHierarchySupertypesParams {
                 item,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            TypeHierarchySupertypes.items
+            |id, result| {
+                LspTypeHierarchySupertypesResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    items: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
-        M::TypeHierarchySubtypes { item, id } => opt_req!(
-            TypeHierarchySubtypes,
+        M::TypeHierarchySubtypes { item, id } => spawn_reply::<TypeHierarchySubtypes, _>(
+            server,
+            tx,
+            aborts,
+            id,
             TypeHierarchySubtypesParams {
                 item,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            TypeHierarchySubtypes.items
+            |id, result| {
+                LspTypeHierarchySubtypesResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    items: result.unwrap_or_default(),
+                }
+                .into()
+            },
         ),
 
-        M::SemanticTokensFull { uri, id } => raw_req!(
-            SemanticTokensFullRequest,
-            doc_params!(SemanticTokensParams, uri),
+        M::SemanticTokensFull { uri, id } => spawn_reply::<SemanticTokensFullRequest, _>(
+            server,
+            tx,
+            aborts,
             id,
-            SemanticTokens.result
+            SemanticTokensParams {
+                text_document: TextDocumentIdentifier { uri },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+            |id, result| {
+                LspSemanticTokensResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    result,
+                }
+                .into()
+            },
         ),
         M::SemanticTokensFullDelta {
             uri,
             previous_result_id,
             id,
-        } => raw_req!(
-            SemanticTokensFullDeltaRequest,
+        } => spawn_reply::<SemanticTokensFullDeltaRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
             SemanticTokensDeltaParams {
                 text_document: TextDocumentIdentifier { uri },
                 previous_result_id,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            SemanticTokensDelta.result
+            |id, result| {
+                LspSemanticTokensDeltaResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    result,
+                }
+                .into()
+            },
         ),
-        M::SemanticTokensRange { uri, range, id } => raw_req!(
-            SemanticTokensRangeRequest,
+        M::SemanticTokensRange { uri, range, id } => spawn_reply::<SemanticTokensRangeRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
             SemanticTokensRangeParams {
                 text_document: TextDocumentIdentifier { uri },
                 range,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            SemanticTokensRange.result
+            |id, result| {
+                LspSemanticTokensRangeResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    result,
+                }
+                .into()
+            },
         ),
 
         M::DocumentDiagnostic {
@@ -537,8 +849,11 @@ pub(crate) fn dispatch(
             identifier,
             previous_result_id,
             id,
-        } => raw_req!(
-            DocumentDiagnosticRequest,
+        } => spawn_reply::<DocumentDiagnosticRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
             DocumentDiagnosticParams {
                 text_document: TextDocumentIdentifier { uri },
                 identifier,
@@ -546,23 +861,38 @@ pub(crate) fn dispatch(
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            DocumentDiagnostic.report
+            |id, report| {
+                LspDocumentDiagnosticResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    report,
+                }
+                .into()
+            },
         ),
         M::WorkspaceDiagnostic {
             identifier,
             previous_result_ids,
             id,
-        } => raw_req!(
-            WorkspaceDiagnosticRequest,
+        } => spawn_reply::<WorkspaceDiagnosticRequest, _>(
+            server,
+            tx,
+            aborts,
+            id,
             WorkspaceDiagnosticParams {
                 identifier,
                 previous_result_ids,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
-            id,
-            WorkspaceDiagnostic.report
+            |id, report| {
+                LspWorkspaceDiagnosticResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    report,
+                }
+                .into()
+            },
         ),
 
         M::RespondConfiguration { request_id, items } => {

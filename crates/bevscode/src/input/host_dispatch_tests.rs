@@ -30,7 +30,7 @@ fn host_dispatch_system(
     #[cfg(feature = "lsp")] pending: ResMut<
         crate::input::handlers::lsp_followup::PendingActionFollowup,
     >,
-    #[cfg(feature = "lsp")] editor_q: Query<
+    #[cfg(feature = "lsp")] editor_query: Query<
         (
             &mut crate::types::CursorState,
             &mut crate::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>,
@@ -38,7 +38,7 @@ fn host_dispatch_system(
         ),
         With<CodeEditor>,
     >,
-    #[cfg(not(feature = "lsp"))] editor_q: Query<
+    #[cfg(not(feature = "lsp"))] editor_query: Query<
         (
             &crate::types::CursorState,
             &crate::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>,
@@ -46,7 +46,7 @@ fn host_dispatch_system(
         ),
         With<CodeEditor>,
     >,
-    #[cfg(feature = "lsp")] lsp_q: super::dispatch::DispatchLspQuery,
+    #[cfg(feature = "lsp")] lsp_query: super::dispatch::DispatchLspQuery,
 ) {
     let Some(action) = requested.0.take() else {
         return;
@@ -56,9 +56,9 @@ fn host_dispatch_system(
         &mut params,
         #[cfg(feature = "lsp")]
         pending,
-        editor_q,
+        editor_query,
         #[cfg(feature = "lsp")]
-        lsp_q,
+        lsp_query,
     );
 }
 

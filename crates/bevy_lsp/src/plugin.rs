@@ -132,23 +132,23 @@ fn drain_lsp_responses(
                         }
                     });
                 }
-                R::Crashed {} => {
+                R::Crashed(ev) => {
                     client.on_crashed();
                     if let Some(origins) = origins.as_deref_mut() {
                         origins.clear();
                     }
-                    R::Crashed {}.trigger_entity_event(
+                    R::Crashed(ev).trigger_entity_event(
                         service_entity,
                         attached,
                         origins.as_deref_mut(),
                         &mut commands,
                     );
                 }
-                R::ShutdownAck {} => {
+                R::ShutdownAck(ev) => {
                     if let Some(origins) = origins.as_deref_mut() {
                         origins.clear();
                     }
-                    R::ShutdownAck {}.trigger_entity_event(
+                    R::ShutdownAck(ev).trigger_entity_event(
                         service_entity,
                         attached,
                         origins.as_deref_mut(),
@@ -240,14 +240,14 @@ fn drain_lsp_responses(
 
 fn flush_document_changes(
     mut query: Query<(Entity, &mut LspDocument, Option<&LspServiceRef>), Changed<LspDocument>>,
-    mut lsp_w: MessageWriter<LspRequest>,
+    mut lsp_requests: MessageWriter<LspRequest>,
 ) {
     for (entity, mut doc, service_ref) in &mut query {
         let Some((version, changes)) = doc.take_changes() else {
             continue;
         };
         let target = service_ref.map(|s| s.0).unwrap_or(entity);
-        lsp_w.write(LspRequest {
+        lsp_requests.write(LspRequest {
             entity: target,
             origin: None,
             msg: LspMessage::DidChange {

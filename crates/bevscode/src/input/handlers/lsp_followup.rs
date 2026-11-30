@@ -19,8 +19,8 @@ pub struct PendingActionFollowup {
 pub fn lsp_followup(
     mut pending: ResMut<PendingActionFollowup>,
     input_focus: Res<InputFocus>,
-    editor_q: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
-    mut lsp_q: Query<
+    editor_query: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
+    mut lsp_query: Query<
         (
             Option<&mut bevy_lsp::LspDocument>,
             &mut crate::lsp_ui::completion::LspCompletionPopup,
@@ -38,10 +38,10 @@ pub fn lsp_followup(
     let Some(entity) = input_focus.get() else {
         return;
     };
-    let Ok((cursor, buffer)) = editor_q.get(entity) else {
+    let Ok((cursor, buffer)) = editor_query.get(entity) else {
         return;
     };
-    let Ok((lsp_document, mut completion_state, mut completion_lc)) = lsp_q.get_mut(entity)
+    let Ok((lsp_document, mut completion_state, mut completion_lifecycle)) = lsp_query.get_mut(entity)
     else {
         return;
     };
@@ -59,10 +59,10 @@ pub fn lsp_followup(
         } else if cursor.cursor_pos == completion_state.start_char_index {
             // Empty prefix: hide (Zed behavior).
             completion_state.dismiss();
-            completion_lc.dismiss();
+            completion_lifecycle.dismiss();
         } else {
             completion_state.dismiss();
-            completion_lc.dismiss();
+            completion_lifecycle.dismiss();
         }
     }
 

@@ -19,7 +19,7 @@ pub struct CompletionResponseRow {
     cursor_state: &'static CursorState,
     buffer: &'static InstancedText<RopeBuffer>,
     completion_state: &'static mut LspCompletionPopup,
-    completion_lc: &'static mut CompletionLifecycle,
+    completion_lifecycle: &'static mut CompletionLifecycle,
     suggest: Option<&'static crate::settings::Suggest>,
 }
 
@@ -27,17 +27,17 @@ pub struct CompletionResponseRow {
 /// based on whether the cursor is still in the prefix word.
 pub fn on_lsp_completion(
     trigger: On<LspCompletionResponse>,
-    mut q: Query<CompletionResponseRow, With<CodeEditor>>,
+    mut query: Query<CompletionResponseRow, With<CodeEditor>>,
 ) {
     let ev = trigger.event();
-    let Ok(row) = q.get_mut(ev.entity) else {
+    let Ok(row) = query.get_mut(ev.entity) else {
         return;
     };
     let CompletionResponseRowItem {
         cursor_state,
         buffer,
         mut completion_state,
-        mut completion_lc,
+        mut completion_lifecycle,
         suggest,
     } = row;
     trace!(
@@ -46,7 +46,7 @@ pub fn on_lsp_completion(
         ev.items.len(),
         ev.is_incomplete
     );
-    if !completion_lc.accept_response(ev.id) {
+    if !completion_lifecycle.accept_response(ev.id) {
         return;
     }
     let cursor_in_prefix = {
@@ -80,10 +80,10 @@ pub fn on_lsp_completion(
 
 pub fn on_lsp_resolved_completion(
     trigger: On<LspResolvedCompletionItem>,
-    mut q: Query<&mut LspCompletionPopup, With<CodeEditor>>,
+    mut query: Query<&mut LspCompletionPopup, With<CodeEditor>>,
 ) {
     let ev = trigger.event();
-    let Ok(mut completion_state) = q.get_mut(ev.entity) else {
+    let Ok(mut completion_state) = query.get_mut(ev.entity) else {
         return;
     };
     trace!(

@@ -58,9 +58,9 @@ pub fn update_hover_popup(
         // tell "popup is currently up" without re-querying for the
         // marker component. Idempotent on every frame the hover stays
         // visible.
-        if let Ok(mut hover_lc) = lifecycles.get_mut(data.editor) {
-            if hover_lc.popup_entity != Some(entity) {
-                hover_lc.popup_entity = Some(entity);
+        if let Ok(mut hover_lifecycle) = lifecycles.get_mut(data.editor) {
+            if hover_lifecycle.popup_entity != Some(entity) {
+                hover_lifecycle.popup_entity = Some(entity);
             }
         }
         if !observers_attached {

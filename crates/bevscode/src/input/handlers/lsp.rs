@@ -37,9 +37,9 @@ type RenameLspQuery<'w, 's> = Query<
 pub fn handle_request_completion(
     mut events: MessageReader<RequestCompletionRequested>,
     input_focus: Res<InputFocus>,
-    editor_q: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
-    mut lsp_q: CompletionLspQuery,
-    mut lsp_w: MessageWriter<bevy_lsp::LspRequest>,
+    editor_query: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
+    mut lsp_query: CompletionLspQuery,
+    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
 ) {
     if events.read().next().is_none() {
         return;
@@ -47,11 +47,11 @@ pub fn handle_request_completion(
     let Some(entity) = input_focus.get() else {
         return;
     };
-    let Ok((cursor, buffer)) = editor_q.get(entity) else {
+    let Ok((cursor, buffer)) = editor_query.get(entity) else {
         return;
     };
-    let Ok((lsp_document, service_ref, mut completion_state, mut completion_lc)) =
-        lsp_q.get_mut(entity)
+    let Ok((lsp_document, service_ref, mut completion_state, mut completion_lifecycle)) =
+        lsp_query.get_mut(entity)
     else {
         return;
     };
@@ -61,18 +61,18 @@ pub fn handle_request_completion(
         cursor,
         buffer.rope(),
         &mut completion_state,
-        &mut completion_lc,
+        &mut completion_lifecycle,
         lsp_document,
-        &mut lsp_w,
+        &mut lsp_requests,
     );
 }
 
 pub fn handle_rename_symbol(
     mut events: MessageReader<RenameSymbolRequested>,
     input_focus: Res<InputFocus>,
-    editor_q: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
-    mut lsp_q: RenameLspQuery,
-    mut lsp_w: MessageWriter<bevy_lsp::LspRequest>,
+    editor_query: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
+    mut lsp_query: RenameLspQuery,
+    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
 ) {
     if events.read().next().is_none() {
         return;
@@ -80,10 +80,10 @@ pub fn handle_rename_symbol(
     let Some(entity) = input_focus.get() else {
         return;
     };
-    let Ok((cursor, buffer)) = editor_q.get(entity) else {
+    let Ok((cursor, buffer)) = editor_query.get(entity) else {
         return;
     };
-    let Ok((lsp_document, service_ref, capabilities, mut rename_state)) = lsp_q.get_mut(entity)
+    let Ok((lsp_document, service_ref, capabilities, mut rename_state)) = lsp_query.get_mut(entity)
     else {
         return;
     };
@@ -105,6 +105,6 @@ pub fn handle_rename_symbol(
         capabilities,
         &doc.uri,
         position,
-        &mut lsp_w,
+        &mut lsp_requests,
     );
 }

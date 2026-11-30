@@ -53,7 +53,7 @@ pub fn on_lsp_document_highlights(
 pub fn request_document_highlights(
     time: Res<Time>,
     mut query: RequestDocumentHighlightsQuery,
-    mut lsp_w: MessageWriter<LspRequest>,
+    mut lsp_requests: MessageWriter<LspRequest>,
     input_focus: Res<InputFocus>,
 ) {
     let Some(focused) = input_focus.get() else {
@@ -115,7 +115,7 @@ pub fn request_document_highlights(
         cursor_pos,
         capabilities.position_encoding(),
     );
-    lsp_w.write(LspRequest::routed(
+    lsp_requests.write(LspRequest::routed(
         entity,
         service_ref,
         LspMessage::DocumentHighlight {

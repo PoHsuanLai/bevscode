@@ -47,12 +47,12 @@ pub fn listen_dismiss_completion(
     let Some(focused) = input_focus.get() else {
         return;
     };
-    let Ok((mut completion_state, mut completion_lc)) = query.get_mut(focused) else {
+    let Ok((mut completion_state, mut completion_lifecycle)) = query.get_mut(focused) else {
         return;
     };
     for _event in events.read() {
         completion_state.dismiss();
-        completion_lc.dismiss();
+        completion_lifecycle.dismiss();
     }
 }
 
@@ -70,7 +70,7 @@ pub fn drive_completion_resolve(
         ),
         With<CodeEditor>,
     >,
-    mut lsp_w: MessageWriter<LspRequest>,
+    mut lsp_requests: MessageWriter<LspRequest>,
     mut last_selected: Local<Option<usize>>,
     input_focus: Res<InputFocus>,
 ) {
@@ -113,7 +113,7 @@ pub fn drive_completion_resolve(
     popup.resolve_request_id = popup.resolve_request_id.wrapping_add(1);
     let id = popup.resolve_request_id;
     popup.pending_resolve = Some((lsp_item.label.clone(), id));
-    lsp_w.write(LspRequest::routed(
+    lsp_requests.write(LspRequest::routed(
         entity,
         service_ref,
         LspMessage::ResolveCompletionItem { item: lsp_item, id },
@@ -133,7 +133,7 @@ pub fn dismiss_completion_on_cursor_move(
     let Some(focused) = input_focus.get() else {
         return;
     };
-    let Ok((cursor, buffer, mut completion_state, mut completion_lc)) = query.get_mut(focused)
+    let Ok((cursor, buffer, mut completion_state, mut completion_lifecycle)) = query.get_mut(focused)
     else {
         return;
     };
@@ -147,7 +147,7 @@ pub fn dismiss_completion_on_cursor_move(
     let prev_is_word = pos > 0 && is_word(buffer.char(pos - 1));
     if !in_anchor_range || !prev_is_word {
         completion_state.dismiss();
-        completion_lc.dismiss();
+        completion_lifecycle.dismiss();
     }
 }
 
@@ -170,7 +170,7 @@ pub fn listen_apply_completion(
         mut cursor_state,
         mut buffer,
         mut completion_state,
-        mut completion_lc,
+        mut completion_lifecycle,
         mut session,
     )) = query.get_mut(focused)
     else {
@@ -256,6 +256,6 @@ pub fn listen_apply_completion(
             sel.apply_primary_cursor(&cursor_state);
         }
         completion_state.dismiss();
-        completion_lc.dismiss();
+        completion_lifecycle.dismiss();
     }
 }

@@ -33,7 +33,7 @@ use router::build_router;
 
 use crate::capabilities::ServerCapabilities as LspServerCapabilities;
 use crate::dispatch::dispatch;
-use crate::messages::{LspMessage, LspResponse};
+use crate::messages::{LspMessage, LspRequestFailed, LspResponse, LspServerCrashed, LspShutdownAck};
 use crate::routing::LspRequestOrigins;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::transport::StdioTransport;
@@ -163,7 +163,12 @@ impl LspClient {
                     warn!("[LSP] transport connect failed: {err}");
                     drop(connect_tx);
                     if !watchdog_flag.load(Ordering::Acquire) {
-                        let _ = watchdog_tx.try_send(LspResponse::Crashed {});
+                        let _ = watchdog_tx.try_send(
+                            LspServerCrashed {
+                                entity: Entity::PLACEHOLDER,
+                            }
+                            .into(),
+                        );
                     }
                     return;
                 }
@@ -190,7 +195,12 @@ impl LspClient {
                 } else {
                     warn!("[LSP] main loop exited unexpectedly");
                 }
-                let _ = watchdog_tx.try_send(LspResponse::Crashed {});
+                let _ = watchdog_tx.try_send(
+                    LspServerCrashed {
+                        entity: Entity::PLACEHOLDER,
+                    }
+                    .into(),
+                );
             }
         });
 
@@ -347,7 +357,13 @@ impl LspClient {
         let tx = self.response_tx.clone();
         spawn_task(async move {
             match server.request::<ShutdownRequest>(()).await {
-                Ok(()) => emit(&tx, LspResponse::ShutdownAck {}),
+                Ok(()) => emit(
+                    &tx,
+                    LspShutdownAck {
+                        entity: Entity::PLACEHOLDER,
+                    }
+                    .into(),
+                ),
                 Err(err) => warn!("[LSP] {} failed: {err}", ShutdownRequest::METHOD),
             }
             if let Err(err) = server.notify::<ExitNotif>(()) {
@@ -397,12 +413,14 @@ pub(crate) fn spawn_request<R>(
                 if let Some(id) = id {
                     emit(
                         &tx,
-                        LspResponse::RequestFailed {
+                        LspRequestFailed {
+                            entity: Entity::PLACEHOLDER,
                             id,
                             method: R::METHOD,
                             code,
                             message: err.to_string(),
-                        },
+                        }
+                        .into(),
                     );
                 }
             }

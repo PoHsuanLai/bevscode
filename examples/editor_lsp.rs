@@ -80,7 +80,7 @@ fn setup_editor(
     editor_query: Query<Entity, With<CodeEditor>>,
     asset_server: Res<AssetServer>,
     mut set_text_writer: MessageWriter<SetTextRequested>,
-    mut lsp_w: MessageWriter<LspRequest>,
+    mut lsp_requests: MessageWriter<LspRequest>,
 ) {
     let Ok(editor_entity) = editor_query.single() else {
         return;
@@ -151,7 +151,7 @@ fn setup_editor(
 
     let service = match spawn_language_service(
         &mut commands,
-        &mut lsp_w,
+        &mut lsp_requests,
         "rust-analyzer",
         &[],
         root_uri,
@@ -166,7 +166,7 @@ fn setup_editor(
 
     attach_lsp(
         &mut commands,
-        &mut lsp_w,
+        &mut lsp_requests,
         editor_entity,
         service,
         doc_uri,

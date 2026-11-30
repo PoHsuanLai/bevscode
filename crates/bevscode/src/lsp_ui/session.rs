@@ -36,17 +36,6 @@ impl LspReady<'_, '_> {
     }
 }
 
-/// Builds an [`LspRequest`](bevy_lsp::LspRequest) that routes through
-/// [`bevy_lsp::LspServiceRef`] when present.
-#[inline]
-pub fn lsp_request(
-    editor: Entity,
-    service_ref: Option<&bevy_lsp::LspServiceRef>,
-    msg: bevy_lsp::LspMessage,
-) -> bevy_lsp::LspRequest {
-    bevy_lsp::LspRequest::routed(editor, service_ref, msg)
-}
-
 /// Spawn a `LanguageService` entity that owns the LSP transport.
 ///
 /// Starts the language server process, spawns an entity with
@@ -59,7 +48,7 @@ pub fn lsp_request(
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_language_service(
     commands: &mut Commands,
-    lsp_w: &mut MessageWriter<bevy_lsp::LspRequest>,
+    lsp_requests: &mut MessageWriter<bevy_lsp::LspRequest>,
     command: &str,
     args: &[&str],
     root_uri: lsp_types::Url,
@@ -70,7 +59,7 @@ pub fn spawn_language_service(
 
     let service = commands.spawn(client).id();
 
-    lsp_w.write(bevy_lsp::LspRequest {
+    lsp_requests.write(bevy_lsp::LspRequest {
         entity: service,
         origin: None,
         msg: bevy_lsp::LspMessage::Initialize {
@@ -91,7 +80,7 @@ pub fn spawn_language_service(
 /// LSP UI state components on the editor entity.
 pub fn attach_lsp(
     commands: &mut Commands,
-    lsp_w: &mut MessageWriter<bevy_lsp::LspRequest>,
+    lsp_requests: &mut MessageWriter<bevy_lsp::LspRequest>,
     editor: Entity,
     service: Entity,
     uri: lsp_types::Url,
@@ -103,7 +92,7 @@ pub fn attach_lsp(
         bevy_lsp::LspServiceRef(service),
     ));
 
-    lsp_w.write(bevy_lsp::LspRequest {
+    lsp_requests.write(bevy_lsp::LspRequest {
         entity: service,
         origin: None,
         msg: bevy_lsp::LspMessage::DidOpen {

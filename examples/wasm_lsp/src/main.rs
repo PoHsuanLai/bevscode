@@ -60,7 +60,7 @@ fn main() {
         asset_server: Res<AssetServer>,
         mut input_focus: ResMut<bevy::input_focus::InputFocus>,
         mut set_text_writer: MessageWriter<SetTextRequested>,
-        mut lsp_w: MessageWriter<LspRequest>,
+        mut lsp_requests: MessageWriter<LspRequest>,
     ) {
         let Ok(entity) = editor_query.single() else {
             return;
@@ -97,7 +97,7 @@ fn main() {
         let root_uri = lsp_types::Url::parse("file:///workspace/")
             .expect("Failed to parse workspace root URI");
 
-        lsp_w.write(LspRequest {
+        lsp_requests.write(LspRequest {
             entity: service,
             origin: None,
             msg: LspMessage::Initialize {
@@ -107,7 +107,7 @@ fn main() {
         });
         attach_lsp(
             &mut commands,
-            &mut lsp_w,
+            &mut lsp_requests,
             entity,
             service,
             doc_uri,

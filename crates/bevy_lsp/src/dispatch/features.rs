@@ -1,13 +1,17 @@
 //! Per-feature request handlers and hover content formatting.
 
 use async_lsp::ServerSocket;
+use bevy_ecs::prelude::Entity;
 use lsp_types::request::{
     CodeActionRequest, Completion, HoverRequest, PrepareRenameRequest, SignatureHelpRequest,
 };
 use lsp_types::*;
 
 use crate::client::{emit, spawn_request, text_pos, InflightAborts, Tx};
-use crate::messages::{CodeActionOrCommand, LspResponse};
+use crate::messages::{
+    CodeActionOrCommand, LspCodeActionsResponse, LspCompletionResponse, LspHoverResponse,
+    LspPrepareRenameResponse, LspSignatureHelpResponse,
+};
 
 pub(crate) fn completion(
     server: &ServerSocket,
@@ -31,11 +35,13 @@ pub(crate) fn completion(
         };
         emit(
             tx,
-            LspResponse::Completion {
+            LspCompletionResponse {
+                entity: Entity::PLACEHOLDER,
                 id,
                 items,
                 is_incomplete,
-            },
+            }
+            .into(),
         );
     });
 }
@@ -62,12 +68,14 @@ pub(crate) fn hover(
         };
         emit(
             tx,
-            LspResponse::Hover {
+            LspHoverResponse {
+                entity: Entity::PLACEHOLDER,
                 id,
                 content,
                 kind,
                 range,
-            },
+            }
+            .into(),
         );
     });
 }
@@ -98,12 +106,14 @@ pub(crate) fn signature_help(
             };
             emit(
                 tx,
-                LspResponse::SignatureHelp {
+                LspSignatureHelpResponse {
+                    entity: Entity::PLACEHOLDER,
                     id,
                     signatures,
                     active_signature,
                     active_parameter,
-                },
+                }
+                .into(),
             );
         },
     );
@@ -146,7 +156,15 @@ pub(crate) fn code_action(
                     lsp_types::CodeActionOrCommand::Command(c) => CodeActionOrCommand::Command(c),
                 })
                 .collect();
-            emit(tx, LspResponse::CodeActions { id, actions });
+            emit(
+                tx,
+                LspCodeActionsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    actions,
+                }
+                .into(),
+            );
         },
     );
 }
@@ -176,11 +194,13 @@ pub(crate) fn prepare_rename(
             };
             emit(
                 tx,
-                LspResponse::PrepareRename {
+                LspPrepareRenameResponse {
+                    entity: Entity::PLACEHOLDER,
                     id,
                     range,
                     placeholder,
-                },
+                }
+                .into(),
             );
         },
     );

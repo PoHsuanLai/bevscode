@@ -134,13 +134,13 @@ pub fn listen_hover_requests(
 pub fn listen_rename_requests(
     mut events: MessageReader<RenameRequested>,
     mut query: RenameRequestQuery,
-    mut lsp_w: MessageWriter<LspRequest>,
+    mut lsp_requests: MessageWriter<LspRequest>,
     input_focus: Res<InputFocus>,
 ) {
     let Some(focused) = input_focus.get() else {
         return;
     };
-    let Ok((entity, buffer, lsp_document, caps, mut rename_state, mut rename_lc, service_ref)) =
+    let Ok((entity, buffer, lsp_document, caps, mut rename_state, mut rename_lifecycle, service_ref)) =
         query.get_mut(focused)
     else {
         return;
@@ -152,8 +152,8 @@ pub fn listen_rename_requests(
     for event in events.read() {
         let position = rope_char_to_lsp_position(buffer.rope(), event.cursor_char, enc);
         rename_state.start_prepare(position);
-        let id = rename_lc.new_request();
-        lsp_w.write(LspRequest::routed(
+        let id = rename_lifecycle.new_request();
+        lsp_requests.write(LspRequest::routed(
             entity,
             service_ref,
             LspMessage::PrepareRename {
@@ -168,7 +168,7 @@ pub fn listen_rename_requests(
 pub fn listen_signature_help_requests(
     mut events: MessageReader<SignatureHelpRequested>,
     mut query: SignatureHelpRequestQuery,
-    mut lsp_w: MessageWriter<LspRequest>,
+    mut lsp_requests: MessageWriter<LspRequest>,
     input_focus: Res<InputFocus>,
 ) {
     let Some(focused) = input_focus.get() else {
@@ -179,8 +179,8 @@ pub fn listen_signature_help_requests(
         buffer,
         lsp_document,
         caps,
-        mut sig_help_state,
-        mut sig_help_lc,
+        mut signature_state,
+        mut signature_lifecycle,
         suggest,
         service_ref,
     )) = query.get_mut(focused)
@@ -196,10 +196,10 @@ pub fn listen_signature_help_requests(
     }
     let enc = caps.position_encoding();
     for event in events.read() {
-        sig_help_state.dismiss();
-        sig_help_lc.dismiss();
-        let id = sig_help_lc.new_request();
-        lsp_w.write(LspRequest::routed(
+        signature_state.dismiss();
+        signature_lifecycle.dismiss();
+        let id = signature_lifecycle.new_request();
+        lsp_requests.write(LspRequest::routed(
             entity,
             service_ref,
             LspMessage::SignatureHelp {
@@ -219,13 +219,13 @@ pub fn listen_signature_help_requests(
 pub fn tick_lsp_debounce_timers(
     time: Res<Time>,
     mut query: DebounceTickQuery,
-    mut lsp_w: MessageWriter<LspRequest>,
+    mut lsp_requests: MessageWriter<LspRequest>,
     input_focus: Res<InputFocus>,
 ) {
     let Some(focused) = input_focus.get() else {
         return;
     };
-    let Ok((entity, mut debounce, mut completion_lc, mut hover_lc, service_ref)) =
+    let Ok((entity, mut debounce, mut completion_lifecycle, mut hover_lifecycle, service_ref)) =
         query.get_mut(focused)
     else {
         return;
@@ -235,8 +235,8 @@ pub fn tick_lsp_debounce_timers(
         debounce.completion_timer.tick(time.delta());
         if debounce.completion_timer.just_finished() {
             if let Some(req) = debounce.pending_completion.take() {
-                let id = completion_lc.new_request();
-                lsp_w.write(LspRequest::routed(
+                let id = completion_lifecycle.new_request();
+                lsp_requests.write(LspRequest::routed(
                     entity,
                     service_ref,
                     LspMessage::Completion {
@@ -253,8 +253,8 @@ pub fn tick_lsp_debounce_timers(
         debounce.hover_timer.tick(time.delta());
         if debounce.hover_timer.just_finished() {
             if let Some(req) = debounce.pending_hover.take() {
-                let id = hover_lc.new_request();
-                lsp_w.write(LspRequest::routed(
+                let id = hover_lifecycle.new_request();
+                lsp_requests.write(LspRequest::routed(
                     entity,
                     service_ref,
                     LspMessage::Hover {

@@ -102,10 +102,10 @@ pub fn request_prepare_rename(
     capabilities: &ServerCapabilities,
     uri: &Url,
     position: Position,
-    lsp_w: &mut MessageWriter<LspRequest>,
+    lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     if capabilities.supports_prepare_rename() {
-        lsp_w.write(LspRequest::routed(
+        lsp_requests.write(LspRequest::routed(
             entity,
             service_ref,
             LspMessage::PrepareRename {
@@ -124,10 +124,10 @@ pub fn execute_rename(
     uri: &Url,
     position: Position,
     new_name: String,
-    lsp_w: &mut MessageWriter<LspRequest>,
+    lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     if capabilities.supports_rename() {
-        lsp_w.write(LspRequest::routed(
+        lsp_requests.write(LspRequest::routed(
             entity,
             service_ref,
             LspMessage::Rename {

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use async_lsp::router::Router;
 use async_lsp::ResponseError;
 use bevy_log::{debug, info};
+use bevy_ecs::prelude::Entity;
 use futures::channel::oneshot;
 use lsp_types::notification::{
     LogMessage, LogTrace, Progress, PublishDiagnostics, ShowMessage, TelemetryEvent,
@@ -21,7 +22,13 @@ use lsp_types::request::{
 use lsp_types::*;
 
 use super::Tx;
-use crate::messages::LspResponse;
+use crate::messages::{
+    LspApplyEditRequested, LspCodeLensRefreshRequested, LspConfigurationRequested,
+    LspDiagnosticsRefreshRequested, LspInlayHintRefreshRequested, LspRegisterCapabilityRequested,
+    LspResponse, LspSemanticTokensRefreshRequested, LspShowDocumentRequested,
+    LspShowMessageRequestRequested, LspUnregisterCapabilityRequested,
+    LspWorkDoneProgressCreateRequested, LspWorkspaceFoldersRequested,
+};
 
 pub(crate) type ReplySlots<R> = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<R, ResponseError>>>>>;
 
@@ -111,9 +118,13 @@ pub(crate) fn build_router(
         next_id.clone(),
         slots.configuration.clone(),
         tx.clone(),
-        |request_id, params| LspResponse::ConfigurationRequested {
-            request_id,
-            items: params.items,
+        |request_id, params| {
+            LspConfigurationRequested {
+                entity: Entity::PLACEHOLDER,
+                request_id,
+                items: params.items,
+            }
+            .into()
         },
     );
 
@@ -122,10 +133,14 @@ pub(crate) fn build_router(
         next_id.clone(),
         slots.apply_edit.clone(),
         tx.clone(),
-        |request_id, params| LspResponse::ApplyEditRequested {
-            request_id,
-            label: params.label,
-            edit: params.edit,
+        |request_id, params| {
+            LspApplyEditRequested {
+                entity: Entity::PLACEHOLDER,
+                request_id,
+                label: params.label,
+                edit: params.edit,
+            }
+            .into()
         },
     );
 
@@ -134,11 +149,15 @@ pub(crate) fn build_router(
         next_id.clone(),
         slots.show_message.clone(),
         tx.clone(),
-        |request_id, params| LspResponse::ShowMessageRequestRequested {
-            request_id,
-            typ: params.typ,
-            message: params.message,
-            actions: params.actions,
+        |request_id, params| {
+            LspShowMessageRequestRequested {
+                entity: Entity::PLACEHOLDER,
+                request_id,
+                typ: params.typ,
+                message: params.message,
+                actions: params.actions,
+            }
+            .into()
         },
     );
 
@@ -147,12 +166,16 @@ pub(crate) fn build_router(
         next_id.clone(),
         slots.show_document.clone(),
         tx.clone(),
-        |request_id, params| LspResponse::ShowDocumentRequested {
-            request_id,
-            uri: params.uri,
-            external: params.external,
-            take_focus: params.take_focus,
-            selection: params.selection,
+        |request_id, params| {
+            LspShowDocumentRequested {
+                entity: Entity::PLACEHOLDER,
+                request_id,
+                uri: params.uri,
+                external: params.external,
+                take_focus: params.take_focus,
+                selection: params.selection,
+            }
+            .into()
         },
     );
 
@@ -161,9 +184,13 @@ pub(crate) fn build_router(
         next_id.clone(),
         slots.work_done_progress_create.clone(),
         tx.clone(),
-        |request_id, params| LspResponse::WorkDoneProgressCreateRequested {
-            request_id,
-            token: params.token,
+        |request_id, params| {
+            LspWorkDoneProgressCreateRequested {
+                entity: Entity::PLACEHOLDER,
+                request_id,
+                token: params.token,
+            }
+            .into()
         },
     );
 
@@ -172,9 +199,13 @@ pub(crate) fn build_router(
         next_id.clone(),
         slots.register_capability.clone(),
         tx.clone(),
-        |request_id, params| LspResponse::RegisterCapabilityRequested {
-            request_id,
-            registrations: params.registrations,
+        |request_id, params| {
+            LspRegisterCapabilityRequested {
+                entity: Entity::PLACEHOLDER,
+                request_id,
+                registrations: params.registrations,
+            }
+            .into()
         },
     );
 
@@ -183,9 +214,13 @@ pub(crate) fn build_router(
         next_id.clone(),
         slots.unregister_capability.clone(),
         tx.clone(),
-        |request_id, params| LspResponse::UnregisterCapabilityRequested {
-            request_id,
-            unregistrations: params.unregisterations,
+        |request_id, params| {
+            LspUnregisterCapabilityRequested {
+                entity: Entity::PLACEHOLDER,
+                request_id,
+                unregistrations: params.unregisterations,
+            }
+            .into()
         },
     );
 
@@ -194,30 +229,56 @@ pub(crate) fn build_router(
         next_id,
         slots.workspace_folders.clone(),
         tx.clone(),
-        |request_id, _params| LspResponse::WorkspaceFoldersRequested { request_id },
+        |request_id, _params| {
+            LspWorkspaceFoldersRequested {
+                entity: Entity::PLACEHOLDER,
+                request_id,
+            }
+            .into()
+        },
     );
 
     let t = tx.clone();
     router.request::<SemanticTokensRefresh, _>(move |_, _params| {
-        let _ = t.try_send(LspResponse::SemanticTokensRefreshRequested {});
+        let _ = t.try_send(
+            LspSemanticTokensRefreshRequested {
+                entity: Entity::PLACEHOLDER,
+            }
+            .into(),
+        );
         async move { Ok(()) }
     });
 
     let t = tx.clone();
     router.request::<InlayHintRefreshRequest, _>(move |_, _params| {
-        let _ = t.try_send(LspResponse::InlayHintRefreshRequested {});
+        let _ = t.try_send(
+            LspInlayHintRefreshRequested {
+                entity: Entity::PLACEHOLDER,
+            }
+            .into(),
+        );
         async move { Ok(()) }
     });
 
     let t = tx.clone();
     router.request::<CodeLensRefresh, _>(move |_, _params| {
-        let _ = t.try_send(LspResponse::CodeLensRefreshRequested {});
+        let _ = t.try_send(
+            LspCodeLensRefreshRequested {
+                entity: Entity::PLACEHOLDER,
+            }
+            .into(),
+        );
         async move { Ok(()) }
     });
 
     let t = tx;
     router.request::<WorkspaceDiagnosticRefresh, _>(move |_, _params| {
-        let _ = t.try_send(LspResponse::DiagnosticsRefreshRequested {});
+        let _ = t.try_send(
+            LspDiagnosticsRefreshRequested {
+                entity: Entity::PLACEHOLDER,
+            }
+            .into(),
+        );
         async move { Ok(()) }
     });
 
