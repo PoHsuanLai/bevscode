@@ -27,8 +27,7 @@ impl LspTransport for WebSocketTransport {
 
     fn connect(self) -> Self::Connect {
         async move {
-            let ws = WebSocket::open(&self.url)
-                .map_err(|err| io::Error::other(err.to_string()))?;
+            let ws = WebSocket::open(&self.url).map_err(|err| io::Error::other(err.to_string()))?;
             let (reader, writer) = AsyncReadExt::split(ws);
 
             Ok((
@@ -36,7 +35,11 @@ impl LspTransport for WebSocketTransport {
                 writer,
                 TransportHandle {
                     auxiliary_tasks: Vec::new(),
-                    // Dropping both halves invokes `WebSocket`'s `PinnedDrop`, closing the socket.
+                    // Resolves immediately: `exited` is only awaited after `run_buffered` has
+                    // consumed and dropped both halves (see `client/mod.rs`), which closes the
+                    // socket via `WebSocket`'s `PinnedDrop`. If a half is ever kept alive past
+                    // the main loop, this must become a real close signal, or the crash
+                    // watchdog will fire while the socket is still open.
                     exited: futures::future::ready(()).boxed_local(),
                     client_process_id: None,
                 },
