@@ -48,72 +48,70 @@ pub struct DefinitionResponseRow {
 }
 
 pub fn on_lsp_definition(
-    mut events: MessageReader<LspDefinitionResponse>,
+    trigger: On<LspDefinitionResponse>,
     mut q: Query<DefinitionResponseRow, With<CodeEditor>>,
     mut navigate_events: MessageWriter<NavigateToFileEvent>,
     mut multi_location_events: MessageWriter<MultipleLocationsEvent>,
 ) {
-    for ev in events.read() {
-        let Ok(row) = q.get_mut(ev.entity) else {
-            continue;
-        };
-        let DefinitionResponseRowItem {
-            mut cursor_state,
-            buffer,
-            lsp_document,
-        } = row;
-        if ev.locations.is_empty() {
-            continue;
+    let ev = trigger.event();
+    let Ok(row) = q.get_mut(ev.entity) else {
+        return;
+    };
+    let DefinitionResponseRowItem {
+        mut cursor_state,
+        buffer,
+        lsp_document,
+    } = row;
+    if ev.locations.is_empty() {
+        return;
+    }
+
+    #[cfg(debug_assertions)]
+    debug!("[LSP] Definition: {} location(s)", ev.locations.len());
+
+    if ev.locations.len() > 1 {
+        multi_location_events.write(MultipleLocationsEvent {
+            locations: ev.locations.clone(),
+            location_type: LocationType::Definition,
+        });
+    }
+
+    let location = &ev.locations[0];
+    let current_uri = lsp_document.map(|d| &d.uri);
+    let is_same_file = current_uri.is_some_and(|uri| uri == &location.uri);
+
+    if is_same_file {
+        let line_num = location.range.start.line as usize;
+        let char_in_line = location.range.start.character as usize;
+        if line_num < buffer.len_lines() {
+            let line_start_char = buffer.line_to_char(line_num);
+            let target_char_pos = line_start_char + char_in_line;
+            cursor_state.cursor_pos = target_char_pos.min(buffer.len_chars());
         }
-
-        #[cfg(debug_assertions)]
-        debug!("[LSP] Definition: {} location(s)", ev.locations.len());
-
-        if ev.locations.len() > 1 {
-            multi_location_events.write(MultipleLocationsEvent {
-                locations: ev.locations.clone(),
-                location_type: LocationType::Definition,
-            });
-        }
-
-        let location = &ev.locations[0];
-        let current_uri = lsp_document.map(|d| &d.uri);
-        let is_same_file = current_uri.is_some_and(|uri| uri == &location.uri);
-
-        if is_same_file {
-            let line_num = location.range.start.line as usize;
-            let char_in_line = location.range.start.character as usize;
-            if line_num < buffer.len_lines() {
-                let line_start_char = buffer.line_to_char(line_num);
-                let target_char_pos = line_start_char + char_in_line;
-                cursor_state.cursor_pos = target_char_pos.min(buffer.len_chars());
-            }
-        } else {
-            navigate_events.write(NavigateToFileEvent {
-                uri: location.uri.clone(),
-                line: location.range.start.line as usize,
-                character: location.range.start.character as usize,
-            });
-        }
+    } else {
+        navigate_events.write(NavigateToFileEvent {
+            uri: location.uri.clone(),
+            line: location.range.start.line as usize,
+            character: location.range.start.character as usize,
+        });
     }
 }
 
 pub fn on_lsp_references(
-    mut events: MessageReader<LspReferencesResponse>,
+    trigger: On<LspReferencesResponse>,
     editors: Query<Entity, With<CodeEditor>>,
     mut multi_location_events: MessageWriter<MultipleLocationsEvent>,
 ) {
-    for ev in events.read() {
-        if editors.get(ev.entity).is_err() {
-            continue;
-        }
-        #[cfg(debug_assertions)]
-        debug!("[LSP] References: {} location(s)", ev.locations.len());
-        if !ev.locations.is_empty() {
-            multi_location_events.write(MultipleLocationsEvent {
-                locations: ev.locations.clone(),
-                location_type: LocationType::References,
-            });
-        }
+    let ev = trigger.event();
+    if editors.get(ev.entity).is_err() {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    debug!("[LSP] References: {} location(s)", ev.locations.len());
+    if !ev.locations.is_empty() {
+        multi_location_events.write(MultipleLocationsEvent {
+            locations: ev.locations.clone(),
+            location_type: LocationType::References,
+        });
     }
 }

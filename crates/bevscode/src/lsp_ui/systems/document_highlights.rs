@@ -29,21 +29,20 @@ type RequestDocumentHighlightsQuery<'w, 's> = Query<
 >;
 
 pub fn on_lsp_document_highlights(
-    mut events: MessageReader<LspDocumentHighlightsResponse>,
+    trigger: On<LspDocumentHighlightsResponse>,
     mut q: Query<&mut LspDocumentHighlights, With<CodeEditor>>,
 ) {
-    for ev in events.read() {
-        let Ok(mut highlight_state) = q.get_mut(ev.entity) else {
-            continue;
-        };
-        trace!(
-            "[LSP] DocumentHighlights: {} highlight(s)",
-            ev.highlights.len()
-        );
-        highlight_state.highlights = ev.highlights.clone();
-        highlight_state.visible = !highlight_state.highlights.is_empty();
-        highlight_state.in_flight_position = None;
-    }
+    let ev = trigger.event();
+    let Ok(mut highlight_state) = q.get_mut(ev.entity) else {
+        return;
+    };
+    trace!(
+        "[LSP] DocumentHighlights: {} highlight(s)",
+        ev.highlights.len()
+    );
+    highlight_state.highlights = ev.highlights.clone();
+    highlight_state.visible = !highlight_state.highlights.is_empty();
+    highlight_state.in_flight_position = None;
 }
 
 /// Fire `textDocument/documentHighlight` when the cursor settles on a
