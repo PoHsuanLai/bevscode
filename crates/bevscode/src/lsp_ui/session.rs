@@ -1,83 +1,38 @@
 //! LSP session wiring — connects a [`CodeEditor`] to a `LanguageService`
-//! entity.
+//! entity via [`bevy_lsp::LspServiceRef`].
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::types::CodeEditor;
 
-/// Points a [`CodeEditor`] at the entity carrying its
-/// [`bevy_lsp::LspClient`] and [`bevy_lsp::ServerCapabilities`].
-///
-/// Optional — editors without this component have no LSP behavior.
-/// Insert it alongside [`bevy_lsp::LspDocument`] and
-/// [`bevy_lsp::LspServiceRef`] when wiring an editor to a language
-/// server.
-#[derive(Component, Debug, Clone, Copy, Reflect)]
-#[reflect(Component)]
-pub struct LspSession(pub Entity);
+static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Read-only lookup of [`bevy_lsp::ServerCapabilities`] for an editor.
-///
-/// Follows [`LspSession`] to the service entity. Returns `None` when
-/// the editor has no session or the service entity is missing.
-#[derive(SystemParam)]
-pub struct LspCaps<'w, 's> {
-    sessions: Query<'w, 's, &'static LspSession, With<CodeEditor>>,
-    caps: Query<'w, 's, &'static bevy_lsp::ServerCapabilities>,
-}
-
-impl LspCaps<'_, '_> {
-    pub fn get(&self, editor: Entity) -> Option<&bevy_lsp::ServerCapabilities> {
-        let session = self.sessions.get(editor).ok()?;
-        self.caps.get(session.0).ok()
-    }
+/// Returns a monotonic, non-zero LSP request ID.
+pub(crate) fn next_lsp_request_id() -> u64 {
+    NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Read-only check of whether the service's [`bevy_lsp::LspClient`] is
 /// ready (connected and initialized).
 #[derive(SystemParam)]
 pub struct LspReady<'w, 's> {
-    sessions: Query<'w, 's, &'static LspSession, With<CodeEditor>>,
+    refs: Query<'w, 's, &'static bevy_lsp::LspServiceRef, With<CodeEditor>>,
     clients: Query<'w, 's, &'static bevy_lsp::LspClient>,
 }
 
 impl LspReady<'_, '_> {
     pub fn is_ready(&self, editor: Entity) -> bool {
-        let Some(session) = self.sessions.get(editor).ok() else {
+        let Ok(service_ref) = self.refs.get(editor) else {
             return false;
         };
-        self.clients.get(session.0).is_ok_and(|c| c.is_ready())
+        self.clients.get(service_ref.0).is_ok_and(|c| c.is_ready())
     }
 
     pub fn service_entity(&self, editor: Entity) -> Option<Entity> {
-        self.sessions.get(editor).ok().map(|s| s.0)
-    }
-}
-
-/// Builds an [`LspRequest`] that routes through [`LspSession`] when
-/// present. Call this instead of constructing `LspRequest` directly.
-///
-/// - If the editor has `LspSession`, targets the service entity and
-///   sets `origin` to the editor so responses route back.
-/// - If the editor has no session, targets the editor itself (legacy
-///   path where `LspClient` lives on the editor).
-pub fn lsp_request(
-    editor: Entity,
-    session: Option<&LspSession>,
-    msg: bevy_lsp::LspMessage,
-) -> bevy_lsp::LspRequest {
-    match session {
-        Some(s) => bevy_lsp::LspRequest {
-            entity: s.0,
-            origin: Some(editor),
-            msg,
-        },
-        None => bevy_lsp::LspRequest {
-            entity: editor,
-            origin: None,
-            msg,
-        },
+        self.refs.get(editor).ok().map(|r| r.0)
     }
 }
 
@@ -93,7 +48,7 @@ pub fn lsp_request(
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_language_service(
     commands: &mut Commands,
-    lsp_w: &mut MessageWriter<bevy_lsp::LspRequest>,
+    lsp_requests: &mut MessageWriter<bevy_lsp::LspRequest>,
     command: &str,
     args: &[&str],
     root_uri: lsp_types::Url,
@@ -104,7 +59,7 @@ pub fn spawn_language_service(
 
     let service = commands.spawn(client).id();
 
-    lsp_w.write(bevy_lsp::LspRequest {
+    lsp_requests.write(bevy_lsp::LspRequest {
         entity: service,
         origin: None,
         msg: bevy_lsp::LspMessage::Initialize {
@@ -117,15 +72,15 @@ pub fn spawn_language_service(
 }
 
 /// Wire a [`CodeEditor`] entity to a `LanguageService`. Inserts
-/// [`LspSession`], [`LspDocument`](bevy_lsp::LspDocument), and
+/// [`LspDocument`](bevy_lsp::LspDocument) and
 /// [`LspServiceRef`](bevy_lsp::LspServiceRef), then sends a
 /// `textDocument/didOpen` notification.
 ///
-/// The `init_lsp_components_on_session` system will insert all LSP UI
-/// state components on the next frame.
+/// The `init_lsp_components_on_service_ref` observer inserts any missing
+/// LSP UI state components on the editor entity.
 pub fn attach_lsp(
     commands: &mut Commands,
-    lsp_w: &mut MessageWriter<bevy_lsp::LspRequest>,
+    lsp_requests: &mut MessageWriter<bevy_lsp::LspRequest>,
     editor: Entity,
     service: Entity,
     uri: lsp_types::Url,
@@ -133,12 +88,11 @@ pub fn attach_lsp(
     text: String,
 ) {
     commands.entity(editor).insert((
-        LspSession(service),
         bevy_lsp::LspDocument::new(uri.clone(), language_id),
         bevy_lsp::LspServiceRef(service),
     ));
 
-    lsp_w.write(bevy_lsp::LspRequest {
+    lsp_requests.write(bevy_lsp::LspRequest {
         entity: service,
         origin: None,
         msg: bevy_lsp::LspMessage::DidOpen {
@@ -159,15 +113,19 @@ type ChangedServiceCapsQuery<'w, 's> = Query<
     ),
     Changed<bevy_lsp::ServerCapabilities>,
 >;
-type AddedLspSessionQuery<'w, 's> =
-    Query<'w, 's, (Entity, &'static LspSession), (With<CodeEditor>, Added<LspSession>)>;
+type AddedLspServiceRefQuery<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static bevy_lsp::LspServiceRef),
+    (With<CodeEditor>, Added<bevy_lsp::LspServiceRef>),
+>;
 
 /// Syncs [`bevy_lsp::ServerCapabilities`] from a service entity to its
-/// attached editors when capabilities change or when a new session attaches.
+/// attached editors when capabilities change or when a new service ref attaches.
 pub(crate) fn sync_capabilities_from_service(
     mut commands: Commands,
     changed_services: ChangedServiceCapsQuery,
-    new_sessions: AddedLspSessionQuery,
+    new_refs: AddedLspServiceRefQuery,
     all_services: Query<&bevy_lsp::ServerCapabilities>,
     editors: Query<(), With<CodeEditor>>,
 ) {
@@ -178,43 +136,45 @@ pub(crate) fn sync_capabilities_from_service(
             }
         }
     }
-    for (editor, session) in &new_sessions {
-        if let Ok(caps) = all_services.get(session.0) {
+    for (editor, service_ref) in &new_refs {
+        if let Ok(caps) = all_services.get(service_ref.0) {
             commands.entity(editor).insert(caps.clone());
         }
     }
 }
 
-/// Inserts all LSP UI state components when [`LspSession`] is added to
-/// an editor. This replaces the old `#[require]` cascade for LSP
-/// components.
-pub(crate) fn init_lsp_components_on_session(
+/// Inserts all missing LSP UI state components when
+/// [`bevy_lsp::LspServiceRef`] is added to a [`CodeEditor`].
+pub(crate) fn init_lsp_components_on_service_ref(
+    trigger: On<Add, bevy_lsp::LspServiceRef>,
     mut commands: Commands,
-    query: Query<Entity, (With<CodeEditor>, Added<LspSession>)>,
+    editors: Query<(), With<CodeEditor>>,
 ) {
-    for entity in &query {
-        commands.entity(entity).insert((
-            crate::settings::DiagnosticColors::default(),
-            crate::settings::Suggest::default(),
-            crate::settings::LspConfig::default(),
-            crate::lsp_ui::completion::LspCompletionPopup::default(),
-            crate::lsp_ui::state::LspHoverPopup::default(),
-            crate::lsp_ui::state::LspSignatureHelpPopup::default(),
-            crate::lsp_ui::state::LspCodeActionsPopup::default(),
-            crate::lsp_ui::state::LspInlayHints::default(),
-            crate::lsp_ui::state::LspDocumentHighlights::default(),
-            crate::lsp_ui::state::LspRenamePopup::default(),
-            crate::lsp_ui::state::LspDebounceTimers::default(),
-            crate::lsp_ui::state::LspDidChangeBatcher::default(),
-        ));
-        commands.entity(entity).insert((
-            crate::lsp_ui::state::TabstopSession::default(),
-            crate::lsp_ui::lifecycle::HoverLifecycle::default(),
-            crate::lsp_ui::lifecycle::CompletionLifecycle::default(),
-            crate::lsp_ui::lifecycle::SignatureLifecycle::default(),
-            crate::lsp_ui::lifecycle::CodeActionsLifecycle::default(),
-            crate::lsp_ui::lifecycle::RenameLifecycle::default(),
-            crate::plugin::DiagnosticUnderlineRects::default(),
-        ));
+    let entity = trigger.entity;
+    if editors.get(entity).is_err() {
+        return;
     }
+    commands.entity(entity).insert_if_new((
+        crate::settings::DiagnosticColors::default(),
+        crate::settings::Suggest::default(),
+        crate::settings::LspConfig::default(),
+        crate::lsp_ui::completion::LspCompletionPopup::default(),
+        crate::lsp_ui::state::LspHoverPopup::default(),
+        crate::lsp_ui::state::LspSignatureHelpPopup::default(),
+        crate::lsp_ui::state::LspCodeActionsPopup::default(),
+        crate::lsp_ui::state::LspInlayHints::default(),
+        crate::lsp_ui::state::LspDocumentHighlights::default(),
+        crate::lsp_ui::state::LspRenamePopup::default(),
+        crate::lsp_ui::state::LspDebounceTimers::default(),
+        crate::lsp_ui::state::LspDidChangeBatcher::default(),
+    ));
+    commands.entity(entity).insert_if_new((
+        crate::lsp_ui::state::TabstopSession::default(),
+        crate::lsp_ui::lifecycle::HoverLifecycle::default(),
+        crate::lsp_ui::lifecycle::CompletionLifecycle::default(),
+        crate::lsp_ui::lifecycle::SignatureLifecycle::default(),
+        crate::lsp_ui::lifecycle::CodeActionsLifecycle::default(),
+        crate::lsp_ui::lifecycle::RenameLifecycle::default(),
+        crate::plugin::DiagnosticUnderlineRects::default(),
+    ));
 }

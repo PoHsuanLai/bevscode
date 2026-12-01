@@ -12,6 +12,7 @@ use crate::text_view::InstancedText;
 pub(super) fn apply_text_edits(
     entity: Entity,
     buffer: &InstancedText<RopeBuffer>,
+    encoding: bevy_lsp::PositionEncoding,
     edits: Vec<TextEdit>,
     writer: &mut MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
 ) {
@@ -22,21 +23,10 @@ pub(super) fn apply_text_edits(
         b_pos.cmp(&a_pos)
     });
 
+    let rope = buffer.rope();
     for edit in edits_sorted {
-        let start_line = edit.range.start.line as usize;
-        let end_line = edit.range.end.line as usize;
-        let start_char_col = edit.range.start.character as usize;
-        let end_char_col = edit.range.end.character as usize;
-
-        if start_line >= buffer.len_lines() {
-            continue;
-        }
-        let start_pos = (buffer.line_to_char(start_line) + start_char_col).min(buffer.len_chars());
-        let end_pos = if end_line < buffer.len_lines() {
-            (buffer.line_to_char(end_line) + end_char_col).min(buffer.len_chars())
-        } else {
-            buffer.len_chars()
-        };
+        let start_pos = bevy_lsp::lsp_position_to_rope_char(rope, edit.range.start, encoding);
+        let end_pos = bevy_lsp::lsp_position_to_rope_char(rope, edit.range.end, encoding);
 
         writer.write(bevy_instanced_text_editor::ReplaceRangeRequested {
             entity,

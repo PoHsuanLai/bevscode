@@ -1,9 +1,7 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
-use bevy_instanced_text_editor::{
-    AnchorBias, EditHistoryState, EditKind, RopeBuffer, SelectionState,
-};
-use bevy_lsp::{LspMessage, LspRequest, ServerCapabilities};
+use bevy_instanced_text_editor::{AnchorBias, EditHistoryState, EditKind, RopeBuffer, SelectionState};
+use bevy_lsp::{LspMessage, LspRequest, LspServiceRef, ServerCapabilities};
 
 use crate::text_view::InstancedText;
 use crate::types::events::{CompletionApplied, CompletionDismissed};
@@ -68,7 +66,7 @@ pub fn drive_completion_resolve(
             Entity,
             &mut LspCompletionPopup,
             &ServerCapabilities,
-            Option<&super::super::session::LspSession>,
+            Option<&LspServiceRef>,
         ),
         With<CodeEditor>,
     >,
@@ -80,7 +78,7 @@ pub fn drive_completion_resolve(
         *last_selected = None;
         return;
     };
-    let Ok((entity, mut popup, caps, session)) = query.get_mut(focused) else {
+    let Ok((entity, mut popup, caps, service_ref)) = query.get_mut(focused) else {
         *last_selected = None;
         return;
     };
@@ -115,9 +113,9 @@ pub fn drive_completion_resolve(
     popup.resolve_request_id = popup.resolve_request_id.wrapping_add(1);
     let id = popup.resolve_request_id;
     popup.pending_resolve = Some((lsp_item.label.clone(), id));
-    lsp_requests.write(super::super::session::lsp_request(
+    lsp_requests.write(LspRequest::routed(
         entity,
-        session,
+        service_ref,
         LspMessage::ResolveCompletionItem { item: lsp_item, id },
     ));
 }
@@ -135,8 +133,7 @@ pub fn dismiss_completion_on_cursor_move(
     let Some(focused) = input_focus.get() else {
         return;
     };
-    let Ok((cursor, buffer, mut completion_state, mut completion_lifecycle)) =
-        query.get_mut(focused)
+    let Ok((cursor, buffer, mut completion_state, mut completion_lifecycle)) = query.get_mut(focused)
     else {
         return;
     };
@@ -235,8 +232,7 @@ pub fn listen_apply_completion(
                 for stop in stops_sorted {
                     let abs_start = inserted_start + stop.start;
                     let abs_end = inserted_start + stop.end;
-                    let start_anchor =
-                        hist.create_anchor(buffer.rope(), abs_start, AnchorBias::Left);
+                    let start_anchor = hist.create_anchor(buffer.rope(), abs_start, AnchorBias::Left);
                     let end_anchor = hist.create_anchor(buffer.rope(), abs_end, AnchorBias::Right);
                     session_stops.push(SessionTabstop {
                         id: stop.id,

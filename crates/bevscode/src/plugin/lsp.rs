@@ -22,9 +22,9 @@ use crate::lsp_ui::systems::{
     on_lsp_diagnostics, on_lsp_document_highlights, on_lsp_format, on_lsp_hover,
     on_lsp_init_failed, on_lsp_initialized, on_lsp_inlay_hints, on_lsp_prepare_rename,
     on_lsp_references, on_lsp_rename, on_lsp_request_failed, on_lsp_resolved_completion,
-    on_lsp_server_crashed, on_lsp_shutdown_ack, on_lsp_signature_help, request_document_highlights,
-    request_inlay_hints, sync_lsp_document, MultipleLocationsEvent, NavigateToFileEvent,
-    WorkspaceEditEvent,
+    on_lsp_server_crashed, on_lsp_shutdown_ack, on_lsp_signature_help,
+    request_document_highlights, request_inlay_hints, sync_lsp_document, MultipleLocations,
+    NavigateToFile, WorkspaceEditRequested,
 };
 use crate::settings::LspConfig;
 use crate::types::CodeEditor;
@@ -49,10 +49,11 @@ impl Plugin for LspPlugin {
             app.add_plugins(bevy_lsp::LspPlugin);
         }
 
-        app.add_message::<NavigateToFileEvent>();
-        app.add_message::<MultipleLocationsEvent>();
-        app.add_message::<WorkspaceEditEvent>();
+        app.add_message::<NavigateToFile>();
+        app.add_message::<MultipleLocations>();
+        app.add_message::<WorkspaceEditRequested>();
 
+        app.add_message::<crate::types::events::TextEdited>();
         app.add_message::<crate::types::events::CompletionRequested>();
         app.add_message::<crate::types::events::HoverRequested>();
         app.add_message::<crate::types::events::RenameRequested>();
@@ -60,13 +61,14 @@ impl Plugin for LspPlugin {
         app.add_message::<crate::types::events::CompletionDismissed>();
         app.add_message::<crate::types::events::CompletionApplied>();
 
+        app.init_resource::<crate::lsp_ui_tempera::inline_decorations::InlineDecorationsTheme>();
+
+        app.add_observer(crate::lsp_ui::session::init_lsp_components_on_service_ref);
         app.add_systems(
             Update,
-            (
-                crate::lsp_ui::session::init_lsp_components_on_session,
-                crate::lsp_ui::session::sync_capabilities_from_service,
-            )
-                .after(bevy_lsp::LspSystems::DrainResponses),
+            crate::lsp_ui::session::sync_capabilities_from_service
+                .after(bevy_lsp::LspSystems::DrainResponses)
+                .before(crate::plugin::InputSet),
         );
         app.add_observer(on_lsp_initialized)
             .add_observer(on_lsp_init_failed)
@@ -88,7 +90,10 @@ impl Plugin for LspPlugin {
 
         app.add_systems(
             Update,
-            (clear_stale_diagnostics_on_edit, on_lsp_diagnostics)
+            (
+                clear_stale_diagnostics_on_edit,
+                on_lsp_diagnostics,
+            )
                 .chain()
                 .after(bevy_lsp::LspSystems::DrainResponses),
         );

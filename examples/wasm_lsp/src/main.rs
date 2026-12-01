@@ -10,9 +10,10 @@ fn main() {
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
+    use bevscode::lsp_ui::attach_lsp;
     use bevscode::prelude::*;
     use bevy::prelude::*;
-    use bevy_lsp::{LspClient, LspDocument, LspMessage, LspRequest, WebSocketTransport};
+    use bevy_lsp::{LspClient, LspMessage, LspRequest, WebSocketTransport};
 
     console_error_panic_hook::set_once();
 
@@ -55,13 +56,13 @@ fn main() {
 
     fn setup_editor(
         mut commands: Commands,
-        mut editor_query: Query<(Entity, &mut LspClient), With<CodeEditor>>,
+        editor_query: Query<Entity, With<CodeEditor>>,
         asset_server: Res<AssetServer>,
         mut input_focus: ResMut<bevy::input_focus::InputFocus>,
         mut set_text_writer: MessageWriter<SetTextRequested>,
-        mut lsp_w: MessageWriter<LspRequest>,
+        mut lsp_requests: MessageWriter<LspRequest>,
     ) {
-        let Ok((entity, mut lsp_client)) = editor_query.single_mut() else {
+        let Ok(entity) = editor_query.single() else {
             return;
         };
 
@@ -87,35 +88,32 @@ fn main() {
         // host-relative URL is enough — no hardcoded port.
         let ws_url = browser_ws_url("/lsp");
         bevy::log::info!("opening LSP WebSocket: {ws_url}");
+        let mut lsp_client = LspClient::new();
         lsp_client.start_with(WebSocketTransport::new(ws_url));
+        let service = commands.spawn(lsp_client).id();
 
         let doc_uri = lsp_types::Url::parse("file:///workspace/main.rs")
             .expect("Failed to parse workspace URI");
         let root_uri = lsp_types::Url::parse("file:///workspace/")
             .expect("Failed to parse workspace root URI");
 
-        lsp_w.write(LspRequest {
-            entity,
+        lsp_requests.write(LspRequest {
+            entity: service,
             origin: None,
             msg: LspMessage::Initialize {
                 root_uri,
                 capabilities: Box::new(lsp_types::ClientCapabilities::default()),
             },
         });
-        lsp_w.write(LspRequest {
+        attach_lsp(
+            &mut commands,
+            &mut lsp_requests,
             entity,
-            origin: None,
-            msg: LspMessage::DidOpen {
-                uri: doc_uri.clone(),
-                language_id: "rust".to_string(),
-                version: 1,
-                text: initial_text,
-            },
-        });
-
-        commands
-            .entity(entity)
-            .insert(LspDocument::new(doc_uri, "rust"));
+            service,
+            doc_uri,
+            "rust",
+            initial_text,
+        );
     }
 
     fn browser_ws_url(path: &str) -> String {

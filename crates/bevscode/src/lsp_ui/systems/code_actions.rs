@@ -12,10 +12,10 @@ use bevy_lsp::{
 
 pub fn on_lsp_code_actions(
     trigger: On<LspCodeActionsResponse>,
-    mut q: Query<(&mut LspCodeActionsPopup, &mut CodeActionsLifecycle), With<CodeEditor>>,
+    mut query: Query<(&mut LspCodeActionsPopup, &mut CodeActionsLifecycle), With<CodeEditor>>,
 ) {
     let ev = trigger.event();
-    let Ok((mut action_state, mut action_lc)) = q.get_mut(ev.entity) else {
+    let Ok((mut action_state, mut actions_lifecycle)) = query.get_mut(ev.entity) else {
         return;
     };
     #[cfg(debug_assertions)]
@@ -24,7 +24,7 @@ pub fn on_lsp_code_actions(
         ev.id,
         ev.actions.len()
     );
-    if !action_lc.accept_response(ev.id) {
+    if !actions_lifecycle.accept_response(ev.id) {
         return;
     }
     action_state.actions = ev.actions.clone();
@@ -40,35 +40,38 @@ pub fn on_lsp_code_actions(
 /// "lightbulb / quick-fix" trigger system (cursor-on-diagnostic or
 /// explicit `Ctrl+.`) will call this directly with the relevant range
 /// and the diagnostics intersecting it.
+#[allow(clippy::too_many_arguments)]
 pub fn request_code_actions(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     capabilities: &ServerCapabilities,
     uri: &Url,
     range: Range,
     diagnostics: Vec<Diagnostic>,
-    action_lc: &mut CodeActionsLifecycle,
-    lsp_w: &mut MessageWriter<LspRequest>,
+    actions_lifecycle: &mut CodeActionsLifecycle,
+    lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     if capabilities.supports_code_actions() {
-        let id = action_lc.new_request();
-        lsp_w.write(LspRequest {
+        let id = actions_lifecycle.new_request();
+        lsp_requests.write(LspRequest::routed(
             entity,
-            origin: None,
-            msg: LspMessage::CodeAction {
+            service_ref,
+            LspMessage::CodeAction {
                 uri: uri.clone(),
                 range,
                 diagnostics,
                 id,
             },
-        });
+        ));
     }
 }
 
 /// Execute a code action
 pub fn execute_code_action(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     action: &CodeActionOrCommand,
-    lsp_w: &mut MessageWriter<LspRequest>,
+    lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     match action {
         CodeActionOrCommand::Action(action) => {
@@ -78,25 +81,25 @@ pub fn execute_code_action(
             }
 
             if let Some(command) = &action.command {
-                lsp_w.write(LspRequest {
+                lsp_requests.write(LspRequest::routed(
                     entity,
-                    origin: None,
-                    msg: LspMessage::ExecuteCommand {
+                    service_ref,
+                    LspMessage::ExecuteCommand {
                         command: command.command.clone(),
                         arguments: command.arguments.clone(),
                     },
-                });
+                ));
             }
         }
         CodeActionOrCommand::Command(command) => {
-            lsp_w.write(LspRequest {
+            lsp_requests.write(LspRequest::routed(
                 entity,
-                origin: None,
-                msg: LspMessage::ExecuteCommand {
+                service_ref,
+                LspMessage::ExecuteCommand {
                     command: command.command.clone(),
                     arguments: command.arguments.clone(),
                 },
-            });
+            ));
         }
     }
 }
