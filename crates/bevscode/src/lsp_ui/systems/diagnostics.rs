@@ -97,7 +97,11 @@ pub fn handle_lsp_diagnostics(
 type EditedDocumentsQuery<'w, 's> = Query<
     'w,
     's,
-    (Entity, Ref<'static, InstancedText<RopeBuffer>>, &'static LspDocument),
+    (
+        Entity,
+        Ref<'static, InstancedText<RopeBuffer>>,
+        &'static LspDocument,
+    ),
     With<CodeEditor>,
 >;
 

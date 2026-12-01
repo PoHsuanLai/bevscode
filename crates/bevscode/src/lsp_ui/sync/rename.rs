@@ -69,7 +69,8 @@ pub fn sync_rename_input(
     }
 
     let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
-    let anchor_char = lsp_position_to_rope_char(buffer.rope(), range.start, caps.position_encoding());
+    let anchor_char =
+        lsp_position_to_rope_char(buffer.rope(), range.start, caps.position_encoding());
     let (line, character) = buffer_position(&buffer, anchor_char);
 
     let padding_x = 4.0;
@@ -81,8 +82,7 @@ pub fn sync_rename_input(
         new_name
     };
 
-    let text_width =
-        (display_text.chars().count().max(8) as f32 * mono.px) + padding_x * 2.0 + 4.0;
+    let text_width = (display_text.chars().count().max(8) as f32 * mono.px) + padding_x * 2.0 + 4.0;
     let box_width = text_width.clamp(100.0, 300.0);
     let box_height = line_height + padding_y * 2.0;
 

@@ -5,8 +5,8 @@ use bevy_instanced_text::{
     CornerRadii, DisplayLayout, MonoCellWidth, RectOverlay, RowVertical, TextOverlays,
 };
 
-pub use crate::lsp_ui::components::InlineDecorationsTheme;
 use crate::lsp_ui::components::DocumentHighlightData;
+pub use crate::lsp_ui::components::InlineDecorationsTheme;
 use crate::types::CodeEditor;
 
 /// Push a [`RectOverlay`] for every [`DocumentHighlightData`] into its owning

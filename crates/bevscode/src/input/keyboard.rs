@@ -133,7 +133,9 @@ pub fn on_focused_keyboard(
                     if rename_state.can_submit() {
                         if let (
                             crate::lsp_ui::state::LspRenamePopup::Editing {
-                                position, new_name, ..
+                                position,
+                                new_name,
+                                ..
                             },
                             Some(doc),
                             Some(caps),
@@ -192,30 +194,32 @@ pub fn on_focused_keyboard(
                         indentation,
                     },
                     #[cfg(feature = "lsp")]
-                    lsp_state.as_mut().and_then(|(
-                        lsp_document,
-                        document_of,
-                        capabilities,
-                        completion_state,
-                        _,
-                        completion_lifecycle,
-                        _,
-                        syntax_tree,
-                        lsp,
-                    )| {
-                        Some(InsertCharLspCtx {
+                    lsp_state.as_mut().and_then(
+                        |(
+                            lsp_document,
+                            document_of,
+                            capabilities,
+                            completion_state,
+                            _,
+                            completion_lifecycle,
+                            _,
+                            syntax_tree,
                             lsp,
-                            entity,
-                            document_of: document_of.as_deref(),
-                            capabilities: capabilities.as_deref()?,
-                            completion_state: completion_state.as_deref_mut()?,
-                            completion_lifecycle: completion_lifecycle.as_deref_mut()?,
-                            lsp_document: lsp_document.as_deref_mut(),
-                            syntax_tree: *syntax_tree,
-                            lsp_requests: &mut lsp_requests,
-                            suggest,
-                        })
-                    }),
+                        )| {
+                            Some(InsertCharLspCtx {
+                                lsp,
+                                entity,
+                                document_of: document_of.as_deref(),
+                                capabilities: capabilities.as_deref()?,
+                                completion_state: completion_state.as_deref_mut()?,
+                                completion_lifecycle: completion_lifecycle.as_deref_mut()?,
+                                lsp_document: lsp_document.as_deref_mut(),
+                                syntax_tree: *syntax_tree,
+                                lsp_requests: &mut lsp_requests,
+                                suggest,
+                            })
+                        },
+                    ),
                 );
             }
         }

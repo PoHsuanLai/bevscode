@@ -76,8 +76,11 @@ pub fn sync_hover_popup(
 
     let clamped_offset = CharOffset(hover_state.trigger_char_index.get().min(buffer.len_chars()));
     let (line, character) = buffer_position(&buffer, clamped_offset);
-    let trigger_lsp_pos =
-        bevy_lsp::rope_char_to_lsp_position(buffer.rope(), clamped_offset, caps.position_encoding());
+    let trigger_lsp_pos = bevy_lsp::rope_char_to_lsp_position(
+        buffer.rope(),
+        clamped_offset,
+        caps.position_encoding(),
+    );
 
     let diagnostic_md = collect_diagnostics_md(&diagnostics, editor, doc, trigger_lsp_pos);
 

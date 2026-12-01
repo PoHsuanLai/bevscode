@@ -226,8 +226,7 @@ pub fn tick_lsp_debounce_timers(
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
     let dt = time.delta();
-    for (entity, mut debounce, mut completion_lifecycle, mut hover_lifecycle, doc_of) in
-        &mut query
+    for (entity, mut debounce, mut completion_lifecycle, mut hover_lifecycle, doc_of) in &mut query
     {
         if let Some(debounced) = debounce.completion.as_mut() {
             debounced.timer.tick(dt);

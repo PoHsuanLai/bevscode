@@ -25,12 +25,18 @@ use crate::text_view::InstancedText;
 use super::components::PopupData;
 
 /// Resolve a buffer [`CharOffset`] into `(line, char_col)`.
-pub(super) fn buffer_position(buffer: &InstancedText<RopeBuffer>, char_offset: CharOffset) -> (u32, u32) {
+pub(super) fn buffer_position(
+    buffer: &InstancedText<RopeBuffer>,
+    char_offset: CharOffset,
+) -> (u32, u32) {
     let char_index = char_offset.get().min(buffer.len_chars());
     let line = buffer.char_to_line(char_index);
     let line_start = buffer.line_to_char(line);
     let col = char_index - line_start;
-    (u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col).unwrap_or(u32::MAX))
+    (
+        u32::try_from(line).unwrap_or(u32::MAX),
+        u32::try_from(col).unwrap_or(u32::MAX),
+    )
 }
 
 /// Despawn every entity in `entities`, silencing warnings if already despawned.

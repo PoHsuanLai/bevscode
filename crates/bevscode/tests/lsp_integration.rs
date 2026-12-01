@@ -219,10 +219,11 @@ fn completion_roundtrip_emits_response() {
     };
     let mut ctx = LspTestContext::new(caps);
     ctx.app.init_resource::<SeenCompletion>();
-    ctx.app
-        .add_observer(|trigger: On<LspCompletionResponse>, mut seen: ResMut<SeenCompletion>| {
+    ctx.app.add_observer(
+        |trigger: On<LspCompletionResponse>, mut seen: ResMut<SeenCompletion>| {
             seen.0.push(trigger.event().entity);
-        });
+        },
+    );
     ctx.initialize();
 
     ctx.fake
@@ -261,10 +262,11 @@ fn server_crash_emits_message() {
 
     let mut ctx = LspTestContext::new(ServerCapabilities::default());
     ctx.app.init_resource::<SeenCrash>();
-    ctx.app
-        .add_observer(|trigger: On<LspServerCrashed>, mut seen: ResMut<SeenCrash>| {
+    ctx.app.add_observer(
+        |trigger: On<LspServerCrashed>, mut seen: ResMut<SeenCrash>| {
             seen.0.push(trigger.event().entity);
-        });
+        },
+    );
     ctx.initialize();
 
     ctx.fake.simulate_exit();
@@ -355,8 +357,8 @@ fn non_lsp_editor_accepts_keyboard_input_with_lsp_plugin_loaded() {
 
 #[test]
 fn attach_lsp_wires_service_routing_and_unique_request_ids() {
-    use bevy_lsp::LspServerCapabilities as BevyLspCaps;
     use bevscode::lsp_ui::{attach_lsp, LspCompletionPopup, LspRenamePopup};
+    use bevy_lsp::LspServerCapabilities as BevyLspCaps;
     use lsp_types::request::{Completion, PrepareRenameRequest};
     use lsp_types::{
         CompletionItem, CompletionOptions, CompletionResponse, PrepareRenameResponse, Range,
@@ -407,10 +409,10 @@ fn attach_lsp_wires_service_routing_and_unique_request_ids() {
         ));
     });
     {
-        let mut system_state =
-            bevy::ecs::system::SystemState::<(Commands, MessageWriter<LspRequest>)>::new(
-                app.world_mut(),
-            );
+        let mut system_state = bevy::ecs::system::SystemState::<(
+            Commands,
+            MessageWriter<LspRequest>,
+        )>::new(app.world_mut());
         let (mut commands, mut lsp_w) = system_state.get_mut(app.world_mut()).unwrap();
         attach_lsp(
             &mut commands,
@@ -483,19 +485,23 @@ fn attach_lsp_wires_service_routing_and_unique_request_ids() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(*seen_prepare.lock().unwrap() >= 1);
-    assert!(app.world().get::<LspRenamePopup>(editor).unwrap().is_visible());
+    assert!(app
+        .world()
+        .get::<LspRenamePopup>(editor)
+        .unwrap()
+        .is_visible());
 }
 
 /// `on_lsp_request_failed` must hide visible popups, clear in-flight highlights/inlays,
 /// and fail active popup lifecycles for the matching request id.
 #[test]
 fn lsp_request_failed_clears_inflight_popup_and_highlight_state() {
+    use bevscode::lsp_ui::state::InlayHintsCache;
+    use bevscode::lsp_ui::{HoverLifecycle, LspDocumentHighlights, LspHoverPopup, LspInlayHints};
     use bevy_lsp::{
         CharOffset, HoverContent, JsonRpcErrorCode, LspDocumentOf, LspMethod, LspProtocolError,
         LspRequestFailed,
     };
-    use bevscode::lsp_ui::state::InlayHintsCache;
-    use bevscode::lsp_ui::{HoverLifecycle, LspDocumentHighlights, LspHoverPopup, LspInlayHints};
 
     let mut app = make_editor_lsp_app();
     let service = app.world_mut().spawn(LspClient::new()).id();
@@ -575,9 +581,7 @@ fn lsp_request_failed_clears_inflight_popup_and_highlight_state() {
 
 #[test]
 fn utf16_emoji_edit_and_goto_definition_land_at_exact_rope_char() {
-    use bevy_lsp::{
-        LspDefinitionResponse, LspDocument, LspDocumentOf, LspFormattingResponse,
-    };
+    use bevy_lsp::{LspDefinitionResponse, LspDocument, LspDocumentOf, LspFormattingResponse};
     use lsp_types::{Location, Position, Range, TextEdit};
 
     let mut app = make_editor_lsp_app();
@@ -585,9 +589,10 @@ fn utf16_emoji_edit_and_goto_definition_land_at_exact_rope_char() {
     let service = app.world_mut().spawn(LspClient::new()).id();
     let editor = spawn_focused_code_editor(&mut app, initial);
     let uri = Url::parse("file:///tmp/lsp_integration/emoji.rs").unwrap();
-    app.world_mut()
-        .entity_mut(editor)
-        .insert((LspDocument::new(uri.clone(), "rust"), LspDocumentOf(service)));
+    app.world_mut().entity_mut(editor).insert((
+        LspDocument::new(uri.clone(), "rust"),
+        LspDocumentOf(service),
+    ));
     app.update();
 
     app.world_mut().trigger(LspDefinitionResponse {
@@ -627,8 +632,8 @@ fn utf16_emoji_edit_and_goto_definition_land_at_exact_rope_char() {
 
 #[test]
 fn diagnostics_are_scoped_per_editor_with_same_uri() {
-    use bevy_lsp::{LspDiagnosticsUpdated, LspDocument, LspDocumentOf};
     use bevscode::lsp_ui::DiagnosticMarker;
+    use bevy_lsp::{LspDiagnosticsUpdated, LspDocument, LspDocumentOf};
     use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 
     let mut app = make_editor_lsp_app();
@@ -638,12 +643,14 @@ fn diagnostics_are_scoped_per_editor_with_same_uri() {
     let editor_b = spawn_focused_code_editor(&mut app, "fn b() {}");
     let shared_uri = Url::parse("file:///tmp/lsp_integration/shared.rs").unwrap();
 
-    app.world_mut()
-        .entity_mut(editor_a)
-        .insert((LspDocument::new(shared_uri.clone(), "rust"), LspDocumentOf(client_a)));
-    app.world_mut()
-        .entity_mut(editor_b)
-        .insert((LspDocument::new(shared_uri.clone(), "rust"), LspDocumentOf(client_b)));
+    app.world_mut().entity_mut(editor_a).insert((
+        LspDocument::new(shared_uri.clone(), "rust"),
+        LspDocumentOf(client_a),
+    ));
+    app.world_mut().entity_mut(editor_b).insert((
+        LspDocument::new(shared_uri.clone(), "rust"),
+        LspDocumentOf(client_b),
+    ));
     app.update();
 
     app.world_mut().write_message(LspDiagnosticsUpdated {

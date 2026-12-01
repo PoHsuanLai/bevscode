@@ -43,7 +43,8 @@ impl FakeTransport {
 impl LspTransport for FakeTransport {
     type Reader = Reader;
     type Writer = Writer;
-    type Connect = BoxedFuture<Result<(Self::Reader, Self::Writer, TransportHandle), LspTransportError>>;
+    type Connect =
+        BoxedFuture<Result<(Self::Reader, Self::Writer, TransportHandle), LspTransportError>>;
 
     fn connect(self) -> Self::Connect {
         async move {

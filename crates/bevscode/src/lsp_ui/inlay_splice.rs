@@ -166,7 +166,10 @@ fn clone_with_text(
 }
 
 /// Build the virtual `FormattedSpan` for a single inlay hint.
-fn inlay_span(hint: &InlayHintData, theme: &InlineDecorationsTheme) -> bevy_instanced_text::FormattedSpan {
+fn inlay_span(
+    hint: &InlayHintData,
+    theme: &InlineDecorationsTheme,
+) -> bevy_instanced_text::FormattedSpan {
     let color = match hint.kind {
         InlayHintKind::Type => theme.inlay_type,
         InlayHintKind::Parameter => theme.inlay_parameter,
@@ -194,8 +197,8 @@ mod inlay_splice_tests {
     //! function directly to keep the harness light; the outer system is
     //! straightforward wiring (group by line, drop prior virtuals, call
     //! this).
-    use super::*;
     use super::super::components::InlineDecorationsTheme;
+    use super::*;
     use bevy_instanced_text::{FormattedSpan, TextFormat};
 
     fn src(text: &str) -> FormattedSpan {

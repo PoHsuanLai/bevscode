@@ -30,7 +30,8 @@ impl StdioTransport {
 impl LspTransport for StdioTransport {
     type Reader = async_process::ChildStdout;
     type Writer = async_process::ChildStdin;
-    type Connect = BoxedFuture<Result<(Self::Reader, Self::Writer, TransportHandle), LspTransportError>>;
+    type Connect =
+        BoxedFuture<Result<(Self::Reader, Self::Writer, TransportHandle), LspTransportError>>;
 
     fn connect(self) -> Self::Connect {
         async move {

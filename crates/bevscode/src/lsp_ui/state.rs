@@ -178,9 +178,8 @@ impl LspInlayHints {
     pub fn covers_range(&self, range: &Range) -> bool {
         let covered = match &self.state {
             InlayHintsCache::Empty => return false,
-            InlayHintsCache::InFlight { range: r, .. } | InlayHintsCache::Cached { range: r, .. } => {
-                r
-            }
+            InlayHintsCache::InFlight { range: r, .. }
+            | InlayHintsCache::Cached { range: r, .. } => r,
         };
         covered.start.line <= range.start.line && covered.end.line >= range.end.line
     }
@@ -205,9 +204,7 @@ impl LspInlayHints {
     pub fn finish_request(&mut self, id: LspRequestId, hints: Vec<InlayHint>) -> bool {
         match &self.state {
             InlayHintsCache::InFlight {
-                range,
-                request_id,
-                ..
+                range, request_id, ..
             } if *request_id == id => {
                 self.state = InlayHintsCache::Cached {
                     range: *range,

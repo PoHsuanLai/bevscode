@@ -99,7 +99,10 @@ mod tests {
     fn make_app() -> App {
         let mut app = App::new();
         app.add_message::<LspDiagnosticsUpdated>();
-        app.add_systems(Update, (handle_lsp_diagnostics, sync_lsp_glyph_markers).chain());
+        app.add_systems(
+            Update,
+            (handle_lsp_diagnostics, sync_lsp_glyph_markers).chain(),
+        );
         app
     }
 

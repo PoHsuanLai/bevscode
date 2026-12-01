@@ -9,11 +9,11 @@ use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
 use bevy_lsp::test_support::FakeLanguageServer;
 use bevy_lsp::{
-    HoverContent, LspAttachedDocuments, LspClient, LspConfigurationRequested, LspDiagnosticsUpdated,
-    LspDocument, LspDocumentOf, LspDocumentVersion, LspHoverResponse, LspMethod, LspOutbound,
-    LspPlugin, LspProtocolError, LspRequest, LspRequestFailed, LspRequestId, LspRequestOrigins,
-    LspServerCapabilities, LspServerCrashed, LspServerInitFailed, LspServerInitialized,
-    LspServerShutdown,
+    HoverContent, LspAttachedDocuments, LspClient, LspConfigurationRequested,
+    LspDiagnosticsUpdated, LspDocument, LspDocumentOf, LspDocumentVersion, LspHoverResponse,
+    LspMethod, LspOutbound, LspPlugin, LspProtocolError, LspRequest, LspRequestFailed,
+    LspRequestId, LspRequestOrigins, LspServerCapabilities, LspServerCrashed, LspServerInitFailed,
+    LspServerInitialized, LspServerShutdown,
 };
 use lsp_types::notification::{
     Cancel, DidChangeTextDocument, DidOpenTextDocument, Exit, Notification, PublishDiagnostics,
@@ -22,9 +22,8 @@ use lsp_types::request::{
     GotoDefinition, HoverRequest, Initialize, Shutdown, WorkspaceConfiguration,
 };
 use lsp_types::{
-    ClientCapabilities, ConfigurationItem, ConfigurationParams, Position,
-    PublishDiagnosticsParams, Range, ServerCapabilities as LspServerCaps,
-    TextDocumentContentChangeEvent, Url,
+    ClientCapabilities, ConfigurationItem, ConfigurationParams, Position, PublishDiagnosticsParams,
+    Range, ServerCapabilities as LspServerCaps, TextDocumentContentChangeEvent, Url,
 };
 
 fn setup_app() -> App {
@@ -68,9 +67,11 @@ fn shutdown_sends_shutdown_before_exit_and_emits_event() {
 
     let mut app = setup_app();
     app.init_resource::<Acked>();
-    app.add_observer(|_trigger: On<LspServerShutdown>, mut acked: ResMut<Acked>| {
-        acked.0 = true;
-    });
+    app.add_observer(
+        |_trigger: On<LspServerShutdown>, mut acked: ResMut<Acked>| {
+            acked.0 = true;
+        },
+    );
 
     let (transport, fake) = FakeLanguageServer::new(LspServerCaps::default());
     let order: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
@@ -217,7 +218,10 @@ fn empty_hover_and_error_responses_route_to_origin_and_clear_tracking() {
     let uri = Url::parse("file:///tmp/test/a.rs").unwrap();
     let editor = app
         .world_mut()
-        .spawn((LspDocument::new(uri.clone(), "rust"), LspDocumentOf(service)))
+        .spawn((
+            LspDocument::new(uri.clone(), "rust"),
+            LspDocumentOf(service),
+        ))
         .id();
     init_service(&mut app, service);
 
@@ -251,9 +255,15 @@ fn empty_hover_and_error_responses_route_to_origin_and_clear_tracking() {
 
     let seen = app.world().resource::<Seen>();
     assert_eq!(seen.hovers, vec![(editor, hover_id, None)]);
-    assert_eq!(seen.failures, vec![(editor, def_id, LspMethod::GotoDefinition)]);
+    assert_eq!(
+        seen.failures,
+        vec![(editor, def_id, LspMethod::GotoDefinition)]
+    );
 
-    let mut origins = app.world_mut().get_mut::<LspRequestOrigins>(service).unwrap();
+    let mut origins = app
+        .world_mut()
+        .get_mut::<LspRequestOrigins>(service)
+        .unwrap();
     assert_eq!(origins.resolve(hover_id), None);
     assert_eq!(origins.resolve(def_id), None);
 }
@@ -265,9 +275,11 @@ fn cancel_request_aborts_inflight_and_clears_origin() {
 
     let mut app = setup_app();
     app.init_resource::<GotHover>();
-    app.add_observer(|_trigger: On<LspHoverResponse>, mut got: ResMut<GotHover>| {
-        got.0 = true;
-    });
+    app.add_observer(
+        |_trigger: On<LspHoverResponse>, mut got: ResMut<GotHover>| {
+            got.0 = true;
+        },
+    );
 
     let (transport, fake) = FakeLanguageServer::new(LspServerCaps::default());
     fake.set_request_handler::<HoverRequest, _, _>(|_| async move {
@@ -281,7 +293,10 @@ fn cancel_request_aborts_inflight_and_clears_origin() {
     let uri = Url::parse("file:///tmp/test/c.rs").unwrap();
     let editor = app
         .world_mut()
-        .spawn((LspDocument::new(uri.clone(), "rust"), LspDocumentOf(service)))
+        .spawn((
+            LspDocument::new(uri.clone(), "rust"),
+            LspDocumentOf(service),
+        ))
         .id();
     init_service(&mut app, service);
 
@@ -303,7 +318,10 @@ fn cancel_request_aborts_inflight_and_clears_origin() {
     ));
     app.update();
 
-    let mut origins = app.world_mut().get_mut::<LspRequestOrigins>(service).unwrap();
+    let mut origins = app
+        .world_mut()
+        .get_mut::<LspRequestOrigins>(service)
+        .unwrap();
     assert_eq!(origins.resolve(hover_id), None);
     assert!(!app.world().resource::<GotHover>().0);
 }
@@ -318,9 +336,11 @@ fn relationship_routes_init_diagnostics_and_clean_despawn() {
 
     let mut app = setup_app();
     app.init_resource::<Events>();
-    app.add_observer(|trigger: On<LspServerInitialized>, mut evs: ResMut<Events>| {
-        evs.inits.push(trigger.event().entity);
-    });
+    app.add_observer(
+        |trigger: On<LspServerInitialized>, mut evs: ResMut<Events>| {
+            evs.inits.push(trigger.event().entity);
+        },
+    );
     app.add_observer(|trigger: On<LspServerCrashed>, mut evs: ResMut<Events>| {
         evs.crashes.push(trigger.event().entity);
     });
@@ -338,7 +358,10 @@ fn relationship_routes_init_diagnostics_and_clean_despawn() {
     let uri_b = Url::parse("file:///tmp/test/b.rs").unwrap();
     let doc_a = app
         .world_mut()
-        .spawn((LspDocument::new(uri_a.clone(), "rust"), LspDocumentOf(service)))
+        .spawn((
+            LspDocument::new(uri_a.clone(), "rust"),
+            LspDocumentOf(service),
+        ))
         .id();
     let doc_b = app
         .world_mut()
@@ -346,7 +369,10 @@ fn relationship_routes_init_diagnostics_and_clean_despawn() {
         .id();
 
     assert_eq!(
-        app.world().get::<LspAttachedDocuments>(service).unwrap().len(),
+        app.world()
+            .get::<LspAttachedDocuments>(service)
+            .unwrap()
+            .len(),
         2
     );
 
@@ -371,9 +397,14 @@ fn relationship_routes_init_diagnostics_and_clean_despawn() {
     let got_diag = run_until(&mut app, Duration::from_secs(5), |app| {
         let msgs = app.world().resource::<Messages<LspDiagnosticsUpdated>>();
         let mut cursor = msgs.get_cursor();
-        cursor.read(msgs).any(|m| m.entity == doc_a && m.uri == uri_a)
+        cursor
+            .read(msgs)
+            .any(|m| m.entity == doc_a && m.uri == uri_a)
     });
-    assert!(got_diag, "diagnostics did not route to matching LspDocument");
+    assert!(
+        got_diag,
+        "diagnostics did not route to matching LspDocument"
+    );
 
     // Despawning the service entity triggers on_remove without spurious crashes.
     app.world_mut().despawn(service);
@@ -488,7 +519,10 @@ fn pre_init_cancel_request_drops_queued_item_without_sending() {
     let uri = Url::parse("file:///tmp/test/pre_cancel.rs").unwrap();
     let editor = app
         .world_mut()
-        .spawn((LspDocument::new(uri.clone(), "rust"), LspDocumentOf(service)))
+        .spawn((
+            LspDocument::new(uri.clone(), "rust"),
+            LspDocumentOf(service),
+        ))
         .id();
 
     let id = LspRequestId::next();
@@ -503,8 +537,10 @@ fn pre_init_cancel_request_drops_queued_item_without_sending() {
     ));
     app.update();
 
-    app.world_mut()
-        .write_message(LspRequest::direct(service, LspOutbound::CancelRequest { id }));
+    app.world_mut().write_message(LspRequest::direct(
+        service,
+        LspOutbound::CancelRequest { id },
+    ));
     app.update();
 
     init_service(&mut app, service);
@@ -514,7 +550,10 @@ fn pre_init_cancel_request_drops_queued_item_without_sending() {
     }
 
     assert_eq!(hover_hits.load(Ordering::SeqCst), 0);
-    let mut origins = app.world_mut().get_mut::<LspRequestOrigins>(service).unwrap();
+    let mut origins = app
+        .world_mut()
+        .get_mut::<LspRequestOrigins>(service)
+        .unwrap();
     assert_eq!(origins.resolve(id), None);
     while let Some(n) = fake.try_recv_notification() {
         assert_ne!(

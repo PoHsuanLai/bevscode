@@ -485,7 +485,8 @@ pub fn on_pointer_move_for_hover(
     if !hover_settings.hover.enabled {
         return;
     }
-    let Ok((mut hover_state, mut hover_lifecycle, capabilities)) = hover_query.get_mut(entity) else {
+    let Ok((mut hover_state, mut hover_lifecycle, capabilities)) = hover_query.get_mut(entity)
+    else {
         return;
     };
 

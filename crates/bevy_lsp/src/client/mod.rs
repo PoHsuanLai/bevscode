@@ -29,8 +29,8 @@ use lsp_types::request::{
 use lsp_types::*;
 use tower::ServiceBuilder;
 
-pub(crate) use router::{lock_unpoisoned, InboundReply, InboundReplySlots};
 use router::build_router;
+pub(crate) use router::{lock_unpoisoned, InboundReply, InboundReplySlots};
 
 use crate::capabilities::LspServerCapabilities;
 use crate::dispatch::dispatch;
@@ -81,12 +81,8 @@ struct RunningSession {
 }
 
 enum SessionPhase {
-    AwaitingInit {
-        pre_init_queue: Vec<LspOutbound>,
-    },
-    Initializing {
-        pre_init_queue: Vec<LspOutbound>,
-    },
+    AwaitingInit { pre_init_queue: Vec<LspOutbound> },
+    Initializing { pre_init_queue: Vec<LspOutbound> },
     Ready,
     Stopped,
 }

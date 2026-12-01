@@ -157,7 +157,10 @@ impl FakeLanguageServer {
         let socket = self.server_socket.clone();
         AsyncComputeTaskPool::get()
             .spawn(async move {
-                let res = socket.request::<R>(params).await.map_err(LspProtocolError::from);
+                let res = socket
+                    .request::<R>(params)
+                    .await
+                    .map_err(LspProtocolError::from);
                 let _ = tx.try_send(res);
             })
             .detach();

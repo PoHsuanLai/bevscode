@@ -79,7 +79,19 @@ pub fn lsp_position_to_rope_char(
         }
         units += encoding.units_in(c);
     }
-    CharOffset(line_start + line_chars)
+    // Past the end of the line: LSP clamps to the line end, i.e. before the line break.
+    let trailing_break = match line_slice.chars().last() {
+        Some('\n') => {
+            if line_chars >= 2 && line_slice.char(line_chars - 2) == '\r' {
+                2
+            } else {
+                1
+            }
+        }
+        Some('\r') => 1,
+        _ => 0,
+    };
+    CharOffset(line_start + line_chars - trailing_break)
 }
 
 pub fn lsp_position_to_rope_byte(
@@ -244,8 +256,19 @@ mod tests {
             character: 99,
         };
         let off = lsp_position_to_rope_char(&rope, pos, PositionEncoding::Utf16);
-        // "ab\n" = 3 chars; rope.line(0).len_chars() includes the newline = 3.
-        assert_eq!(off, CharOffset(3));
+        // End of "ab" is offset 2, before the line break (LSP clamps to line end).
+        assert_eq!(off, CharOffset(2));
+    }
+
+    #[test]
+    fn character_past_line_end_clamps_before_line_break() {
+        let rope = Rope::from_str("ab\ncd\r\nef");
+        let at = |line, character| {
+            lsp_position_to_rope_char(&rope, Position { line, character }, PositionEncoding::Utf16)
+        };
+        assert_eq!(at(0, 99), CharOffset(2), "before the \\n");
+        assert_eq!(at(1, 99), CharOffset(5), "before the \\r\\n");
+        assert_eq!(at(2, 99), CharOffset(9), "last line has no break");
     }
 
     #[test]

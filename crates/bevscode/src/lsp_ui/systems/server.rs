@@ -113,7 +113,13 @@ pub fn on_lsp_request_failed(
         LspMethod::CodeAction if row.actions_lifecycle.fail_request(ev.id) => {
             row.action_state.dismiss();
         }
-        LspMethod::PrepareRename | LspMethod::Rename if row.rename_lifecycle.fail_request(ev.id) => {
+        LspMethod::PrepareRename if row.rename_lifecycle.fail_request(ev.id) => {
+            row.rename_state.fail(ev.error.to_string());
+        }
+        // Rename requests are stamped with a fresh id rather than the lifecycle's, so an id
+        // match can never succeed; the rename flow is single-flight, so always surface it.
+        LspMethod::Rename => {
+            row.rename_lifecycle.fail_request(ev.id);
             row.rename_state.fail(ev.error.to_string());
         }
         _ => {}

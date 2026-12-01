@@ -27,8 +27,8 @@ pub use events::{
     LspTypeDefinitionResponse, LspTypeHierarchySubtypesResponse,
     LspTypeHierarchySupertypesResponse, LspUnregisterCapabilityRequested,
     LspWillSaveWaitUntilResponse, LspWorkDoneProgressCreateRequested,
-    LspWorkspaceDiagnosticResponse, LspWorkspaceFoldersRequested, LspWorkspaceSymbolResolveResponse,
-    LspWorkspaceSymbolsResponse, PrepareRenameOutcome,
+    LspWorkspaceDiagnosticResponse, LspWorkspaceFoldersRequested,
+    LspWorkspaceSymbolResolveResponse, LspWorkspaceSymbolsResponse, PrepareRenameOutcome,
 };
 pub use outbound::{CodeActionOrCommand, LspOutbound, LspRequest, WorkspaceSymbolResponseItem};
 pub(crate) use response::LspResponse;

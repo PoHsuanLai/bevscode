@@ -26,13 +26,15 @@ use crate::messages::{
     LspApplyEditRequested, LspCodeLensRefreshRequested, LspConfigurationRequested,
     LspDiagnosticsRefreshRequested, LspInlayHintRefreshRequested, LspMessagePromptRequested,
     LspRegisterCapabilityRequested, LspResponse, LspSemanticTokensRefreshRequested,
-    LspShowDocumentRequested, LspUnregisterCapabilityRequested,
-    LspWorkDoneProgressCreateRequested, LspWorkspaceFoldersRequested,
+    LspShowDocumentRequested, LspUnregisterCapabilityRequested, LspWorkDoneProgressCreateRequested,
+    LspWorkspaceFoldersRequested,
 };
 use crate::types::{LspDocumentVersion, LspInboundRequestId};
 
 pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 type ReplySender<T> = oneshot::Sender<Result<T, ResponseError>>;

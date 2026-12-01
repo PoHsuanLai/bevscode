@@ -22,5 +22,11 @@ pub fn on_lsp_format(
         .map(LspServerCapabilities::position_encoding)
         .unwrap_or(PositionEncoding::Utf16);
     trace!("[LSP] Formatting: {} edit(s)", ev.edits.len());
-    apply_text_edits(ev.entity, buffer, encoding, ev.edits.clone(), &mut replace_writer);
+    apply_text_edits(
+        ev.entity,
+        buffer,
+        encoding,
+        ev.edits.clone(),
+        &mut replace_writer,
+    );
 }

@@ -56,8 +56,7 @@ pub fn sync_document_highlights(
             let start_line = highlight.range.start.line;
             let end_line = highlight.range.end.line;
 
-            let start_byte_abs =
-                lsp_position_to_rope_byte(rope, highlight.range.start, enc).get();
+            let start_byte_abs = lsp_position_to_rope_byte(rope, highlight.range.start, enc).get();
             let end_byte_abs = lsp_position_to_rope_byte(rope, highlight.range.end, enc).get();
 
             if start_line == end_line {

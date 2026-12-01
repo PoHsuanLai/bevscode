@@ -38,8 +38,7 @@ pub fn sync_lsp_document(time: Res<Time>, mut query: Query<LspDocumentSyncRow, W
 
         let expired = match &mut batcher.batch {
             DidChangeBatch::Clean => false,
-            DidChangeBatch::Incremental { timer, .. }
-            | DidChangeBatch::FullDocument { timer } => {
+            DidChangeBatch::Incremental { timer, .. } | DidChangeBatch::FullDocument { timer } => {
                 timer.tick(dt);
                 timer.is_finished()
             }

@@ -80,15 +80,40 @@ pub fn on_lsp_rename(
         if let Some(doc) = lsp_document {
             let local_edits = collect_edits_for_uri(edit, &doc.uri);
             if !local_edits.is_empty() {
-                apply_text_edits(ev.entity, buffer, encoding, local_edits, &mut replace_writer);
+                apply_text_edits(
+                    ev.entity,
+                    buffer,
+                    encoding,
+                    local_edits,
+                    &mut replace_writer,
+                );
             }
         }
 
-        workspace_edit_events.write(WorkspaceEditRequested {
-            edit: (**edit).clone(),
-        });
+        // The current document's edits were applied above; forward only the rest so a
+        // host applying `WorkspaceEditRequested` doesn't apply them a second time.
+        let mut forwarded = (**edit).clone();
+        if let Some(doc) = lsp_document {
+            strip_edits_for_uri(&mut forwarded, &doc.uri);
+        }
+        workspace_edit_events.write(WorkspaceEditRequested { edit: forwarded });
     }
     rename_state.dismiss();
+}
+
+fn strip_edits_for_uri(edit: &mut WorkspaceEdit, uri: &Url) {
+    if let Some(changes) = edit.changes.as_mut() {
+        changes.remove(uri);
+    }
+    match &mut edit.document_changes {
+        Some(DocumentChanges::Edits(edits)) => {
+            edits.retain(|e| &e.text_document.uri != uri);
+        }
+        Some(DocumentChanges::Operations(ops)) => ops.retain(
+            |op| !matches!(op, DocumentChangeOperation::Edit(e) if &e.text_document.uri == uri),
+        ),
+        None => {}
+    }
 }
 
 fn collect_edits_for_uri(edit: &WorkspaceEdit, uri: &Url) -> Vec<TextEdit> {

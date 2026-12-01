@@ -10,7 +10,11 @@ use super::despawn_all;
 type InlayHintSyncQuery<'w, 's> = Query<
     'w,
     's,
-    (Entity, Ref<'static, LspInlayHints>, Option<Ref<'static, Suggest>>),
+    (
+        Entity,
+        Ref<'static, LspInlayHints>,
+        Option<Ref<'static, Suggest>>,
+    ),
     With<CodeEditor>,
 >;
 

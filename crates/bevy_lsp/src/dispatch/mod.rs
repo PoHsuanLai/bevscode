@@ -36,14 +36,13 @@ use crate::messages::{
     LspDocumentLinksResponse, LspDocumentSymbolsResponse, LspExecuteCommandResponse,
     LspFoldingRangesResponse, LspFormattingResponse, LspImplementationResponse,
     LspInlayHintResolveResponse, LspInlayHintsResponse, LspLinkedEditingRangesResponse,
-    LspMonikersResponse, LspOnTypeFormattingResponse, LspOutbound,
-    LspPrepareCallHierarchyResponse, LspPrepareTypeHierarchyResponse, LspRangeFormattingResponse,
-    LspReferencesResponse, LspRenameResponse, LspResponse, LspSelectionRangesResponse,
-    LspSemanticTokensDeltaResponse, LspSemanticTokensRangeResponse, LspSemanticTokensResponse,
-    LspTypeDefinitionResponse, LspTypeHierarchySubtypesResponse,
-    LspTypeHierarchySupertypesResponse, LspWillSaveWaitUntilResponse,
-    LspWorkspaceDiagnosticResponse, LspWorkspaceSymbolResolveResponse, LspWorkspaceSymbolsResponse,
-    WorkspaceSymbolResponseItem,
+    LspMonikersResponse, LspOnTypeFormattingResponse, LspOutbound, LspPrepareCallHierarchyResponse,
+    LspPrepareTypeHierarchyResponse, LspRangeFormattingResponse, LspReferencesResponse,
+    LspRenameResponse, LspResponse, LspSelectionRangesResponse, LspSemanticTokensDeltaResponse,
+    LspSemanticTokensRangeResponse, LspSemanticTokensResponse, LspTypeDefinitionResponse,
+    LspTypeHierarchySubtypesResponse, LspTypeHierarchySupertypesResponse,
+    LspWillSaveWaitUntilResponse, LspWorkspaceDiagnosticResponse,
+    LspWorkspaceSymbolResolveResponse, LspWorkspaceSymbolsResponse, WorkspaceSymbolResponseItem,
 };
 use crate::transport::MaybeSend;
 use crate::types::{LspMethod, LspRequestId};
@@ -66,9 +65,17 @@ fn spawn_reply<R, F>(
     R::Result: MaybeSend + 'static,
     F: FnOnce(LspRequestId, R::Result) -> LspResponse + MaybeSend + 'static,
 {
-    spawn_request::<R>(ctx.server, ctx.tx, ctx.aborts, id, method, params, move |result, tx| {
-        emit(tx, into_response(id, result));
-    });
+    spawn_request::<R>(
+        ctx.server,
+        ctx.tx,
+        ctx.aborts,
+        id,
+        method,
+        params,
+        move |result, tx| {
+            emit(tx, into_response(id, result));
+        },
+    );
 }
 
 fn spawn_goto<R, F>(
@@ -184,9 +191,10 @@ pub(crate) fn dispatch(
         O::DidChangeWatchedFiles { changes } => {
             fire::<DidChangeWatchedFiles>(server, DidChangeWatchedFilesParams { changes })
         }
-        O::DidChangeWorkspaceFolders { event } => {
-            fire::<DidChangeWorkspaceFolders>(server, DidChangeWorkspaceFoldersParams { event: *event })
-        }
+        O::DidChangeWorkspaceFolders { event } => fire::<DidChangeWorkspaceFolders>(
+            server,
+            DidChangeWorkspaceFoldersParams { event: *event },
+        ),
 
         O::Completion { uri, position, id } => {
             features::completion(server, tx, aborts, uri, position, id)
@@ -925,7 +933,10 @@ pub(crate) fn dispatch(
         O::RespondShowDocument {
             request_id,
             success,
-        } => slots.fulfill(request_id, InboundReply::ShowDocument(ShowDocumentResult { success })),
+        } => slots.fulfill(
+            request_id,
+            InboundReply::ShowDocument(ShowDocumentResult { success }),
+        ),
         O::RespondWorkDoneProgressCreate { request_id } => {
             slots.fulfill(request_id, InboundReply::WorkDoneProgressCreate)
         }
