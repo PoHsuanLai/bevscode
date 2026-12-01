@@ -55,8 +55,8 @@ pub fn completion_popup_intercept(
     action: EditorAction,
     focused: Entity,
     completion_state: &mut Mut<'_, LspCompletionPopup>,
-    completion_lc: &mut Mut<'_, CompletionLifecycle>,
-    editor_q: &mut Query<
+    completion_lifecycle: &mut Mut<'_, CompletionLifecycle>,
+    editor_query: &mut Query<
         (
             &mut CursorState,
             &mut InstancedText<RopeBuffer>,
@@ -106,9 +106,9 @@ pub fn completion_popup_intercept(
             apply_selected(
                 focused,
                 completion_state,
-                completion_lc,
+                completion_lifecycle,
                 &filtered,
-                editor_q,
+                editor_query,
                 replace_writer,
             );
 
@@ -128,9 +128,9 @@ pub fn completion_popup_intercept(
             apply_selected(
                 focused,
                 completion_state,
-                completion_lc,
+                completion_lifecycle,
                 &filtered,
-                editor_q,
+                editor_query,
                 replace_writer,
             );
 
@@ -138,7 +138,7 @@ pub fn completion_popup_intercept(
         }
         EditorAction::ClearSelection => {
             completion_state.dismiss();
-            completion_lc.dismiss();
+            completion_lifecycle.dismiss();
             true
         }
         _ => false,
@@ -148,9 +148,9 @@ pub fn completion_popup_intercept(
 fn apply_selected(
     focused: Entity,
     completion_state: &mut Mut<'_, LspCompletionPopup>,
-    completion_lc: &mut Mut<'_, CompletionLifecycle>,
+    completion_lifecycle: &mut Mut<'_, CompletionLifecycle>,
     filtered: &[UnifiedCompletionItem],
-    editor_q: &mut Query<
+    editor_query: &mut Query<
         (
             &mut CursorState,
             &mut InstancedText<RopeBuffer>,
@@ -160,7 +160,7 @@ fn apply_selected(
     >,
     replace_writer: &mut MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
 ) {
-    let Ok((cursor, _buffer, _)) = editor_q.get(focused) else {
+    let Ok((cursor, _buffer, _)) = editor_query.get(focused) else {
         return;
     };
     if let Some(item) = filtered.get(completion_state.selected_index) {
@@ -172,7 +172,7 @@ fn apply_selected(
         focused,
         cursor.cursor_pos,
         completion_state,
-        completion_lc,
+        completion_lifecycle,
         replace_writer,
     );
 }

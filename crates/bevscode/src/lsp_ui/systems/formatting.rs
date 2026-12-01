@@ -7,17 +7,26 @@ use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
 
 use super::shared::apply_text_edits;
-use bevy_lsp::LspFormatResponse;
+use bevy_lsp::{LspFormatResponse, PositionEncoding, ServerCapabilities};
 
 pub fn on_lsp_format(
     trigger: On<LspFormatResponse>,
-    q: Query<&InstancedText<RopeBuffer>, With<CodeEditor>>,
+    q: Query<(&InstancedText<RopeBuffer>, Option<&ServerCapabilities>), With<CodeEditor>>,
     mut replace_writer: MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
 ) {
     let ev = trigger.event();
-    let Ok(buffer) = q.get(ev.entity) else {
+    let Ok((buffer, capabilities)) = q.get(ev.entity) else {
         return;
     };
+    let encoding = capabilities
+        .map(ServerCapabilities::position_encoding)
+        .unwrap_or(PositionEncoding::Utf16);
     trace!("[LSP] Format: {} edit(s)", ev.edits.len());
-    apply_text_edits(ev.entity, buffer, ev.edits.clone(), &mut replace_writer);
+    apply_text_edits(
+        ev.entity,
+        buffer,
+        encoding,
+        ev.edits.clone(),
+        &mut replace_writer,
+    );
 }

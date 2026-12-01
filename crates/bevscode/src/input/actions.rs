@@ -67,7 +67,7 @@ pub fn apply_completion(
     entity: Entity,
     cursor_pos: usize,
     completion_state: &mut LspCompletionPopup,
-    completion_lc: &mut crate::lsp_ui::state::CompletionLifecycle,
+    completion_lifecycle: &mut crate::lsp_ui::state::CompletionLifecycle,
     writer: &mut MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
 ) {
     let filtered = completion_state.filtered_items();
@@ -86,7 +86,7 @@ pub fn apply_completion(
         }
     }
     completion_state.dismiss();
-    completion_lc.dismiss();
+    completion_lifecycle.dismiss();
 }
 
 #[cfg(feature = "lsp")]
@@ -130,14 +130,16 @@ pub fn update_completion_filter(
 }
 
 #[cfg(feature = "lsp")]
+#[allow(clippy::too_many_arguments)]
 pub fn request_completion(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     cursor: &CursorState,
     rope: &Rope,
     completion_state: &mut LspCompletionPopup,
-    completion_lc: &mut crate::lsp_ui::state::CompletionLifecycle,
+    completion_lifecycle: &mut crate::lsp_ui::state::CompletionLifecycle,
     lsp_document: Option<&LspDocument>,
-    lsp_w: &mut MessageWriter<LspRequest>,
+    lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     let cursor_pos = cursor.cursor_pos.min(rope.len_chars());
     let lsp_position =
@@ -174,16 +176,16 @@ pub fn request_completion(
             && new_query.starts_with(&completion_state.initial_query);
 
         if !can_refilter_locally {
-            let id = completion_lc.new_request();
-            lsp_w.write(LspRequest {
+            let id = completion_lifecycle.new_request();
+            lsp_requests.write(LspRequest::routed(
                 entity,
-                origin: None,
-                msg: LspMessage::Completion {
+                service_ref,
+                LspMessage::Completion {
                     uri: doc.uri.clone(),
                     position: lsp_position,
                     id,
                 },
-            });
+            ));
             if completion_state.initial_query.is_empty() {
                 completion_state.initial_query = new_query.clone();
             }

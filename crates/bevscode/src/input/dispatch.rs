@@ -323,11 +323,10 @@ pub type DispatchLspQuery<'w, 's> = Query<
     'w,
     's,
     (
-        &'static bevy_lsp::LspClient,
         Option<&'static mut bevy_lsp::LspDocument>,
-        &'static mut crate::lsp_ui::completion::LspCompletionPopup,
-        &'static mut crate::lsp_ui::state::CompletionLifecycle,
-        &'static crate::lsp_ui::state::LspRenamePopup,
+        Option<&'static mut crate::lsp_ui::completion::LspCompletionPopup>,
+        Option<&'static mut crate::lsp_ui::state::CompletionLifecycle>,
+        Option<&'static crate::lsp_ui::state::LspRenamePopup>,
         &'static crate::settings::LspConfig,
         Option<&'static crate::settings::Suggest>,
     ),
@@ -342,8 +341,8 @@ pub type DispatchLspQuery<'w, 's> = Query<
 #[derive(SystemParam)]
 pub struct DispatchParams<'w, 's> {
     input_focus: Res<'w, InputFocus>,
-    misc_q: Query<'w, 's, &'static mut crate::settings::Misc, With<CodeEditor>>,
-    auto_indent_q: Query<
+    misc_query: Query<'w, 's, &'static mut crate::settings::Misc, With<CodeEditor>>,
+    auto_indent_query: Query<
         'w,
         's,
         (
@@ -358,7 +357,7 @@ pub struct DispatchParams<'w, 's> {
 
 /// The leafwing half: the `ActionState` to poll and the key-repeat clock.
 ///
-/// `cursor_settings_q` is here rather than in [`DispatchParams`] because the
+/// `cursor_settings_query` is here rather than in [`DispatchParams`] because the
 /// only thing that reads it is key repeat, which is a property of how the key
 /// is *held* — a keybinding concern.
 #[cfg(feature = "leafwing")]
@@ -373,7 +372,7 @@ pub struct ActionSelectionParams<'w, 's> {
         ),
         With<EditorInputManager>,
     >,
-    cursor_settings_q: Query<'w, 's, &'static CursorSettings, With<CodeEditor>>,
+    cursor_settings_query: Query<'w, 's, &'static CursorSettings, With<CodeEditor>>,
 }
 
 /// Leafwing keybinding frontend: `ActionState<EditorAction>` → one action per
@@ -393,7 +392,7 @@ pub fn dispatch_action_events(
     mut selection: ActionSelectionParams,
     mut params: DispatchParams,
     #[cfg(feature = "lsp")] pending: ResMut<PendingActionFollowup>,
-    #[cfg(feature = "lsp")] editor_q: Query<
+    #[cfg(feature = "lsp")] editor_query: Query<
         (
             &mut CursorState,
             &mut crate::text_view::InstancedText<RopeBuffer>,
@@ -401,7 +400,7 @@ pub fn dispatch_action_events(
         ),
         With<CodeEditor>,
     >,
-    #[cfg(not(feature = "lsp"))] editor_q: Query<
+    #[cfg(not(feature = "lsp"))] editor_query: Query<
         (
             &CursorState,
             &crate::text_view::InstancedText<RopeBuffer>,
@@ -409,7 +408,7 @@ pub fn dispatch_action_events(
         ),
         With<CodeEditor>,
     >,
-    #[cfg(feature = "lsp")] lsp_q: DispatchLspQuery,
+    #[cfg(feature = "lsp")] lsp_query: DispatchLspQuery,
 ) {
     let Some(focused) = params.input_focus.get() else {
         return;
@@ -436,7 +435,10 @@ pub fn dispatch_action_events(
         if let Some(current_action) = key_repeat_state.current_action {
             if action_state.pressed(&current_action) {
                 let default = CursorSettings::default();
-                let cursor_settings = selection.cursor_settings_q.get(focused).unwrap_or(&default);
+                let cursor_settings = selection
+                    .cursor_settings_query
+                    .get(focused)
+                    .unwrap_or(&default);
                 if let Some(action) = key_repeat_state.tick(now, &cursor_settings.key_repeat) {
                     action_to_execute = Some(action);
                 }
@@ -455,9 +457,9 @@ pub fn dispatch_action_events(
         &mut params,
         #[cfg(feature = "lsp")]
         pending,
-        editor_q,
+        editor_query,
         #[cfg(feature = "lsp")]
-        lsp_q,
+        lsp_query,
     );
 }
 
@@ -476,7 +478,7 @@ pub fn execute_editor_action(
     action: EditorAction,
     params: &mut DispatchParams,
     #[cfg(feature = "lsp")] mut pending: ResMut<PendingActionFollowup>,
-    #[cfg(feature = "lsp")] mut editor_q: Query<
+    #[cfg(feature = "lsp")] mut editor_query: Query<
         (
             &mut CursorState,
             &mut crate::text_view::InstancedText<RopeBuffer>,
@@ -484,7 +486,7 @@ pub fn execute_editor_action(
         ),
         With<CodeEditor>,
     >,
-    #[cfg(not(feature = "lsp"))] mut editor_q: Query<
+    #[cfg(not(feature = "lsp"))] mut editor_query: Query<
         (
             &CursorState,
             &crate::text_view::InstancedText<RopeBuffer>,
@@ -492,7 +494,7 @@ pub fn execute_editor_action(
         ),
         With<CodeEditor>,
     >,
-    #[cfg(feature = "lsp")] mut lsp_q: DispatchLspQuery,
+    #[cfg(feature = "lsp")] mut lsp_query: DispatchLspQuery,
 ) {
     let Some(focused) = params.input_focus.get() else {
         return;
@@ -502,14 +504,14 @@ pub fn execute_editor_action(
     // than in the selection half so it holds for any frontend, not just
     // leafwing's.
     #[cfg(feature = "lsp")]
-    if let Ok((_, _, _, _, rename_state, _, _)) = lsp_q.get(focused) {
+    if let Ok((_, _, _, Some(rename_state), _, _)) = lsp_query.get(focused) {
         if rename_state.visible {
             return;
         }
     }
 
     if action.is_mutating() {
-        if let Ok(misc) = params.misc_q.get(focused) {
+        if let Ok(misc) = params.misc_query.get(focused) {
             if misc.read_only {
                 return;
             }
@@ -517,14 +519,14 @@ pub fn execute_editor_action(
     }
 
     if matches!(action, EditorAction::InsertTab) {
-        if let Ok(misc) = params.misc_q.get(focused) {
+        if let Ok(misc) = params.misc_query.get(focused) {
             if misc.tab_focus_mode {
                 return;
             }
         }
     }
     if matches!(action, EditorAction::ClearSelection) {
-        if let Ok(mut misc) = params.misc_q.get_mut(focused) {
+        if let Ok(mut misc) = params.misc_query.get_mut(focused) {
             if misc.tab_focus_mode {
                 misc.tab_focus_mode = false;
             }
@@ -533,14 +535,13 @@ pub fn execute_editor_action(
 
     #[cfg(feature = "lsp")]
     if let Ok((
-        _lsp_client,
         _lsp_document,
-        mut completion_state,
-        mut completion_lc,
+        Some(mut completion_state),
+        Some(mut completion_lifecycle),
         _,
         lsp_settings,
         suggest,
-    )) = lsp_q.get_mut(focused)
+    )) = lsp_query.get_mut(focused)
     {
         let popup_cfg =
             crate::lsp_ui::interceptors::CompletionPopupConfig::new(lsp_settings, suggest);
@@ -548,8 +549,8 @@ pub fn execute_editor_action(
             action,
             focused,
             &mut completion_state,
-            &mut completion_lc,
-            &mut editor_q,
+            &mut completion_lifecycle,
+            &mut editor_query,
             &popup_cfg,
             &mut params.writers.replace_range,
         ) {
@@ -557,7 +558,7 @@ pub fn execute_editor_action(
         }
     }
 
-    if let Ok((_, _, mut goto_line_state)) = editor_q.get_mut(focused) {
+    if let Ok((_, _, mut goto_line_state)) = editor_query.get_mut(focused) {
         if crate::types::goto_line::goto_line_intercept(action, &mut goto_line_state) {
             return;
         }
@@ -565,7 +566,7 @@ pub fn execute_editor_action(
 
     match action {
         EditorAction::Save => {
-            if let Ok((_cursor, buffer, _)) = editor_q.get(focused) {
+            if let Ok((_cursor, buffer, _)) = editor_query.get(focused) {
                 let content: String = buffer.chars().collect();
                 params.writers.save.write(SaveRequested { content });
             }
@@ -585,8 +586,8 @@ pub fn execute_editor_action(
     }
 
     if matches!(action, EditorAction::InsertNewline) {
-        if let Ok((cursor, buffer, _)) = editor_q.get(focused) {
-            if let Ok((auto_edit, indentation, selection)) = params.auto_indent_q.get(focused) {
+        if let Ok((cursor, buffer, _)) = editor_query.get(focused) {
+            if let Ok((auto_edit, indentation, selection)) = params.auto_indent_query.get(focused) {
                 if emit_newline_with_indent(
                     &NewlineIndentCtx {
                         entity: focused,

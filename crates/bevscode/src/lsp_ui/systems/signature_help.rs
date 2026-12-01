@@ -10,10 +10,10 @@ use bevy_lsp::{LspMessage, LspRequest, LspSignatureHelpResponse, ServerCapabilit
 
 pub fn on_lsp_signature_help(
     trigger: On<LspSignatureHelpResponse>,
-    mut q: Query<(&mut LspSignatureHelpPopup, &mut SignatureLifecycle), With<CodeEditor>>,
+    mut query: Query<(&mut LspSignatureHelpPopup, &mut SignatureLifecycle), With<CodeEditor>>,
 ) {
     let ev = trigger.event();
-    let Ok((mut sig_state, mut sig_lc)) = q.get_mut(ev.entity) else {
+    let Ok((mut signature_state, mut signature_lifecycle)) = query.get_mut(ev.entity) else {
         return;
     };
     #[cfg(debug_assertions)]
@@ -22,31 +22,31 @@ pub fn on_lsp_signature_help(
         ev.id,
         ev.signatures.len()
     );
-    if !sig_lc.accept_response(ev.id) {
+    if !signature_lifecycle.accept_response(ev.id) {
         return;
     }
-    sig_state.signatures = ev.signatures.clone();
-    sig_state.active_signature = ev.active_signature.unwrap_or(0) as usize;
-    sig_state.active_parameter = ev.active_parameter.unwrap_or(0) as usize;
-    sig_state.visible = !sig_state.signatures.is_empty();
+    signature_state.signatures = ev.signatures.clone();
+    signature_state.active_signature = ev.active_signature.unwrap_or(0) as usize;
+    signature_state.active_parameter = ev.active_parameter.unwrap_or(0) as usize;
+    signature_state.visible = !signature_state.signatures.is_empty();
 }
 
 /// Helper to send signature help request. The id-bump lives on
 /// [`SignatureLifecycle`] so the response handler can drop stale results.
 pub fn request_signature_help(
     entity: Entity,
+    service_ref: Option<&bevy_lsp::LspServiceRef>,
     capabilities: &ServerCapabilities,
     uri: &Url,
     position: Position,
-    sig_lc: &mut SignatureLifecycle,
-    lsp_w: &mut MessageWriter<LspRequest>,
-    session: Option<&crate::lsp_ui::session::LspSession>,
+    signature_lifecycle: &mut SignatureLifecycle,
+    lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     if capabilities.supports_signature_help() {
-        let id = sig_lc.new_request();
-        lsp_w.write(crate::lsp_ui::session::lsp_request(
+        let id = signature_lifecycle.new_request();
+        lsp_requests.write(LspRequest::routed(
             entity,
-            session,
+            service_ref,
             LspMessage::SignatureHelp {
                 uri: uri.clone(),
                 position,

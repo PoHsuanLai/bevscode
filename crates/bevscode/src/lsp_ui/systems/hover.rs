@@ -9,10 +9,10 @@ use bevy_lsp::LspHoverResponse;
 
 pub fn on_lsp_hover(
     trigger: On<LspHoverResponse>,
-    mut q: Query<(&mut LspHoverPopup, &mut HoverLifecycle), With<CodeEditor>>,
+    mut query: Query<(&mut LspHoverPopup, &mut HoverLifecycle), With<CodeEditor>>,
 ) {
     let ev = trigger.event();
-    let Ok((mut hover_state, mut hover_lc)) = q.get_mut(ev.entity) else {
+    let Ok((mut hover_state, mut hover_lifecycle)) = query.get_mut(ev.entity) else {
         return;
     };
     // Accept any in-flight response that hasn't been superseded
@@ -21,7 +21,7 @@ pub fn on_lsp_hover(
     // by then the move observer may have armed several more
     // requests at nearby positions; a strict id-equality check
     // would drop every one of them.
-    if !hover_lc.accept_response(ev.id) {
+    if !hover_lifecycle.accept_response(ev.id) {
         return;
     }
     hover_state.content = ev.content.clone();
@@ -35,5 +35,5 @@ pub fn on_lsp_hover(
     // Publish the range as the hot zone so the move observer
     // doesn't re-arm or dismiss while the pointer wanders within
     // the identifier the popup describes.
-    hover_lc.hot_zone = ev.range;
+    hover_lifecycle.hot_zone = ev.range;
 }
