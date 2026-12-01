@@ -149,7 +149,10 @@ where
 {
     commands
         .entity(popup)
-        .insert((PopupObserversAttached, PopupBackref::<L>::from_editor(editor)))
+        .insert((
+            PopupObserversAttached,
+            PopupBackref::<L>::from_editor(editor),
+        ))
         .observe(
             |trigger: On<Pointer<Over>>,
              backrefs: Query<&PopupBackref<L>>,

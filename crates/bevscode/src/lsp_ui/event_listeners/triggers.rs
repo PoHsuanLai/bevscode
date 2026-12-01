@@ -1,7 +1,9 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
-use bevy_lsp::{rope_char_to_lsp_position, LspDocument, LspMessage, LspRequest, ServerCapabilities};
+use bevy_lsp::{
+    rope_char_to_lsp_position, LspDocument, LspMessage, LspRequest, ServerCapabilities,
+};
 
 use crate::settings::{LspConfig, Suggest};
 use crate::text_view::InstancedText;

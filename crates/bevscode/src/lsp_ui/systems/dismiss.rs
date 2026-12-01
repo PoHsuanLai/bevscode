@@ -61,10 +61,8 @@ impl_dismissible_popup!(
 
 /// Ticks a popup's dismiss-grace timer and calls [`DismissiblePopup::dismiss`]
 /// when the grace period expires while the pointer is outside the popup.
-pub fn tick_popup_dismiss<L, P>(
-    time: Res<Time>,
-    mut q: Query<(&mut L, &mut P), With<CodeEditor>>,
-) where
+pub fn tick_popup_dismiss<L, P>(time: Res<Time>, mut q: Query<(&mut L, &mut P), With<CodeEditor>>)
+where
     L: DerefMut<Target = PopupLifecycleData> + Component<Mutability = Mutable>,
     P: DismissiblePopup,
 {

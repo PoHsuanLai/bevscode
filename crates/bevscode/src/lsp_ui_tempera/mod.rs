@@ -122,9 +122,7 @@ impl Plugin for LspUiTemperaPlugin {
                 CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, RenameLifecycle,
                 SignatureLifecycle,
             },
-            state::{
-                LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup,
-            },
+            state::{LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup},
             systems::tick_popup_dismiss,
         };
         app.add_systems(

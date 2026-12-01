@@ -1,8 +1,8 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::{
-    ClearSelectionRequested, EditHistoryState, InsertTabRequested, RopeBuffer,
-    SelectionCollection, SelectionState,
+    ClearSelectionRequested, EditHistoryState, InsertTabRequested, RopeBuffer, SelectionCollection,
+    SelectionState,
 };
 
 use crate::text_view::InstancedText;
