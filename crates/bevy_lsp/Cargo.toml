@@ -35,11 +35,7 @@ piper = { version = "0.2", optional = true }
 
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-gloo-net = { version = "0.6", default-features = false, features = ["websocket"] }
-wasm-bindgen-futures = "0.4"
-
-[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-wasm-bindgen-test = "0.3"
+gloo-net = { version = "0.6", default-features = false, features = ["websocket", "io-util"] }
 
 [features]
 default = []
