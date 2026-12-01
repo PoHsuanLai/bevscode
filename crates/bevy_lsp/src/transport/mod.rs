@@ -5,6 +5,8 @@ use bevy_tasks::Task;
 use futures::io::{AsyncRead, AsyncWrite};
 use std::future::Future;
 
+use crate::error::LspTransportError;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stdio;
 #[cfg(not(target_arch = "wasm32"))]
@@ -47,7 +49,7 @@ impl<T> MaybeSend for T {}
 pub trait LspTransport: MaybeSend + 'static {
     type Reader: AsyncRead + MaybeSend + Unpin + 'static;
     type Writer: AsyncWrite + MaybeSend + Unpin + 'static;
-    type Connect: Future<Output = std::io::Result<(Self::Reader, Self::Writer, TransportHandle)>>
+    type Connect: Future<Output = Result<(Self::Reader, Self::Writer, TransportHandle), LspTransportError>>
         + MaybeSend
         + 'static;
 

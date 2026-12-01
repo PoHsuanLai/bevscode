@@ -5,6 +5,7 @@ use futures::FutureExt;
 use piper::{Reader, Writer};
 
 use super::{BoxedFuture, LspTransport, TransportHandle};
+use crate::error::LspTransportError;
 
 pub const FAKE_PIPE_BUFFER: usize = 64 * 1024;
 
@@ -42,7 +43,7 @@ impl FakeTransport {
 impl LspTransport for FakeTransport {
     type Reader = Reader;
     type Writer = Writer;
-    type Connect = BoxedFuture<std::io::Result<(Self::Reader, Self::Writer, TransportHandle)>>;
+    type Connect = BoxedFuture<Result<(Self::Reader, Self::Writer, TransportHandle), LspTransportError>>;
 
     fn connect(self) -> Self::Connect {
         async move {

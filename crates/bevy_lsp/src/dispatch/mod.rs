@@ -1,4 +1,4 @@
-//! Dispatches outgoing [`LspMessage`] values over an `async_lsp::ServerSocket`.
+//! Dispatches outgoing [`LspOutbound`] values over an `async_lsp::ServerSocket`.
 
 mod features;
 
@@ -25,62 +25,70 @@ use lsp_types::request::{
 };
 use lsp_types::*;
 
-use crate::client::fulfill_slot;
-use crate::client::{emit, fire, spawn_request, text_pos, InboundReplySlots, InflightAborts, Tx};
+use crate::client::{
+    emit, fire, spawn_request, text_pos, InboundReply, InboundReplySlots, InflightAborts, Tx,
+};
 use crate::messages::{
-    LspCallHierarchyIncomingCallsResponse, LspCallHierarchyOutgoingCallsResponse,
-    LspColorPresentationsResponse, LspDeclarationResponse, LspDefinitionResponse,
-    LspDocumentColorsResponse, LspDocumentDiagnosticResponse, LspDocumentHighlightsResponse,
-    LspDocumentLinksResponse, LspDocumentSymbolsResponse, LspFoldingRangesResponse,
-    LspFormatResponse, LspImplementationResponse, LspInlayHintsResponse,
-    LspLinkedEditingRangesResponse, LspMessage, LspMonikersResponse, LspOnTypeFormattingResponse,
+    DocumentSymbols, LspCallHierarchyIncomingCallsResponse, LspCallHierarchyOutgoingCallsResponse,
+    LspCodeActionResolveResponse, LspColorPresentationsResponse, LspCompletionItemResolveResponse,
+    LspDeclarationResponse, LspDefinitionResponse, LspDocumentColorsResponse,
+    LspDocumentDiagnosticResponse, LspDocumentHighlightsResponse, LspDocumentLinkResolveResponse,
+    LspDocumentLinksResponse, LspDocumentSymbolsResponse, LspExecuteCommandResponse,
+    LspFoldingRangesResponse, LspFormattingResponse, LspImplementationResponse,
+    LspInlayHintResolveResponse, LspInlayHintsResponse, LspLinkedEditingRangesResponse,
+    LspMonikersResponse, LspOnTypeFormattingResponse, LspOutbound,
     LspPrepareCallHierarchyResponse, LspPrepareTypeHierarchyResponse, LspRangeFormattingResponse,
-    LspReferencesResponse, LspRenameResponse, LspResolvedCodeAction, LspResolvedCompletionItem,
-    LspResolvedDocumentLink, LspResolvedInlayHint, LspResolvedWorkspaceSymbol, LspResponse,
-    LspSelectionRangesResponse, LspSemanticTokensDeltaResponse, LspSemanticTokensRangeResponse,
-    LspSemanticTokensResponse, LspTypeDefinitionResponse, LspTypeHierarchySubtypesResponse,
+    LspReferencesResponse, LspRenameResponse, LspResponse, LspSelectionRangesResponse,
+    LspSemanticTokensDeltaResponse, LspSemanticTokensRangeResponse, LspSemanticTokensResponse,
+    LspTypeDefinitionResponse, LspTypeHierarchySubtypesResponse,
     LspTypeHierarchySupertypesResponse, LspWillSaveWaitUntilResponse,
-    LspWorkspaceDiagnosticResponse, LspWorkspaceSymbolsResponse, WorkspaceSymbolResponseItem,
+    LspWorkspaceDiagnosticResponse, LspWorkspaceSymbolResolveResponse, LspWorkspaceSymbolsResponse,
+    WorkspaceSymbolResponseItem,
 };
 use crate::transport::MaybeSend;
+use crate::types::{LspMethod, LspRequestId};
+
+struct SpawnReplyCtx<'a> {
+    server: &'a ServerSocket,
+    tx: &'a Tx,
+    aborts: &'a InflightAborts,
+}
 
 fn spawn_reply<R, F>(
-    server: &ServerSocket,
-    tx: &Tx,
-    aborts: &InflightAborts,
-    id: u64,
+    ctx: SpawnReplyCtx<'_>,
+    id: LspRequestId,
+    method: LspMethod,
     params: R::Params,
     into_response: F,
 ) where
     R: LspRequestTrait + 'static,
     R::Params: MaybeSend + 'static,
     R::Result: MaybeSend + 'static,
-    F: FnOnce(u64, R::Result) -> LspResponse + MaybeSend + 'static,
+    F: FnOnce(LspRequestId, R::Result) -> LspResponse + MaybeSend + 'static,
 {
-    spawn_request::<R>(server, tx, aborts, Some(id), params, move |result, tx| {
+    spawn_request::<R>(ctx.server, ctx.tx, ctx.aborts, id, method, params, move |result, tx| {
         emit(tx, into_response(id, result));
     });
 }
 
 fn spawn_goto<R, F>(
-    server: &ServerSocket,
-    tx: &Tx,
-    aborts: &InflightAborts,
+    ctx: SpawnReplyCtx<'_>,
+    method: LspMethod,
     uri: Url,
     position: Position,
-    id: u64,
+    id: LspRequestId,
     build: F,
 ) where
     R: LspRequestTrait<Params = GotoDefinitionParams, Result = Option<GotoDefinitionResponse>>
         + 'static,
-    F: FnOnce(u64, Vec<Location>) -> LspResponse + MaybeSend + 'static,
+    F: FnOnce(LspRequestId, Vec<Location>) -> LspResponse + MaybeSend + 'static,
 {
     let params = GotoDefinitionParams {
         text_document_position_params: text_pos(uri, position),
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     };
-    spawn_reply::<R, _>(server, tx, aborts, id, params, move |id, result| {
+    spawn_reply::<R, _>(ctx, id, method, params, move |id, result| {
         build(id, flatten_goto(result))
     });
 }
@@ -90,18 +98,20 @@ pub(crate) fn dispatch(
     tx: &Tx,
     slots: &Arc<InboundReplySlots>,
     aborts: &InflightAborts,
-    message: LspMessage,
+    outbound: LspOutbound,
 ) {
-    use LspMessage as M;
+    use LspOutbound as O;
 
-    match message {
+    let ctx = || SpawnReplyCtx { server, tx, aborts };
+
+    match outbound {
         // Handled directly in `LspClient::send`.
-        M::Initialize { .. } | M::CancelRequest { .. } | M::Shutdown | M::Exit => {}
+        O::Initialize { .. } | O::CancelRequest { .. } | O::Shutdown | O::Exit => {}
 
-        M::WorkDoneProgressCancel { token } => {
+        O::WorkDoneProgressCancel { token } => {
             fire::<WorkDoneProgressCancel>(server, WorkDoneProgressCancelParams { token })
         }
-        M::DidOpen {
+        O::DidOpen {
             uri,
             language_id,
             version,
@@ -111,48 +121,50 @@ pub(crate) fn dispatch(
             DidOpenTextDocumentParams {
                 text_document: TextDocumentItem {
                     uri,
-                    language_id,
-                    version,
+                    language_id: language_id.into_inner(),
+                    version: version.get(),
                     text,
                 },
             },
         ),
-        M::DidChange {
+        O::DidChange {
             uri,
             version,
             changes,
         } => fire::<DidChangeTextDocument>(
             server,
             DidChangeTextDocumentParams {
-                text_document: VersionedTextDocumentIdentifier { uri, version },
+                text_document: VersionedTextDocumentIdentifier {
+                    uri,
+                    version: version.get(),
+                },
                 content_changes: changes,
             },
         ),
-        M::DidSave { uri, text } => fire::<DidSaveTextDocument>(
+        O::DidSave { uri, text } => fire::<DidSaveTextDocument>(
             server,
             DidSaveTextDocumentParams {
                 text_document: TextDocumentIdentifier { uri },
                 text,
             },
         ),
-        M::DidClose { uri } => fire::<DidCloseTextDocument>(
+        O::DidClose { uri } => fire::<DidCloseTextDocument>(
             server,
             DidCloseTextDocumentParams {
                 text_document: TextDocumentIdentifier { uri },
             },
         ),
-        M::WillSave { uri, reason } => fire::<WillSaveTextDocument>(
+        O::WillSave { uri, reason } => fire::<WillSaveTextDocument>(
             server,
             WillSaveTextDocumentParams {
                 text_document: TextDocumentIdentifier { uri },
                 reason,
             },
         ),
-        M::WillSaveWaitUntil { uri, reason, id } => spawn_reply::<WillSaveWaitUntil, _>(
-            server,
-            tx,
-            aborts,
+        O::WillSaveWaitUntil { uri, reason, id } => spawn_reply::<WillSaveWaitUntil, _>(
+            ctx(),
             id,
+            LspMethod::WillSaveWaitUntil,
             WillSaveTextDocumentParams {
                 text_document: TextDocumentIdentifier { uri },
                 reason,
@@ -166,92 +178,103 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::DidChangeConfiguration { settings } => {
+        O::DidChangeConfiguration { settings } => {
             fire::<DidChangeConfiguration>(server, DidChangeConfigurationParams { settings })
         }
-        M::DidChangeWatchedFiles { changes } => {
+        O::DidChangeWatchedFiles { changes } => {
             fire::<DidChangeWatchedFiles>(server, DidChangeWatchedFilesParams { changes })
         }
-        M::DidChangeWorkspaceFolders { event } => {
-            fire::<DidChangeWorkspaceFolders>(server, DidChangeWorkspaceFoldersParams { event })
+        O::DidChangeWorkspaceFolders { event } => {
+            fire::<DidChangeWorkspaceFolders>(server, DidChangeWorkspaceFoldersParams { event: *event })
         }
 
-        M::Completion { uri, position, id } => {
+        O::Completion { uri, position, id } => {
             features::completion(server, tx, aborts, uri, position, id)
         }
-        M::ResolveCompletionItem { item, id } => {
-            spawn_reply::<ResolveCompletionItem, _>(server, tx, aborts, id, *item, |id, item| {
-                LspResolvedCompletionItem {
+        O::ResolveCompletionItem { item, id } => spawn_reply::<ResolveCompletionItem, _>(
+            ctx(),
+            id,
+            LspMethod::ResolveCompletionItem,
+            *item,
+            |id, item| {
+                LspCompletionItemResolveResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    item,
+                    item: Box::new(item),
                 }
                 .into()
-            })
-        }
-        M::Hover { uri, position, id } => features::hover(server, tx, aborts, uri, position, id),
-        M::SignatureHelp { uri, position, id } => {
+            },
+        ),
+        O::Hover { uri, position, id } => features::hover(server, tx, aborts, uri, position, id),
+        O::SignatureHelp { uri, position, id } => {
             features::signature_help(server, tx, aborts, uri, position, id)
         }
 
-        M::GotoDeclaration { uri, position, id } => {
-            spawn_goto::<GotoDeclaration, _>(server, tx, aborts, uri, position, id, |id, locs| {
-                LspDeclarationResponse {
-                    entity: Entity::PLACEHOLDER,
-                    id,
-                    locations: locs,
-                }
-                .into()
-            })
-        }
-        M::GotoDefinition { uri, position, id } => {
-            spawn_goto::<GotoDefinition, _>(server, tx, aborts, uri, position, id, |id, locs| {
-                LspDefinitionResponse {
-                    entity: Entity::PLACEHOLDER,
-                    id,
-                    locations: locs,
-                }
-                .into()
-            })
-        }
-        M::GotoTypeDefinition { uri, position, id } => spawn_goto::<GotoTypeDefinition, _>(
-            server,
-            tx,
-            aborts,
+        O::GotoDeclaration { uri, position, id } => spawn_goto::<GotoDeclaration, _>(
+            ctx(),
+            LspMethod::GotoDeclaration,
             uri,
             position,
             id,
-            |id, locs| {
-                LspTypeDefinitionResponse {
+            |id, locations| {
+                LspDeclarationResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    locations: locs,
+                    locations,
                 }
                 .into()
             },
         ),
-        M::GotoImplementation { uri, position, id } => spawn_goto::<GotoImplementation, _>(
-            server,
-            tx,
-            aborts,
+        O::GotoDefinition { uri, position, id } => spawn_goto::<GotoDefinition, _>(
+            ctx(),
+            LspMethod::GotoDefinition,
             uri,
             position,
             id,
-            |id, locs| {
+            |id, locations| {
+                LspDefinitionResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    locations,
+                }
+                .into()
+            },
+        ),
+        O::GotoTypeDefinition { uri, position, id } => spawn_goto::<GotoTypeDefinition, _>(
+            ctx(),
+            LspMethod::GotoTypeDefinition,
+            uri,
+            position,
+            id,
+            |id, locations| {
+                LspTypeDefinitionResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    locations,
+                }
+                .into()
+            },
+        ),
+        O::GotoImplementation { uri, position, id } => spawn_goto::<GotoImplementation, _>(
+            ctx(),
+            LspMethod::GotoImplementation,
+            uri,
+            position,
+            id,
+            |id, locations| {
                 LspImplementationResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    locations: locs,
+                    locations,
                 }
                 .into()
             },
         ),
 
-        M::References { uri, position, id } => spawn_reply::<References, _>(
-            server,
-            tx,
-            aborts,
+        O::References { uri, position, id } => spawn_reply::<References, _>(
+            ctx(),
             id,
+            LspMethod::References,
             ReferenceParams {
                 text_document_position: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
@@ -269,11 +292,10 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::DocumentHighlight { uri, position, id } => spawn_reply::<DocumentHighlightRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::DocumentHighlight { uri, position, id } => spawn_reply::<DocumentHighlightRequest, _>(
+            ctx(),
             id,
+            LspMethod::DocumentHighlight,
             DocumentHighlightParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
@@ -288,36 +310,33 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::DocumentSymbol { uri, id } => spawn_reply::<DocumentSymbolRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::DocumentSymbol { uri, id } => spawn_reply::<DocumentSymbolRequest, _>(
+            ctx(),
             id,
+            LspMethod::DocumentSymbol,
             DocumentSymbolParams {
                 text_document: TextDocumentIdentifier { uri },
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
             |id, result| {
-                let (flat, nested) = match result {
-                    Some(DocumentSymbolResponse::Flat(items)) => (items, Vec::new()),
-                    Some(DocumentSymbolResponse::Nested(items)) => (Vec::new(), items),
-                    None => (Vec::new(), Vec::new()),
+                let symbols = match result {
+                    Some(DocumentSymbolResponse::Flat(items)) => DocumentSymbols::Flat(items),
+                    Some(DocumentSymbolResponse::Nested(items)) => DocumentSymbols::Nested(items),
+                    None => DocumentSymbols::Empty,
                 };
                 LspDocumentSymbolsResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    flat,
-                    nested,
+                    symbols,
                 }
                 .into()
             },
         ),
-        M::WorkspaceSymbol { query, id } => spawn_reply::<WorkspaceSymbolRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::WorkspaceSymbol { query, id } => spawn_reply::<WorkspaceSymbolRequest, _>(
+            ctx(),
             id,
+            LspMethod::WorkspaceSymbol,
             WorkspaceSymbolParams {
                 query,
                 work_done_progress_params: Default::default(),
@@ -343,27 +362,25 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::WorkspaceSymbolResolve { symbol, id } => spawn_reply::<WorkspaceSymbolResolve, _>(
-            server,
-            tx,
-            aborts,
+        O::WorkspaceSymbolResolve { symbol, id } => spawn_reply::<WorkspaceSymbolResolve, _>(
+            ctx(),
             id,
-            symbol,
+            LspMethod::WorkspaceSymbolResolve,
+            *symbol,
             |id, symbol| {
-                LspResolvedWorkspaceSymbol {
+                LspWorkspaceSymbolResolveResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    symbol,
+                    symbol: Box::new(symbol),
                 }
                 .into()
             },
         ),
 
-        M::FoldingRange { uri, id } => spawn_reply::<FoldingRangeRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::FoldingRange { uri, id } => spawn_reply::<FoldingRangeRequest, _>(
+            ctx(),
             id,
+            LspMethod::FoldingRange,
             FoldingRangeParams {
                 text_document: TextDocumentIdentifier { uri },
                 work_done_progress_params: Default::default(),
@@ -378,11 +395,10 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::SelectionRange { uri, positions, id } => spawn_reply::<SelectionRangeRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::SelectionRange { uri, positions, id } => spawn_reply::<SelectionRangeRequest, _>(
+            ctx(),
             id,
+            LspMethod::SelectionRange,
             SelectionRangeParams {
                 text_document: TextDocumentIdentifier { uri },
                 positions,
@@ -399,39 +415,37 @@ pub(crate) fn dispatch(
             },
         ),
 
-        M::CodeAction {
+        O::CodeAction {
             uri,
             range,
             diagnostics,
             id,
         } => features::code_action(server, tx, aborts, uri, range, diagnostics, id),
-        M::CodeActionResolve { action, id } => spawn_reply::<CodeActionResolveRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::CodeActionResolve { action, id } => spawn_reply::<CodeActionResolveRequest, _>(
+            ctx(),
             id,
+            LspMethod::CodeActionResolve,
             *action,
             |id, action| {
-                LspResolvedCodeAction {
+                LspCodeActionResolveResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    action,
+                    action: Box::new(action),
                 }
                 .into()
             },
         ),
-        M::Format { uri, options, id } => spawn_reply::<Formatting, _>(
-            server,
-            tx,
-            aborts,
+        O::Formatting { uri, options, id } => spawn_reply::<Formatting, _>(
+            ctx(),
             id,
+            LspMethod::Formatting,
             DocumentFormattingParams {
                 text_document: TextDocumentIdentifier { uri },
                 options,
                 work_done_progress_params: Default::default(),
             },
             |id, result| {
-                LspFormatResponse {
+                LspFormattingResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
                     edits: result.unwrap_or_default(),
@@ -439,16 +453,15 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::RangeFormatting {
+        O::RangeFormatting {
             uri,
             range,
             options,
             id,
         } => spawn_reply::<RangeFormatting, _>(
-            server,
-            tx,
-            aborts,
+            ctx(),
             id,
+            LspMethod::RangeFormatting,
             DocumentRangeFormattingParams {
                 text_document: TextDocumentIdentifier { uri },
                 range,
@@ -464,17 +477,16 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::OnTypeFormatting {
+        O::OnTypeFormatting {
             uri,
             position,
             ch,
             options,
             id,
         } => spawn_reply::<OnTypeFormatting, _>(
-            server,
-            tx,
-            aborts,
+            ctx(),
             id,
+            LspMethod::OnTypeFormatting,
             DocumentOnTypeFormattingParams {
                 text_document_position: text_pos(uri, position),
                 ch,
@@ -489,24 +501,33 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::ExecuteCommand { command, arguments } => spawn_request::<ExecuteCommand>(
-            server,
-            tx,
-            aborts,
-            None,
+        O::ExecuteCommand {
+            command,
+            arguments,
+            id,
+        } => spawn_reply::<ExecuteCommand, _>(
+            ctx(),
+            id,
+            LspMethod::ExecuteCommand,
             ExecuteCommandParams {
                 command,
-                arguments: arguments.unwrap_or_default(),
+                arguments,
                 work_done_progress_params: Default::default(),
             },
-            |_result, _tx| {},
+            |id, result| {
+                LspExecuteCommandResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    result,
+                }
+                .into()
+            },
         ),
 
-        M::InlayHint { uri, range, id } => spawn_reply::<InlayHintRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::InlayHint { uri, range, id } => spawn_reply::<InlayHintRequest, _>(
+            ctx(),
             id,
+            LspMethod::InlayHint,
             InlayHintParams {
                 text_document: TextDocumentIdentifier { uri },
                 range,
@@ -521,21 +542,24 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::InlayHintResolve { hint, id } => {
-            spawn_reply::<InlayHintResolveRequest, _>(server, tx, aborts, id, hint, |id, hint| {
-                LspResolvedInlayHint {
+        O::InlayHintResolve { hint, id } => spawn_reply::<InlayHintResolveRequest, _>(
+            ctx(),
+            id,
+            LspMethod::InlayHintResolve,
+            *hint,
+            |id, hint| {
+                LspInlayHintResolveResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    hint,
+                    hint: Box::new(hint),
                 }
                 .into()
-            })
-        }
-        M::DocumentLink { uri, id } => spawn_reply::<DocumentLinkRequest, _>(
-            server,
-            tx,
-            aborts,
+            },
+        ),
+        O::DocumentLink { uri, id } => spawn_reply::<DocumentLinkRequest, _>(
+            ctx(),
             id,
+            LspMethod::DocumentLink,
             DocumentLinkParams {
                 text_document: TextDocumentIdentifier { uri },
                 work_done_progress_params: Default::default(),
@@ -550,21 +574,24 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::DocumentLinkResolve { link, id } => {
-            spawn_reply::<DocumentLinkResolve, _>(server, tx, aborts, id, link, |id, link| {
-                LspResolvedDocumentLink {
+        O::DocumentLinkResolve { link, id } => spawn_reply::<DocumentLinkResolve, _>(
+            ctx(),
+            id,
+            LspMethod::DocumentLinkResolve,
+            *link,
+            |id, link| {
+                LspDocumentLinkResolveResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    link,
+                    link: Box::new(link),
                 }
                 .into()
-            })
-        }
-        M::DocumentColor { uri, id } => spawn_reply::<DocumentColor, _>(
-            server,
-            tx,
-            aborts,
+            },
+        ),
+        O::DocumentColor { uri, id } => spawn_reply::<DocumentColor, _>(
+            ctx(),
             id,
+            LspMethod::DocumentColor,
             DocumentColorParams {
                 text_document: TextDocumentIdentifier { uri },
                 work_done_progress_params: Default::default(),
@@ -579,16 +606,15 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::ColorPresentation {
+        O::ColorPresentation {
             uri,
             color,
             range,
             id,
         } => spawn_reply::<ColorPresentationRequest, _>(
-            server,
-            tx,
-            aborts,
+            ctx(),
             id,
+            LspMethod::ColorPresentation,
             ColorPresentationParams {
                 text_document: TextDocumentIdentifier { uri },
                 color,
@@ -605,11 +631,10 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::LinkedEditingRange { uri, position, id } => spawn_reply::<LinkedEditingRange, _>(
-            server,
-            tx,
-            aborts,
+        O::LinkedEditingRange { uri, position, id } => spawn_reply::<LinkedEditingRange, _>(
+            ctx(),
             id,
+            LspMethod::LinkedEditingRange,
             LinkedEditingRangeParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
@@ -623,11 +648,10 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::Moniker { uri, position, id } => spawn_reply::<MonikerRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::Moniker { uri, position, id } => spawn_reply::<MonikerRequest, _>(
+            ctx(),
             id,
+            LspMethod::Moniker,
             MonikerParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
@@ -643,19 +667,18 @@ pub(crate) fn dispatch(
             },
         ),
 
-        M::PrepareRename { uri, position, id } => {
+        O::PrepareRename { uri, position, id } => {
             features::prepare_rename(server, tx, aborts, uri, position, id)
         }
-        M::Rename {
+        O::Rename {
             uri,
             position,
             new_name,
             id,
         } => spawn_reply::<Rename, _>(
-            server,
-            tx,
-            aborts,
+            ctx(),
             id,
+            LspMethod::Rename,
             RenameParams {
                 text_document_position: text_pos(uri, position),
                 new_name,
@@ -665,17 +688,16 @@ pub(crate) fn dispatch(
                 LspRenameResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    edit,
+                    edit: edit.map(Box::new),
                 }
                 .into()
             },
         ),
 
-        M::PrepareCallHierarchy { uri, position, id } => spawn_reply::<CallHierarchyPrepare, _>(
-            server,
-            tx,
-            aborts,
+        O::PrepareCallHierarchy { uri, position, id } => spawn_reply::<CallHierarchyPrepare, _>(
+            ctx(),
             id,
+            LspMethod::PrepareCallHierarchy,
             CallHierarchyPrepareParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
@@ -689,13 +711,12 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::CallHierarchyIncomingCalls { item, id } => spawn_reply::<CallHierarchyIncomingCalls, _>(
-            server,
-            tx,
-            aborts,
+        O::CallHierarchyIncomingCalls { item, id } => spawn_reply::<CallHierarchyIncomingCalls, _>(
+            ctx(),
             id,
+            LspMethod::CallHierarchyIncomingCalls,
             CallHierarchyIncomingCallsParams {
-                item,
+                item: *item,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
@@ -708,13 +729,12 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::CallHierarchyOutgoingCalls { item, id } => spawn_reply::<CallHierarchyOutgoingCalls, _>(
-            server,
-            tx,
-            aborts,
+        O::CallHierarchyOutgoingCalls { item, id } => spawn_reply::<CallHierarchyOutgoingCalls, _>(
+            ctx(),
             id,
+            LspMethod::CallHierarchyOutgoingCalls,
             CallHierarchyOutgoingCallsParams {
-                item,
+                item: *item,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
@@ -728,11 +748,10 @@ pub(crate) fn dispatch(
             },
         ),
 
-        M::PrepareTypeHierarchy { uri, position, id } => spawn_reply::<TypeHierarchyPrepare, _>(
-            server,
-            tx,
-            aborts,
+        O::PrepareTypeHierarchy { uri, position, id } => spawn_reply::<TypeHierarchyPrepare, _>(
+            ctx(),
             id,
+            LspMethod::PrepareTypeHierarchy,
             TypeHierarchyPrepareParams {
                 text_document_position_params: text_pos(uri, position),
                 work_done_progress_params: Default::default(),
@@ -746,13 +765,12 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::TypeHierarchySupertypes { item, id } => spawn_reply::<TypeHierarchySupertypes, _>(
-            server,
-            tx,
-            aborts,
+        O::TypeHierarchySupertypes { item, id } => spawn_reply::<TypeHierarchySupertypes, _>(
+            ctx(),
             id,
+            LspMethod::TypeHierarchySupertypes,
             TypeHierarchySupertypesParams {
-                item,
+                item: *item,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
@@ -765,13 +783,12 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::TypeHierarchySubtypes { item, id } => spawn_reply::<TypeHierarchySubtypes, _>(
-            server,
-            tx,
-            aborts,
+        O::TypeHierarchySubtypes { item, id } => spawn_reply::<TypeHierarchySubtypes, _>(
+            ctx(),
             id,
+            LspMethod::TypeHierarchySubtypes,
             TypeHierarchySubtypesParams {
-                item,
+                item: *item,
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             },
@@ -785,11 +802,10 @@ pub(crate) fn dispatch(
             },
         ),
 
-        M::SemanticTokensFull { uri, id } => spawn_reply::<SemanticTokensFullRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::SemanticTokensFull { uri, id } => spawn_reply::<SemanticTokensFullRequest, _>(
+            ctx(),
             id,
+            LspMethod::SemanticTokensFull,
             SemanticTokensParams {
                 text_document: TextDocumentIdentifier { uri },
                 work_done_progress_params: Default::default(),
@@ -804,15 +820,14 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::SemanticTokensFullDelta {
+        O::SemanticTokensFullDelta {
             uri,
             previous_result_id,
             id,
         } => spawn_reply::<SemanticTokensFullDeltaRequest, _>(
-            server,
-            tx,
-            aborts,
+            ctx(),
             id,
+            LspMethod::SemanticTokensFullDelta,
             SemanticTokensDeltaParams {
                 text_document: TextDocumentIdentifier { uri },
                 previous_result_id,
@@ -828,11 +843,10 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::SemanticTokensRange { uri, range, id } => spawn_reply::<SemanticTokensRangeRequest, _>(
-            server,
-            tx,
-            aborts,
+        O::SemanticTokensRange { uri, range, id } => spawn_reply::<SemanticTokensRangeRequest, _>(
+            ctx(),
             id,
+            LspMethod::SemanticTokensRange,
             SemanticTokensRangeParams {
                 text_document: TextDocumentIdentifier { uri },
                 range,
@@ -849,16 +863,15 @@ pub(crate) fn dispatch(
             },
         ),
 
-        M::DocumentDiagnostic {
+        O::DocumentDiagnostic {
             uri,
             identifier,
             previous_result_id,
             id,
         } => spawn_reply::<DocumentDiagnosticRequest, _>(
-            server,
-            tx,
-            aborts,
+            ctx(),
             id,
+            LspMethod::DocumentDiagnostic,
             DocumentDiagnosticParams {
                 text_document: TextDocumentIdentifier { uri },
                 identifier,
@@ -870,20 +883,19 @@ pub(crate) fn dispatch(
                 LspDocumentDiagnosticResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    report,
+                    report: Box::new(report),
                 }
                 .into()
             },
         ),
-        M::WorkspaceDiagnostic {
+        O::WorkspaceDiagnostic {
             identifier,
             previous_result_ids,
             id,
         } => spawn_reply::<WorkspaceDiagnosticRequest, _>(
-            server,
-            tx,
-            aborts,
+            ctx(),
             id,
+            LspMethod::WorkspaceDiagnostic,
             WorkspaceDiagnosticParams {
                 identifier,
                 previous_result_ids,
@@ -894,43 +906,39 @@ pub(crate) fn dispatch(
                 LspWorkspaceDiagnosticResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    report,
+                    report: Box::new(report),
                 }
                 .into()
             },
         ),
 
-        M::RespondConfiguration { request_id, items } => {
-            fulfill_slot(&slots.configuration, request_id, items)
+        O::RespondConfiguration { request_id, items } => {
+            slots.fulfill(request_id, InboundReply::Configuration(items))
         }
-        M::RespondApplyEdit {
+        O::RespondApplyEdit {
             request_id,
             response,
-        } => fulfill_slot(&slots.apply_edit, request_id, response),
-        M::RespondShowMessageRequest { request_id, action } => {
-            fulfill_slot(&slots.show_message, request_id, action)
+        } => slots.fulfill(request_id, InboundReply::ApplyEdit(response)),
+        O::RespondShowMessageRequest { request_id, action } => {
+            slots.fulfill(request_id, InboundReply::ShowMessage(action))
         }
-        M::RespondShowDocument {
+        O::RespondShowDocument {
             request_id,
             success,
-        } => fulfill_slot(
-            &slots.show_document,
-            request_id,
-            ShowDocumentResult { success },
-        ),
-        M::RespondWorkDoneProgressCreate { request_id } => {
-            fulfill_slot(&slots.work_done_progress_create, request_id, ())
+        } => slots.fulfill(request_id, InboundReply::ShowDocument(ShowDocumentResult { success })),
+        O::RespondWorkDoneProgressCreate { request_id } => {
+            slots.fulfill(request_id, InboundReply::WorkDoneProgressCreate)
         }
-        M::RespondRegisterCapability { request_id } => {
-            fulfill_slot(&slots.register_capability, request_id, ())
+        O::RespondRegisterCapability { request_id } => {
+            slots.fulfill(request_id, InboundReply::RegisterCapability)
         }
-        M::RespondUnregisterCapability { request_id } => {
-            fulfill_slot(&slots.unregister_capability, request_id, ())
+        O::RespondUnregisterCapability { request_id } => {
+            slots.fulfill(request_id, InboundReply::UnregisterCapability)
         }
-        M::RespondWorkspaceFolders {
+        O::RespondWorkspaceFolders {
             request_id,
             folders,
-        } => fulfill_slot(&slots.workspace_folders, request_id, folders),
+        } => slots.fulfill(request_id, InboundReply::WorkspaceFolders(folders)),
     }
 }
 

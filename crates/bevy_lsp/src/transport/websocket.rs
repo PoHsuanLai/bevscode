@@ -2,13 +2,12 @@
 //! wire bytes; the host-side bridge pipes them verbatim to/from the server's
 //! stdio.
 
-use std::io;
-
 use futures::io::{AsyncReadExt, ReadHalf, WriteHalf};
 use futures::FutureExt;
 use gloo_net::websocket::futures::WebSocket;
 
 use super::{BoxedFuture, LspTransport, TransportHandle};
+use crate::error::LspTransportError;
 
 pub struct WebSocketTransport {
     url: String,
@@ -23,11 +22,16 @@ impl WebSocketTransport {
 impl LspTransport for WebSocketTransport {
     type Reader = ReadHalf<WebSocket>;
     type Writer = WriteHalf<WebSocket>;
-    type Connect = BoxedFuture<io::Result<(Self::Reader, Self::Writer, TransportHandle)>>;
+    type Connect = BoxedFuture<Result<(Self::Reader, Self::Writer, TransportHandle), LspTransportError>>;
 
     fn connect(self) -> Self::Connect {
         async move {
-            let ws = WebSocket::open(&self.url).map_err(|err| io::Error::other(err.to_string()))?;
+            let ws = WebSocket::open(&self.url).map_err(|err| {
+                LspTransportError::WebSocketOpen {
+                    url: self.url,
+                    message: err.to_string(),
+                }
+            })?;
             let (reader, writer) = AsyncReadExt::split(ws);
 
             Ok((
@@ -35,11 +39,7 @@ impl LspTransport for WebSocketTransport {
                 writer,
                 TransportHandle {
                     auxiliary_tasks: Vec::new(),
-                    // Resolves immediately: `exited` is only awaited after `run_buffered` has
-                    // consumed and dropped both halves (see `client/mod.rs`), which closes the
-                    // socket via `WebSocket`'s `PinnedDrop`. If a half is ever kept alive past
-                    // the main loop, this must become a real close signal, or the crash
-                    // watchdog will fire while the socket is still open.
+                    // Dropping both halves invokes `WebSocket`'s `PinnedDrop`, closing the socket.
                     exited: futures::future::ready(()).boxed_local(),
                     client_process_id: None,
                 },

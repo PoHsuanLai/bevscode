@@ -3,8 +3,8 @@
 //! All popup rendering (completion, hover, signature help, code actions,
 //! rename) plus inline decorations (inlay hints, document highlights)
 //! ship inside `CodeEditorPlugins` under the `lsp` feature — no host UI
-//! code required. The host spawns a `LanguageService` entity (owns the
-//! LSP transport), spawns an editor with `LspServiceRef` pointing at it,
+//! code required. The host spawns an `LspClient` entity (owns the LSP
+//! transport), spawns an editor with `LspDocumentOf` pointing at it,
 //! and sends the `Initialize` / `DidOpen` requests.
 //!
 //! Run: `cargo run --example editor_lsp --features lsp`. Requires
@@ -14,7 +14,7 @@ use bevscode::lsp_ui::{attach_lsp, spawn_language_service, LspClient, LspRequest
 use bevscode::prelude::{BufferAnchorParam, RopeBuffer, *};
 use bevscode::types::{CodeEditor, CursorState};
 use bevy::prelude::*;
-use bevy_lsp::messages::{LspLogMessage, LspShowMessage};
+use bevy_lsp::messages::{LspLogReceived, LspShowMessageReceived};
 
 fn main() {
     let mut app = App::new();
@@ -50,8 +50,8 @@ fn main() {
 }
 
 fn log_lsp_server_messages(
-    mut logs: MessageReader<LspLogMessage>,
-    mut shows: MessageReader<LspShowMessage>,
+    mut logs: MessageReader<LspLogReceived>,
+    mut shows: MessageReader<LspShowMessageReceived>,
 ) {
     for ev in logs.read() {
         info!("[ra log] {:?}: {}", ev.typ, ev.message);
@@ -149,20 +149,14 @@ fn setup_editor(
         ..Default::default()
     };
 
-    let service = match spawn_language_service(
+    let service = spawn_language_service(
         &mut commands,
         &mut lsp_requests,
         "rust-analyzer",
         &[],
         root_uri,
         capabilities,
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            error!("Failed to start rust-analyzer: {:?}", e);
-            return;
-        }
-    };
+    );
 
     attach_lsp(
         &mut commands,

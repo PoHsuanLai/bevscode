@@ -2,6 +2,7 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
 use bevy_instanced_text_editor::RopeBuffer;
+use bevy_lsp::CharOffset;
 
 use crate::settings::LspConfig;
 use crate::text_view::InstancedText;
@@ -9,32 +10,38 @@ use crate::types::{CodeEditor, CursorState};
 
 use super::super::completion::LspCompletionPopup;
 use super::super::components::{CompletionItemData, CompletionPopupData};
-use super::{buffer_position, despawn_all, upsert_popup};
+use super::{
+    buffer_position, despawn_popups_except, despawn_popups_for_editor, has_popup_for_editor,
+    upsert_popup,
+};
 
 type CompletionSyncQuery<'w, 's> = Query<
     'w,
     's,
     (
         Entity,
-        &'static LspCompletionPopup,
-        &'static CursorState,
-        &'static InstancedText<RopeBuffer>,
-        &'static TextFont,
+        Ref<'static, LspCompletionPopup>,
+        Ref<'static, CursorState>,
+        Ref<'static, InstancedText<RopeBuffer>>,
+        Ref<'static, TextFont>,
         &'static bevy::text::LineHeight,
-        &'static MonoCellWidth,
-        &'static LspConfig,
+        Ref<'static, MonoCellWidth>,
+        Ref<'static, LspConfig>,
     ),
     With<CodeEditor>,
 >;
 
-/// Sync completion state to marker entity
+/// Sync completion state to semantic popup data for the focused editor.
 pub fn sync_completion_popup(
     mut commands: Commands,
     query: CompletionSyncQuery,
-    existing: Query<Entity, With<CompletionPopupData>>,
+    existing: Query<(Entity, &CompletionPopupData)>,
     input_focus: Res<InputFocus>,
 ) {
-    let Some(focused) = input_focus.get() else {
+    let focused = input_focus.get();
+    despawn_popups_except(&mut commands, &existing, focused);
+
+    let Some(focused) = focused else {
         return;
     };
     let Ok((editor, completion_state, cursor_state, buffer, font, lh, mono, lsp)) =
@@ -42,15 +49,32 @@ pub fn sync_completion_popup(
     else {
         return;
     };
-    let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
-    let filtered_items = completion_state.filtered_items();
 
-    if !completion_state.visible || filtered_items.is_empty() {
-        despawn_all(&mut commands, existing.iter());
+    if !completion_state.visible {
+        despawn_popups_for_editor(&mut commands, &existing, editor);
         return;
     }
 
-    let (line, character) = buffer_position(buffer, cursor_state.cursor_pos);
+    let already_exists = has_popup_for_editor(&existing, editor);
+    if already_exists
+        && !completion_state.is_changed()
+        && !cursor_state.is_changed()
+        && !buffer.is_changed()
+        && !font.is_changed()
+        && !mono.is_changed()
+        && !lsp.is_changed()
+    {
+        return;
+    }
+
+    let filtered_items = completion_state.filtered_items();
+    if filtered_items.is_empty() {
+        despawn_popups_for_editor(&mut commands, &existing, editor);
+        return;
+    }
+
+    let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
+    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.cursor_pos));
 
     let max_char_count = filtered_items
         .iter()

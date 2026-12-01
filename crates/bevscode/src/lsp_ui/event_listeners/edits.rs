@@ -1,7 +1,7 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
-use bevy_lsp::{rope_byte_to_lsp_position, ServerCapabilities};
+use bevy_lsp::{rope_byte_to_lsp_position, ByteOffset, LspServerCapabilities};
 use lsp_types::{Range, TextDocumentContentChangeEvent};
 
 use crate::settings::LspConfig;
@@ -11,22 +11,13 @@ use crate::types::CodeEditor;
 
 use super::super::state::LspDidChangeBatcher;
 
-/// Queue text edits into the [`LspDidChangeBatcher`] and arm its debounce
-/// timer. The batched flush happens in
-/// [`super::super::systems::sync_lsp_document`] when the timer expires.
-///
-/// Builds incremental [`TextDocumentContentChangeEvent`]s when each edit
-/// carries a pre-edit rope snapshot (the editor entity has
-/// [`bevy_instanced_text_editor::SnapshotPreEdit`]); otherwise the next flush
-/// promotes to a full-document sync. The spec guarantees full-doc is
-/// always valid, and `LspConfig::full_document_sync` forces this path
-/// for recovery.
+/// Queue text edits into [`LspDidChangeBatcher`] and arm its debounce timer.
 pub fn listen_text_edit_events(
     mut events: MessageReader<TextEdited>,
     mut query: Query<
         (
             &InstancedText<RopeBuffer>,
-            &ServerCapabilities,
+            &LspServerCapabilities,
             &mut LspDidChangeBatcher,
             &LspConfig,
         ),
@@ -42,17 +33,20 @@ pub fn listen_text_edit_events(
     };
 
     let enc = caps.position_encoding();
-    let mut queued_any = false;
+    let delay_ms = settings.did_change_delay_ms;
+
     for event in events.read() {
-        queued_any = true;
-        if settings.full_document_sync || event.pre_edit_rope.is_none() {
-            batcher.force_full_doc = true;
+        if settings.full_document_sync {
+            batcher.promote_full_document(delay_ms);
             continue;
         }
-        let pre = event.pre_edit_rope.as_ref().expect("checked above");
+        let Some(pre) = event.pre_edit_rope.as_ref() else {
+            batcher.promote_full_document(delay_ms);
+            continue;
+        };
         let delta = &event.delta;
-        let start = rope_byte_to_lsp_position(pre, delta.start_byte, enc);
-        let end = rope_byte_to_lsp_position(pre, delta.old_end_byte, enc);
+        let start = rope_byte_to_lsp_position(pre, ByteOffset(delta.start_byte), enc);
+        let end = rope_byte_to_lsp_position(pre, ByteOffset(delta.old_end_byte), enc);
         let new_text = if delta.start_byte == delta.new_end_byte {
             String::new()
         } else {
@@ -64,18 +58,13 @@ pub fn listen_text_edit_events(
                 .chars()
                 .collect()
         };
-        batcher.pending.push(TextDocumentContentChangeEvent {
-            range: Some(Range { start, end }),
-            range_length: None,
-            text: new_text,
-        });
-    }
-
-    if queued_any {
-        let duration = std::time::Duration::from_millis(settings.did_change_delay_ms);
-        if batcher.timer.duration() != duration {
-            batcher.timer.set_duration(duration);
-        }
-        batcher.timer.reset();
+        batcher.queue_incremental(
+            delay_ms,
+            TextDocumentContentChangeEvent {
+                range: Some(Range { start, end }),
+                range_length: None,
+                text: new_text,
+            },
+        );
     }
 }

@@ -6,9 +6,7 @@ use lsp_types::*;
 
 use crate::text_view::InstancedText;
 
-/// Apply text edits by emitting `ReplaceRangeRequested` events. The editor's
-/// handler routes each through `replace_range`, keeping history, anchors,
-/// and `OnEdit` consistent.
+/// Apply text edits by emitting `ReplaceRangeRequested` events.
 pub(super) fn apply_text_edits(
     entity: Entity,
     buffer: &InstancedText<RopeBuffer>,
@@ -25,12 +23,9 @@ pub(super) fn apply_text_edits(
 
     let rope = buffer.rope();
     for edit in edits_sorted {
-        // Stale or out-of-range edits must be skipped, not clamped onto the last line.
-        if edit.range.start.line as usize >= rope.len_lines() {
-            continue;
-        }
-        let start_pos = bevy_lsp::lsp_position_to_rope_char(rope, edit.range.start, encoding);
-        let end_pos = bevy_lsp::lsp_position_to_rope_char(rope, edit.range.end, encoding);
+        let start_pos =
+            bevy_lsp::lsp_position_to_rope_char(rope, edit.range.start, encoding).get();
+        let end_pos = bevy_lsp::lsp_position_to_rope_char(rope, edit.range.end, encoding).get();
 
         writer.write(bevy_instanced_text_editor::ReplaceRangeRequested {
             entity,

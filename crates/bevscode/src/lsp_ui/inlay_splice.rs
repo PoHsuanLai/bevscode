@@ -6,16 +6,17 @@ use bevy_instanced_text_editor::RopeBuffer;
 use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
 
-use super::components::{InlayHintData, InlayHintKind};
+use super::components::{InlayHintData, InlayHintKind, InlineDecorationsTheme};
 use super::state::LspInlayHints;
 
 type SpliceInlaysEditorsQuery<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         &'static InstancedText<RopeBuffer>,
         &'static mut bevy_instanced_text::LineStyles,
-        &'static bevy_lsp::ServerCapabilities,
+        &'static bevy_lsp::LspServerCapabilities,
         Ref<'static, LspInlayHints>,
     ),
     With<CodeEditor>,
@@ -35,13 +36,13 @@ type SpliceInlaysEditorsQuery<'w, 's> = Query<
 /// Encoding: `InlayHintData.character` is in the LSP server's negotiated
 /// position encoding (UTF-16 code units by default). We convert via
 /// `bevy_lsp::lsp_position_to_rope_byte` using the editor's
-/// `ServerCapabilities::position_encoding()`.
+/// `LspServerCapabilities::position_encoding()`.
 pub fn splice_inlays_into_line_styles(
     mut editors: SpliceInlaysEditorsQuery,
     hints: Query<&InlayHintData>,
-    theme: Res<crate::lsp_ui_tempera::inline_decorations::InlineDecorationsTheme>,
+    theme: Res<InlineDecorationsTheme>,
 ) {
-    for (buffer, mut line_styles, caps, hint_state) in editors.iter_mut() {
+    for (editor_entity, buffer, mut line_styles, caps, hint_state) in editors.iter_mut() {
         // Only run when something that could affect the splice changed:
         // hint state arrived, or LineStyles got a fresh write whose
         // virtuals we need to re-insert. `line_styles.is_changed()` also
@@ -58,6 +59,9 @@ pub fn splice_inlays_into_line_styles(
         let enc = caps.position_encoding();
         let mut by_line: HashMap<u32, Vec<(usize, &InlayHintData)>> = HashMap::new();
         for hint in hints.iter() {
+            if hint.editor != editor_entity {
+                continue;
+            }
             if (hint.line as usize) >= rope.len_lines() {
                 continue;
             }
@@ -66,7 +70,7 @@ pub fn splice_inlays_into_line_styles(
                 line: hint.line,
                 character: hint.character,
             };
-            let rope_byte = bevy_lsp::lsp_position_to_rope_byte(rope, pos, enc);
+            let rope_byte = bevy_lsp::lsp_position_to_rope_byte(rope, pos, enc).get();
             let byte_in_line = rope_byte.saturating_sub(line_byte_start);
             by_line
                 .entry(hint.line)
@@ -111,7 +115,7 @@ pub fn splice_inlays_into_line_styles(
 fn splice_inlays_into_spans(
     source_spans: &[bevy_instanced_text::FormattedSpan],
     inlays: &[(usize, &InlayHintData)],
-    theme: &crate::lsp_ui_tempera::inline_decorations::InlineDecorationsTheme,
+    theme: &InlineDecorationsTheme,
 ) -> Vec<bevy_instanced_text::FormattedSpan> {
     let mut out: Vec<bevy_instanced_text::FormattedSpan> =
         Vec::with_capacity(source_spans.len() + inlays.len());
@@ -162,10 +166,7 @@ fn clone_with_text(
 }
 
 /// Build the virtual `FormattedSpan` for a single inlay hint.
-fn inlay_span(
-    hint: &InlayHintData,
-    theme: &crate::lsp_ui_tempera::inline_decorations::InlineDecorationsTheme,
-) -> bevy_instanced_text::FormattedSpan {
+fn inlay_span(hint: &InlayHintData, theme: &InlineDecorationsTheme) -> bevy_instanced_text::FormattedSpan {
     let color = match hint.kind {
         InlayHintKind::Type => theme.inlay_type,
         InlayHintKind::Parameter => theme.inlay_parameter,
@@ -194,7 +195,7 @@ mod inlay_splice_tests {
     //! straightforward wiring (group by line, drop prior virtuals, call
     //! this).
     use super::*;
-    use crate::lsp_ui_tempera::inline_decorations::InlineDecorationsTheme;
+    use super::super::components::InlineDecorationsTheme;
     use bevy_instanced_text::{FormattedSpan, TextFormat};
 
     fn src(text: &str) -> FormattedSpan {
@@ -207,6 +208,7 @@ mod inlay_splice_tests {
 
     fn hint(line: u32, character: u32, label: &str, kind: InlayHintKind) -> InlayHintData {
         InlayHintData {
+            editor: Entity::PLACEHOLDER,
             line,
             character,
             label: label.to_string(),

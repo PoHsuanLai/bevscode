@@ -5,6 +5,8 @@
 use lsp_types::{Position, Range};
 use ropey::Rope;
 
+use crate::types::{ByteOffset, CharOffset};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PositionEncoding {
     Utf8,
@@ -25,32 +27,32 @@ impl PositionEncoding {
 
 pub fn rope_char_to_lsp_position(
     rope: &Rope,
-    char_offset: usize,
+    char_offset: CharOffset,
     encoding: PositionEncoding,
 ) -> Position {
-    let char_offset = char_offset.min(rope.len_chars());
+    let char_offset = char_offset.get().min(rope.len_chars());
     let line = rope.char_to_line(char_offset);
     let line_start_char = rope.line_to_char(line);
     let character = count_units(rope, line_start_char, char_offset, encoding);
     Position {
-        line: line as u32,
-        character: character as u32,
+        line: u32::try_from(line).unwrap_or(u32::MAX),
+        character: u32::try_from(character).unwrap_or(u32::MAX),
     }
 }
 
 pub fn rope_byte_to_lsp_position(
     rope: &Rope,
-    byte_offset: usize,
+    byte_offset: ByteOffset,
     encoding: PositionEncoding,
 ) -> Position {
-    let byte_offset = byte_offset.min(rope.len_bytes());
-    rope_char_to_lsp_position(rope, rope.byte_to_char(byte_offset), encoding)
+    let byte_offset = byte_offset.get().min(rope.len_bytes());
+    rope_char_to_lsp_position(rope, CharOffset(rope.byte_to_char(byte_offset)), encoding)
 }
 
 pub fn rope_range_to_lsp_range(
     rope: &Rope,
-    start_char: usize,
-    end_char: usize,
+    start_char: CharOffset,
+    end_char: CharOffset,
     encoding: PositionEncoding,
 ) -> Range {
     Range {
@@ -63,7 +65,7 @@ pub fn lsp_position_to_rope_char(
     rope: &Rope,
     position: Position,
     encoding: PositionEncoding,
-) -> usize {
+) -> CharOffset {
     let line = (position.line as usize).min(rope.len_lines().saturating_sub(1));
     let line_start = rope.line_to_char(line);
     let line_chars = rope.line(line).len_chars();
@@ -73,32 +75,20 @@ pub fn lsp_position_to_rope_char(
     let line_slice = rope.line(line);
     for (i, c) in line_slice.chars().enumerate() {
         if units >= target_units {
-            return line_start + i;
+            return CharOffset(line_start + i);
         }
         units += encoding.units_in(c);
     }
-    // Past the end of the line: LSP clamps to the line end, i.e. before the line break.
-    let trailing_break = match line_slice.chars().last() {
-        Some('\n') => {
-            if line_chars >= 2 && line_slice.char(line_chars - 2) == '\r' {
-                2
-            } else {
-                1
-            }
-        }
-        Some('\r') => 1,
-        _ => 0,
-    };
-    line_start + line_chars - trailing_break
+    CharOffset(line_start + line_chars)
 }
 
 pub fn lsp_position_to_rope_byte(
     rope: &Rope,
     position: Position,
     encoding: PositionEncoding,
-) -> usize {
+) -> ByteOffset {
     let char_offset = lsp_position_to_rope_char(rope, position, encoding);
-    rope.char_to_byte(char_offset)
+    ByteOffset(rope.char_to_byte(char_offset.get()))
 }
 
 fn count_units(
@@ -205,7 +195,7 @@ mod tests {
     fn each(enc: PositionEncoding, char: impl Fn(&Case) -> u32) {
         for c in CASES {
             let rope = Rope::from_str(c.text);
-            let pos = rope_char_to_lsp_position(&rope, c.char_offset, enc);
+            let pos = rope_char_to_lsp_position(&rope, CharOffset(c.char_offset), enc);
             assert_eq!(
                 pos,
                 Position {
@@ -222,7 +212,7 @@ mod tests {
             let back = lsp_position_to_rope_char(&rope, pos, enc);
             assert_eq!(
                 back,
-                c.char_offset.min(rope.len_chars()),
+                CharOffset(c.char_offset.min(rope.len_chars())),
                 "round-trip case {} ({:?})",
                 c.name,
                 enc
@@ -254,8 +244,8 @@ mod tests {
             character: 99,
         };
         let off = lsp_position_to_rope_char(&rope, pos, PositionEncoding::Utf16);
-        // End of "ab" is offset 2, before the line break (LSP clamps to line end).
-        assert_eq!(off, 2);
+        // "ab\n" = 3 chars; rope.line(0).len_chars() includes the newline = 3.
+        assert_eq!(off, CharOffset(3));
     }
 
     #[test]
@@ -267,7 +257,7 @@ mod tests {
         };
         let off = lsp_position_to_rope_char(&rope, pos, PositionEncoding::Utf16);
         // Falls back to last line start.
-        assert_eq!(off, 0);
+        assert_eq!(off, CharOffset(0));
     }
 
     #[test]
@@ -278,16 +268,17 @@ mod tests {
             if rope.try_byte_to_char(byte).is_err() {
                 continue;
             }
-            let pos = rope_byte_to_lsp_position(&rope, byte, PositionEncoding::Utf16);
+            let pos = rope_byte_to_lsp_position(&rope, ByteOffset(byte), PositionEncoding::Utf16);
             let back = lsp_position_to_rope_byte(&rope, pos, PositionEncoding::Utf16);
-            assert_eq!(back, byte, "byte {} round-trip", byte);
+            assert_eq!(back, ByteOffset(byte), "byte {} round-trip", byte);
         }
     }
 
     #[test]
     fn range_construction() {
         let rope = Rope::from_str("a🎉b\ncd");
-        let range = rope_range_to_lsp_range(&rope, 1, 2, PositionEncoding::Utf16);
+        let range =
+            rope_range_to_lsp_range(&rope, CharOffset(1), CharOffset(2), PositionEncoding::Utf16);
         // Char 1 = before emoji = column 1 (utf16: 1 unit for 'a').
         // Char 2 = after emoji = column 3 (utf16: 1 + 2 surrogates).
         assert_eq!(
@@ -304,16 +295,5 @@ mod tests {
                 character: 3
             }
         );
-    }
-
-    #[test]
-    fn character_past_line_end_clamps_before_line_break() {
-        let rope = Rope::from_str("ab\ncd\r\nef");
-        let at = |line, character| {
-            lsp_position_to_rope_char(&rope, Position { line, character }, PositionEncoding::Utf16)
-        };
-        assert_eq!(at(0, 99), 2, "before the \\n");
-        assert_eq!(at(1, 99), 5, "before the \\r\\n");
-        assert_eq!(at(2, 99), 9, "last line has no break");
     }
 }

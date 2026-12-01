@@ -1,82 +1,109 @@
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
+use bevy_instanced_text_editor::RopeBuffer;
+use bevy_lsp::{lsp_position_to_rope_byte, LspServerCapabilities};
 
+use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
 
-use super::super::components::{DocumentHighlightData, LspUiElement};
+use super::super::components::DocumentHighlightData;
 use super::super::state::LspDocumentHighlights;
 use super::despawn_all;
 
-/// Sync document highlights to marker entities.
-///
-/// Each entity carries a `DocumentHighlightData` describing *what* to
-/// highlight (line + character range + read/write kind). The renderer
-/// (in the host crate) composes the world rectangle from these fields
-/// and the editor's `RowMetrics`, so this system doesn't need to re-run
-/// on viewport or scroll changes — the renderer reads live state.
+type HighlightSyncQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Ref<'static, LspDocumentHighlights>,
+        Ref<'static, InstancedText<RopeBuffer>>,
+        Ref<'static, LspServerCapabilities>,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Sync per-editor document highlights to UTF-8 line-byte [`DocumentHighlightData`] entities.
 pub fn sync_document_highlights(
     mut commands: Commands,
-    query: Query<Ref<LspDocumentHighlights>, With<CodeEditor>>,
-    existing: Query<Entity, With<DocumentHighlightData>>,
-    input_focus: Res<InputFocus>,
+    query: HighlightSyncQuery,
+    existing: Query<(Entity, &DocumentHighlightData)>,
 ) {
-    let Some(focused) = input_focus.get() else {
-        return;
-    };
-    let Ok(highlight_state) = query.get(focused) else {
-        return;
-    };
+    for (editor, highlight_state, buffer, caps) in &query {
+        if !highlight_state.is_changed() && !buffer.is_changed() && !caps.is_changed() {
+            continue;
+        }
 
-    if !highlight_state.is_changed() {
-        return;
-    }
+        let stale = existing
+            .iter()
+            .filter(|(_, h)| h.editor == editor)
+            .map(|(e, _)| e);
+        despawn_all(&mut commands, stale);
 
-    despawn_all(&mut commands, existing.iter());
+        let highlights = highlight_state.highlights();
+        if highlights.is_empty() {
+            continue;
+        }
 
-    if !highlight_state.visible || highlight_state.highlights.is_empty() {
-        return;
-    }
+        let rope = buffer.rope();
+        let enc = caps.position_encoding();
+        let line_count = rope.len_lines();
 
-    for highlight in &highlight_state.highlights {
-        let is_write = matches!(
-            highlight.kind,
-            Some(lsp_types::DocumentHighlightKind::WRITE),
-        );
+        for highlight in highlights {
+            let is_write = matches!(
+                highlight.kind,
+                Some(lsp_types::DocumentHighlightKind::WRITE),
+            );
 
-        let start_line = highlight.range.start.line;
-        let end_line = highlight.range.end.line;
+            let start_line = highlight.range.start.line;
+            let end_line = highlight.range.end.line;
 
-        if start_line == end_line {
-            commands.spawn((
-                DocumentHighlightData {
-                    line: start_line,
-                    start_character: highlight.range.start.character,
-                    end_character: highlight.range.end.character,
-                    is_write,
-                },
-                LspUiElement,
-                Name::new("DocumentHighlight"),
-            ));
-        } else {
-            for line in start_line..=end_line {
-                let (start_char, end_char) = if line == start_line {
-                    (highlight.range.start.character, u32::MAX)
-                } else if line == end_line {
-                    (0, highlight.range.end.character)
-                } else {
-                    (0, u32::MAX)
+            let start_byte_abs =
+                lsp_position_to_rope_byte(rope, highlight.range.start, enc).get();
+            let end_byte_abs = lsp_position_to_rope_byte(rope, highlight.range.end, enc).get();
+
+            if start_line == end_line {
+                let Some(line_idx) = usize::try_from(start_line).ok().filter(|&l| l < line_count)
+                else {
+                    continue;
                 };
-
+                let line_start = rope.line_to_byte(line_idx);
+                let start_byte = start_byte_abs.saturating_sub(line_start);
+                let end_byte = end_byte_abs.saturating_sub(line_start);
                 commands.spawn((
                     DocumentHighlightData {
-                        line,
-                        start_character: start_char,
-                        end_character: end_char,
+                        editor,
+                        line: start_line,
+                        start_byte,
+                        end_byte: Some(end_byte),
                         is_write,
                     },
-                    LspUiElement,
                     Name::new("DocumentHighlight"),
                 ));
+            } else {
+                for line in start_line..=end_line {
+                    let Some(line_idx) = usize::try_from(line).ok().filter(|&l| l < line_count)
+                    else {
+                        continue;
+                    };
+                    let line_start = rope.line_to_byte(line_idx);
+                    let (start_byte, end_byte) = if line == start_line {
+                        (start_byte_abs.saturating_sub(line_start), None)
+                    } else if line == end_line {
+                        (0, Some(end_byte_abs.saturating_sub(line_start)))
+                    } else {
+                        (0, None)
+                    };
+
+                    commands.spawn((
+                        DocumentHighlightData {
+                            editor,
+                            line,
+                            start_byte,
+                            end_byte,
+                            is_write,
+                        },
+                        Name::new("DocumentHighlight"),
+                    ));
+                }
             }
         }
     }

@@ -8,7 +8,7 @@ use lsp_types::*;
 /// Parsed server capabilities cached on the [`crate::LspClient`] entity (and
 /// optionally synced onto attached document/editor entities).
 #[derive(Component, Debug, Default, Clone)]
-pub struct ServerCapabilities {
+pub struct LspServerCapabilities {
     inner: Option<lsp_types::ServerCapabilities>,
 }
 
@@ -48,7 +48,7 @@ macro_rules! simple_predicates {
     };
 }
 
-impl ServerCapabilities {
+impl LspServerCapabilities {
     pub fn new() -> Self {
         Self { inner: None }
     }
@@ -154,15 +154,12 @@ impl ServerCapabilities {
     }
 
     /// Trigger characters advertised for `textDocument/signatureHelp`.
-    pub fn signature_help_triggers(&self) -> Vec<String> {
+    pub fn signature_help_triggers(&self) -> &[String] {
         self.inner
             .as_ref()
-            .and_then(|c| {
-                c.signature_help_provider
-                    .as_ref()
-                    .and_then(|p| p.trigger_characters.clone())
-            })
-            .unwrap_or_default()
+            .and_then(|c| c.signature_help_provider.as_ref())
+            .and_then(|p| p.trigger_characters.as_deref())
+            .unwrap_or(&[])
     }
 
     /// Negotiated per LSP 3.17+. Spec default (omitted field) is UTF-16.
@@ -180,15 +177,12 @@ impl ServerCapabilities {
     }
 
     /// Trigger characters advertised for `textDocument/completion`.
-    pub fn completion_triggers(&self) -> Vec<String> {
+    pub fn completion_triggers(&self) -> &[String] {
         self.inner
             .as_ref()
-            .and_then(|c| {
-                c.completion_provider
-                    .as_ref()
-                    .and_then(|p| p.trigger_characters.clone())
-            })
-            .unwrap_or_default()
+            .and_then(|c| c.completion_provider.as_ref())
+            .and_then(|p| p.trigger_characters.as_deref())
+            .unwrap_or(&[])
     }
 
     /// Returns `true` if the server supports `textDocument/prepareRename`.
@@ -232,7 +226,7 @@ mod tests {
 
     #[test]
     fn simple_false_capabilities_report_unsupported() {
-        let mut caps = ServerCapabilities::new();
+        let mut caps = LspServerCapabilities::new();
         assert!(!caps.supports_declaration());
         assert!(!caps.supports_hover());
 

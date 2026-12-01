@@ -98,7 +98,7 @@ fn spawn_action_row(
             BackgroundColor(bg),
         ))
         .with_children(|row| {
-            row.spawn((Text::new(&action.icon), chrome.body_font(), TextColor(fg)));
+            row.spawn((Text::new(action.icon()), chrome.body_font(), TextColor(fg)));
             row.spawn((Text::new(&action.title), chrome.body_font(), TextColor(fg)));
         });
 }

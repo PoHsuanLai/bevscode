@@ -1,9 +1,9 @@
-//! Inbound `async_lsp::Router` setup and server-to-client reply slots.
+//! Inbound `async_lsp::Router` setup and typed server-to-client reply slots.
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_lsp::router::Router;
 use async_lsp::ResponseError;
@@ -24,24 +24,117 @@ use lsp_types::*;
 use super::Tx;
 use crate::messages::{
     LspApplyEditRequested, LspCodeLensRefreshRequested, LspConfigurationRequested,
-    LspDiagnosticsRefreshRequested, LspInlayHintRefreshRequested, LspRegisterCapabilityRequested,
-    LspResponse, LspSemanticTokensRefreshRequested, LspShowDocumentRequested,
-    LspShowMessageRequestRequested, LspUnregisterCapabilityRequested,
+    LspDiagnosticsRefreshRequested, LspInlayHintRefreshRequested, LspMessagePromptRequested,
+    LspRegisterCapabilityRequested, LspResponse, LspSemanticTokensRefreshRequested,
+    LspShowDocumentRequested, LspUnregisterCapabilityRequested,
     LspWorkDoneProgressCreateRequested, LspWorkspaceFoldersRequested,
 };
+use crate::types::{LspDocumentVersion, LspInboundRequestId};
 
-pub(crate) type ReplySlots<R> = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<R, ResponseError>>>>>;
+pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+type ReplySender<T> = oneshot::Sender<Result<T, ResponseError>>;
+
+pub(crate) enum InboundReplySlot {
+    Configuration(ReplySender<Vec<serde_json::Value>>),
+    ApplyEdit(ReplySender<ApplyWorkspaceEditResponse>),
+    ShowMessage(ReplySender<Option<MessageActionItem>>),
+    ShowDocument(ReplySender<ShowDocumentResult>),
+    WorkDoneProgressCreate(ReplySender<()>),
+    RegisterCapability(ReplySender<()>),
+    UnregisterCapability(ReplySender<()>),
+    WorkspaceFolders(ReplySender<Option<Vec<WorkspaceFolder>>>),
+}
+
+pub(crate) enum InboundReply {
+    Configuration(Vec<serde_json::Value>),
+    ApplyEdit(ApplyWorkspaceEditResponse),
+    ShowMessage(Option<MessageActionItem>),
+    ShowDocument(ShowDocumentResult),
+    WorkDoneProgressCreate,
+    RegisterCapability,
+    UnregisterCapability,
+    WorkspaceFolders(Option<Vec<WorkspaceFolder>>),
+}
 
 #[derive(Default)]
 pub(crate) struct InboundReplySlots {
-    pub(crate) configuration: ReplySlots<Vec<serde_json::Value>>,
-    pub(crate) apply_edit: ReplySlots<ApplyWorkspaceEditResponse>,
-    pub(crate) show_message: ReplySlots<Option<MessageActionItem>>,
-    pub(crate) show_document: ReplySlots<ShowDocumentResult>,
-    pub(crate) work_done_progress_create: ReplySlots<()>,
-    pub(crate) register_capability: ReplySlots<()>,
-    pub(crate) unregister_capability: ReplySlots<()>,
-    pub(crate) workspace_folders: ReplySlots<Option<Vec<WorkspaceFolder>>>,
+    pending: Mutex<HashMap<LspInboundRequestId, InboundReplySlot>>,
+}
+
+impl InboundReplySlots {
+    pub(crate) fn fulfill(&self, id: LspInboundRequestId, reply: InboundReply) {
+        let Some(slot) = lock_unpoisoned(&self.pending).remove(&id) else {
+            debug!("[LSP] respond for unknown inbound id {id}");
+            return;
+        };
+        match (slot, reply) {
+            (InboundReplySlot::Configuration(tx), InboundReply::Configuration(v)) => {
+                let _ = tx.send(Ok(v));
+            }
+            (InboundReplySlot::ApplyEdit(tx), InboundReply::ApplyEdit(v)) => {
+                let _ = tx.send(Ok(v));
+            }
+            (InboundReplySlot::ShowMessage(tx), InboundReply::ShowMessage(v)) => {
+                let _ = tx.send(Ok(v));
+            }
+            (InboundReplySlot::ShowDocument(tx), InboundReply::ShowDocument(v)) => {
+                let _ = tx.send(Ok(v));
+            }
+            (
+                InboundReplySlot::WorkDoneProgressCreate(tx),
+                InboundReply::WorkDoneProgressCreate,
+            ) => {
+                let _ = tx.send(Ok(()));
+            }
+            (InboundReplySlot::RegisterCapability(tx), InboundReply::RegisterCapability) => {
+                let _ = tx.send(Ok(()));
+            }
+            (InboundReplySlot::UnregisterCapability(tx), InboundReply::UnregisterCapability) => {
+                let _ = tx.send(Ok(()));
+            }
+            (InboundReplySlot::WorkspaceFolders(tx), InboundReply::WorkspaceFolders(v)) => {
+                let _ = tx.send(Ok(v));
+            }
+            (slot, _) => {
+                debug!("[LSP] mismatched reply kind for inbound id {id}");
+                let err = || {
+                    ResponseError::new(
+                        async_lsp::ErrorCode::INVALID_PARAMS,
+                        "mismatched reply kind for inbound LSP request",
+                    )
+                };
+                match slot {
+                    InboundReplySlot::Configuration(tx) => {
+                        let _ = tx.send(Err(err()));
+                    }
+                    InboundReplySlot::ApplyEdit(tx) => {
+                        let _ = tx.send(Err(err()));
+                    }
+                    InboundReplySlot::ShowMessage(tx) => {
+                        let _ = tx.send(Err(err()));
+                    }
+                    InboundReplySlot::ShowDocument(tx) => {
+                        let _ = tx.send(Err(err()));
+                    }
+                    InboundReplySlot::WorkDoneProgressCreate(tx) => {
+                        let _ = tx.send(Err(err()));
+                    }
+                    InboundReplySlot::RegisterCapability(tx) => {
+                        let _ = tx.send(Err(err()));
+                    }
+                    InboundReplySlot::UnregisterCapability(tx) => {
+                        let _ = tx.send(Err(err()));
+                    }
+                    InboundReplySlot::WorkspaceFolders(tx) => {
+                        let _ = tx.send(Err(err()));
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn build_router(
@@ -61,7 +154,7 @@ pub(crate) fn build_router(
         );
         let _ = t.try_send(LspResponse::Diagnostics {
             uri: params.uri,
-            version: params.version,
+            version: params.version.map(LspDocumentVersion::new),
             diagnostics: params.diagnostics,
         });
         ControlFlow::Continue(())
@@ -113,11 +206,12 @@ pub(crate) fn build_router(
         ControlFlow::Continue(())
     });
 
-    inbound_request::<WorkspaceConfiguration, _>(
+    inbound_request::<WorkspaceConfiguration, _, _>(
         &mut router,
-        next_id.clone(),
-        slots.configuration.clone(),
-        tx.clone(),
+        &next_id,
+        &slots,
+        &tx,
+        InboundReplySlot::Configuration,
         |request_id, params| {
             LspConfigurationRequested {
                 entity: Entity::PLACEHOLDER,
@@ -128,29 +222,31 @@ pub(crate) fn build_router(
         },
     );
 
-    inbound_request::<ApplyWorkspaceEdit, _>(
+    inbound_request::<ApplyWorkspaceEdit, _, _>(
         &mut router,
-        next_id.clone(),
-        slots.apply_edit.clone(),
-        tx.clone(),
+        &next_id,
+        &slots,
+        &tx,
+        InboundReplySlot::ApplyEdit,
         |request_id, params| {
             LspApplyEditRequested {
                 entity: Entity::PLACEHOLDER,
                 request_id,
                 label: params.label,
-                edit: params.edit,
+                edit: Box::new(params.edit),
             }
             .into()
         },
     );
 
-    inbound_request::<ShowMessageRequest, _>(
+    inbound_request::<ShowMessageRequest, _, _>(
         &mut router,
-        next_id.clone(),
-        slots.show_message.clone(),
-        tx.clone(),
+        &next_id,
+        &slots,
+        &tx,
+        InboundReplySlot::ShowMessage,
         |request_id, params| {
-            LspShowMessageRequestRequested {
+            LspMessagePromptRequested {
                 entity: Entity::PLACEHOLDER,
                 request_id,
                 typ: params.typ,
@@ -161,11 +257,12 @@ pub(crate) fn build_router(
         },
     );
 
-    inbound_request::<ShowDocument, _>(
+    inbound_request::<ShowDocument, _, _>(
         &mut router,
-        next_id.clone(),
-        slots.show_document.clone(),
-        tx.clone(),
+        &next_id,
+        &slots,
+        &tx,
+        InboundReplySlot::ShowDocument,
         |request_id, params| {
             LspShowDocumentRequested {
                 entity: Entity::PLACEHOLDER,
@@ -179,11 +276,12 @@ pub(crate) fn build_router(
         },
     );
 
-    inbound_request::<WorkDoneProgressCreate, _>(
+    inbound_request::<WorkDoneProgressCreate, _, _>(
         &mut router,
-        next_id.clone(),
-        slots.work_done_progress_create.clone(),
-        tx.clone(),
+        &next_id,
+        &slots,
+        &tx,
+        InboundReplySlot::WorkDoneProgressCreate,
         |request_id, params| {
             LspWorkDoneProgressCreateRequested {
                 entity: Entity::PLACEHOLDER,
@@ -194,11 +292,12 @@ pub(crate) fn build_router(
         },
     );
 
-    inbound_request::<RegisterCapability, _>(
+    inbound_request::<RegisterCapability, _, _>(
         &mut router,
-        next_id.clone(),
-        slots.register_capability.clone(),
-        tx.clone(),
+        &next_id,
+        &slots,
+        &tx,
+        InboundReplySlot::RegisterCapability,
         |request_id, params| {
             LspRegisterCapabilityRequested {
                 entity: Entity::PLACEHOLDER,
@@ -209,11 +308,12 @@ pub(crate) fn build_router(
         },
     );
 
-    inbound_request::<UnregisterCapability, _>(
+    inbound_request::<UnregisterCapability, _, _>(
         &mut router,
-        next_id.clone(),
-        slots.unregister_capability.clone(),
-        tx.clone(),
+        &next_id,
+        &slots,
+        &tx,
+        InboundReplySlot::UnregisterCapability,
         |request_id, params| {
             LspUnregisterCapabilityRequested {
                 entity: Entity::PLACEHOLDER,
@@ -224,11 +324,12 @@ pub(crate) fn build_router(
         },
     );
 
-    inbound_request::<WorkspaceFoldersRequest, _>(
+    inbound_request::<WorkspaceFoldersRequest, _, _>(
         &mut router,
-        next_id,
-        slots.workspace_folders.clone(),
-        tx.clone(),
+        &next_id,
+        &slots,
+        &tx,
+        InboundReplySlot::WorkspaceFolders,
         |request_id, _params| {
             LspWorkspaceFoldersRequested {
                 entity: Entity::PLACEHOLDER,
@@ -238,48 +339,29 @@ pub(crate) fn build_router(
         },
     );
 
-    let t = tx.clone();
-    router.request::<SemanticTokensRefresh, _>(move |_, _params| {
-        let _ = t.try_send(
-            LspSemanticTokensRefreshRequested {
-                entity: Entity::PLACEHOLDER,
-            }
-            .into(),
-        );
-        async move { Ok(()) }
+    register_refresh::<SemanticTokensRefresh>(&mut router, &tx, || {
+        LspSemanticTokensRefreshRequested {
+            entity: Entity::PLACEHOLDER,
+        }
+        .into()
     });
-
-    let t = tx.clone();
-    router.request::<InlayHintRefreshRequest, _>(move |_, _params| {
-        let _ = t.try_send(
-            LspInlayHintRefreshRequested {
-                entity: Entity::PLACEHOLDER,
-            }
-            .into(),
-        );
-        async move { Ok(()) }
+    register_refresh::<InlayHintRefreshRequest>(&mut router, &tx, || {
+        LspInlayHintRefreshRequested {
+            entity: Entity::PLACEHOLDER,
+        }
+        .into()
     });
-
-    let t = tx.clone();
-    router.request::<CodeLensRefresh, _>(move |_, _params| {
-        let _ = t.try_send(
-            LspCodeLensRefreshRequested {
-                entity: Entity::PLACEHOLDER,
-            }
-            .into(),
-        );
-        async move { Ok(()) }
+    register_refresh::<CodeLensRefresh>(&mut router, &tx, || {
+        LspCodeLensRefreshRequested {
+            entity: Entity::PLACEHOLDER,
+        }
+        .into()
     });
-
-    let t = tx;
-    router.request::<WorkspaceDiagnosticRefresh, _>(move |_, _params| {
-        let _ = t.try_send(
-            LspDiagnosticsRefreshRequested {
-                entity: Entity::PLACEHOLDER,
-            }
-            .into(),
-        );
-        async move { Ok(()) }
+    register_refresh::<WorkspaceDiagnosticRefresh>(&mut router, &tx, || {
+        LspDiagnosticsRefreshRequested {
+            entity: Entity::PLACEHOLDER,
+        }
+        .into()
     });
 
     router
@@ -294,22 +376,41 @@ pub(crate) fn build_router(
     router
 }
 
-fn inbound_request<R, F>(
+fn register_refresh<R>(
     router: &mut Router<()>,
-    next_id: Arc<AtomicU64>,
-    slots: ReplySlots<R::Result>,
-    tx: Tx,
+    tx: &Tx,
+    make_response: impl Fn() -> LspResponse + Send + Sync + 'static,
+) where
+    R: LspRequestTrait<Params = (), Result = ()> + 'static,
+{
+    let t = tx.clone();
+    router.request::<R, _>(move |_, _| {
+        let _ = t.try_send(make_response());
+        async move { Ok(()) }
+    });
+}
+
+fn inbound_request<R, W, F>(
+    router: &mut Router<()>,
+    next_id: &Arc<AtomicU64>,
+    slots: &Arc<InboundReplySlots>,
+    tx: &Tx,
+    wrap_slot: W,
     surface: F,
 ) where
     R: LspRequestTrait + 'static,
     R::Params: Send + 'static,
     R::Result: Send + 'static,
-    F: Fn(u64, R::Params) -> LspResponse + Send + Sync + 'static,
+    W: Fn(ReplySender<R::Result>) -> InboundReplySlot + Send + Sync + 'static,
+    F: Fn(LspInboundRequestId, R::Params) -> LspResponse + Send + Sync + 'static,
 {
+    let next_id = next_id.clone();
+    let slots = slots.clone();
+    let tx = tx.clone();
     router.request::<R, _>(move |_, params| {
-        let request_id = next_id.fetch_add(1, Ordering::Relaxed);
+        let request_id = LspInboundRequestId::next_from(&next_id);
         let (resp_tx, resp_rx) = oneshot::channel();
-        slots.lock().unwrap().insert(request_id, resp_tx);
+        lock_unpoisoned(&slots.pending).insert(request_id, wrap_slot(resp_tx));
         let _ = tx.try_send(surface(request_id, params));
         async move {
             match resp_rx.await {
@@ -322,18 +423,4 @@ fn inbound_request<R, F>(
             }
         }
     });
-}
-
-pub(crate) fn fulfill_slot<T>(
-    slots: &Mutex<HashMap<u64, oneshot::Sender<Result<T, ResponseError>>>>,
-    id: u64,
-    value: T,
-) where
-    T: 'static,
-{
-    if let Some(slot) = slots.lock().unwrap().remove(&id) {
-        let _ = slot.send(Ok(value));
-    } else {
-        debug!("[LSP] respond for unknown inbound id {id}");
-    }
 }

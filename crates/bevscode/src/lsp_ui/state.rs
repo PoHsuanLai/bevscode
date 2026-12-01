@@ -1,23 +1,12 @@
 //! Per-editor LSP UI state Components.
-//!
-//! These were Resources living in `bevy_lsp::state` until the protocol/UI split;
-//! they're popups, debounce timers, and filter state that belong to *the
-//! editor's UI layer*, not the LSP protocol. Each is a Component on the editor
-//! entity (the same entity that carries [`bevy_lsp::LspClient`] and
-//! [`bevy_lsp::LspDocument`]).
-//!
-//! Consumers query them as `Query<&mut LspCompletionPopup, With<CodeEditor>>`
-//! etc. The `#[require]` cascade on [`crate::types::CodeEditor`] inserts them
-//! all with `Default`, so a freshly spawned `CodeEditor` is fully usable.
 
 use bevy::prelude::*;
 use bevy_instanced_text_editor::Anchor;
+use bevy_lsp::{CharOffset, HoverContent, LspRequestId};
 use lsp_types::*;
 
 /// One tabstop in an active snippet session, anchored so it survives
-/// edits that happen while the session is live (e.g. typing into the
-/// placeholder selection replaces the placeholder, and subsequent
-/// tabstops shift accordingly).
+/// edits that happen while the session is live.
 #[derive(Clone, Debug)]
 pub struct SessionTabstop {
     pub id: u32,
@@ -25,17 +14,12 @@ pub struct SessionTabstop {
     pub end: Anchor,
 }
 
-/// Active snippet tabstop session. Spawned on the editor entity by
-/// `listen_apply_completion` when the inserted item carries snippet
-/// syntax. Ended (despawned via `Option<&mut>` clear) when the cursor
-/// leaves the session, the user presses Esc, or all stops are visited.
+/// Active snippet tabstop session on a `CodeEditor`.
 #[derive(Component, Default, Debug)]
 pub struct TabstopSession {
-    /// Stops in walk order: rising `id` values, then `0` (final stop)
-    /// last. Empty when no session is active.
+    /// Stops in walk order: rising `id` values, then `0` (final stop) last.
     pub stops: Vec<SessionTabstop>,
-    /// Index into `stops` of the currently-selected tabstop. The
-    /// session ends when this exceeds `stops.len() - 1`.
+    /// Index into `stops` of the currently-selected tabstop.
     pub current: usize,
 }
 
@@ -50,333 +34,438 @@ impl TabstopSession {
     }
 }
 
-/// Per-editor hover popup state.
-///
-/// Was `bevy_lsp::HoverState` (Resource).
-#[derive(Component)]
-pub struct LspHoverPopup {
-    /// Whether the hover box is currently visible
-    pub visible: bool,
-    /// Content to display in the hover box. Format is described by `kind`.
+/// Visible hover payload cached on [`LspHoverPopup`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoverContentView {
     pub content: String,
-    /// Source format of `content`. UI consumers route the markdown path
-    /// through a markdown renderer when `kind == Markdown`; otherwise
-    /// they fall back to plain-text rendering.
     pub kind: MarkupKind,
-    /// The character index in the document where the mouse currently is
-    pub trigger_char_index: usize,
-    /// Debounce timer for the *trigger* path (pointer-stopped-on-cell).
-    /// Distinct from the dismiss-grace timer on [`HoverLifecycle`].
-    pub timer: Option<Timer>,
-    /// The actual LSP range for the hover content (useful for highlighting).
-    /// The same range is mirrored to `HoverLifecycle::hot_zone` so the
-    /// pointer-move observer can suppress re-arm inside it.
     pub range: Option<Range>,
-    /// Last viewport-local pointer position seen by the hover-move observer.
-    /// Used to skip the rope/layout hit-test when the pointer has barely
-    /// moved since the previous event (a per-pixel `Pointer<Move>` would
-    /// otherwise re-run `screen_to_char_pos` on every sub-pixel jitter).
-    pub last_pointer_pos: Option<bevy::math::Vec2>,
 }
 
-impl Default for LspHoverPopup {
-    fn default() -> Self {
+impl From<HoverContent> for HoverContentView {
+    fn from(h: HoverContent) -> Self {
         Self {
-            visible: false,
-            content: String::new(),
-            // Default to plain text — servers that send markdown override
-            // this on the response. Picking `PlainText` as the default
-            // keeps cold-state rendering deterministic regardless of
-            // whether the markdown feature is on.
-            kind: MarkupKind::PlainText,
-            trigger_char_index: 0,
-            timer: None,
-            range: None,
-            last_pointer_pos: None,
+            content: h.content,
+            kind: h.kind,
+            range: h.range,
         }
     }
 }
 
+/// Per-editor hover popup state.
+#[derive(Component, Default, Debug)]
+pub struct LspHoverPopup {
+    /// Currently displayed hover content, or `None` when hidden.
+    pub display: Option<HoverContentView>,
+    /// Character index in the document where the pointer currently rests.
+    pub trigger_char_index: CharOffset,
+    /// Debounce timer for the trigger path (pointer-stopped-on-cell).
+    pub timer: Option<Timer>,
+    /// Last viewport-local pointer position seen by the hover-move observer.
+    pub last_pointer_pos: Option<Vec2>,
+}
+
 impl LspHoverPopup {
-    /// Clear popup-local state. The id-bump that invalidates in-flight
-    /// LSP responses + clears the hot zone lives on [`HoverLifecycle`]
-    /// — call its `.dismiss()` at the same site.
-    pub fn dismiss(&mut self) {
-        self.visible = false;
-        self.content.clear();
-        self.kind = MarkupKind::PlainText;
-        self.timer = None;
-        self.range = None;
+    pub fn is_visible(&self) -> bool {
+        self.display.is_some()
     }
 
-    pub fn reset(&mut self) {
-        self.dismiss();
+    pub fn show(&mut self, display: HoverContentView) {
+        self.display = Some(display);
+    }
+
+    pub fn hide(&mut self) {
+        self.display = None;
+    }
+
+    /// Clear popup-local state. Call `HoverLifecycle::dismiss` alongside this.
+    pub fn dismiss(&mut self) {
+        self.display = None;
+        self.timer = None;
     }
 }
 
-/// Per-editor signature help popup state.
-///
-/// Was `bevy_lsp::SignatureHelpState` (Resource).
-#[derive(Component, Default)]
+/// Per-editor signature help popup state. Non-empty `signatures` means visible.
+#[derive(Component, Default, Debug)]
 pub struct LspSignatureHelpPopup {
-    pub visible: bool,
     pub signatures: Vec<SignatureInformation>,
     pub active_signature: usize,
     pub active_parameter: usize,
-    pub trigger_position: usize,
 }
 
 impl LspSignatureHelpPopup {
+    pub fn is_visible(&self) -> bool {
+        !self.signatures.is_empty()
+    }
+
     pub fn current_signature(&self) -> Option<&SignatureInformation> {
         self.signatures.get(self.active_signature)
     }
 
-    /// Clear popup-local state. The id-bump that invalidates in-flight
-    /// LSP responses lives on [`SignatureLifecycle`] — call its
-    /// `.dismiss()` at the same site.
+    /// Clear popup-local state. Call `SignatureLifecycle::dismiss` alongside this.
     pub fn dismiss(&mut self) {
-        self.visible = false;
         self.signatures.clear();
         self.active_signature = 0;
         self.active_parameter = 0;
     }
-
-    /// Backward-compat alias.
-    pub fn reset(&mut self) {
-        self.dismiss();
-    }
 }
 
-/// Per-editor code actions popup state. Holds the response from
-/// `textDocument/codeAction` (quick-fix / refactor menu).
-///
-/// **Producer not yet wired.** The transport helper and the response
-/// handler are in place; a system that watches for diagnostics under
-/// the cursor (or an explicit user trigger like `Ctrl+.`) still needs
-/// to be added before the lightbulb UI is fed.
-#[derive(Component, Default)]
+/// Per-editor code actions popup state. Non-empty `actions` means visible.
+#[derive(Component, Default, Debug)]
 pub struct LspCodeActionsPopup {
-    pub visible: bool,
     pub actions: Vec<bevy_lsp::CodeActionOrCommand>,
     pub selected_index: usize,
     pub range: Option<Range>,
 }
 
 impl LspCodeActionsPopup {
-    /// Clear popup-local state. The id-bump that invalidates in-flight
-    /// LSP responses lives on [`CodeActionsLifecycle`] — call its
-    /// `.dismiss()` at the same site.
+    pub fn is_visible(&self) -> bool {
+        !self.actions.is_empty()
+    }
+
+    /// Clear popup-local state. Call `CodeActionsLifecycle::dismiss` alongside this.
     pub fn dismiss(&mut self) {
-        self.visible = false;
         self.actions.clear();
         self.selected_index = 0;
         self.range = None;
     }
+}
 
-    /// Reset state
-    pub fn reset(&mut self) {
-        self.dismiss();
-    }
+/// Explicit cache / in-flight state for visible inlay hints.
+#[derive(Default, Debug, Clone)]
+pub enum InlayHintsCache {
+    #[default]
+    Empty,
+    InFlight {
+        range: Range,
+        request_id: LspRequestId,
+        /// Retained hints from the prior cache while scrolling; cleared on buffer edit.
+        hints: Vec<InlayHint>,
+    },
+    Cached {
+        range: Range,
+        hints: Vec<InlayHint>,
+    },
 }
 
 /// Per-editor inlay hints state.
-///
-/// Was `bevy_lsp::InlayHintState` (Resource).
-#[derive(Component, Default)]
+#[derive(Component, Debug)]
 pub struct LspInlayHints {
-    /// Cached inlay hints for current view
-    pub hints: Vec<InlayHint>,
-    /// The range for which hints are cached
-    pub cached_range: Option<Range>,
-    /// Whether hints need to be refreshed
+    pub state: InlayHintsCache,
     pub needs_refresh: bool,
 }
 
+impl Default for LspInlayHints {
+    fn default() -> Self {
+        Self {
+            state: InlayHintsCache::Empty,
+            needs_refresh: true,
+        }
+    }
+}
+
 impl LspInlayHints {
-    /// Check if a range is covered by the cache
-    pub fn is_range_cached(&self, range: &Range) -> bool {
-        if let Some(cached) = &self.cached_range {
-            cached.start.line <= range.start.line && cached.end.line >= range.end.line
-        } else {
-            false
+    pub fn hints(&self) -> &[InlayHint] {
+        match &self.state {
+            InlayHintsCache::Empty => &[],
+            InlayHintsCache::InFlight { hints, .. } | InlayHintsCache::Cached { hints, .. } => {
+                hints
+            }
         }
     }
 
-    /// Invalidate the cache
+    /// Check if `range` is already covered by a cached or in-flight request.
+    pub fn covers_range(&self, range: &Range) -> bool {
+        let covered = match &self.state {
+            InlayHintsCache::Empty => return false,
+            InlayHintsCache::InFlight { range: r, .. } | InlayHintsCache::Cached { range: r, .. } => {
+                r
+            }
+        };
+        covered.start.line <= range.start.line && covered.end.line >= range.end.line
+    }
+
+    /// Begin tracking an in-flight inlay hints request.
+    pub fn mark_in_flight(&mut self, range: Range, request_id: LspRequestId) {
+        let retained = match &mut self.state {
+            InlayHintsCache::Cached { hints, .. } | InlayHintsCache::InFlight { hints, .. } => {
+                std::mem::take(hints)
+            }
+            InlayHintsCache::Empty => Vec::new(),
+        };
+        self.state = InlayHintsCache::InFlight {
+            range,
+            request_id,
+            hints: retained,
+        };
+        self.needs_refresh = false;
+    }
+
+    /// Accept a response if it matches the currently in-flight request ID.
+    pub fn finish_request(&mut self, id: LspRequestId, hints: Vec<InlayHint>) -> bool {
+        match &self.state {
+            InlayHintsCache::InFlight {
+                range,
+                request_id,
+                ..
+            } if *request_id == id => {
+                self.state = InlayHintsCache::Cached {
+                    range: *range,
+                    hints,
+                };
+                self.needs_refresh = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Drop stale in-flight state if `id` matches, marking hints needing refresh.
+    pub fn fail_request(&mut self, id: LspRequestId) {
+        if matches!(
+            &self.state,
+            InlayHintsCache::InFlight { request_id, .. } if *request_id == id
+        ) {
+            self.invalidate();
+        }
+    }
+
+    /// Drop cached hints and mark dirty for the next request tick.
     pub fn invalidate(&mut self) {
-        self.hints.clear();
-        self.cached_range = None;
+        self.state = InlayHintsCache::Empty;
         self.needs_refresh = true;
     }
 }
 
-/// A pending LSP request (position-based). `position` is already in the
-/// negotiated wire encoding — convert with [`bevy_lsp::rope_char_to_lsp_position`]
-/// at enqueue time.
+/// A pending position-based LSP request in the server's negotiated encoding.
 #[derive(Clone, Debug)]
 pub struct PendingLspRequest {
     pub uri: Url,
     pub position: Position,
 }
 
-/// Per-feature LSP debounce timers for popup-driving requests
-/// (cursor-stops-then-fire pattern). Completion + hover use this
-/// shared component; document highlights and code actions live on
-/// their own popup state Components ([`LspDocumentHighlights`],
-/// [`LspCodeActionsPopup`]) and run their own timers there.
-#[derive(Component)]
-pub struct LspDebounceTimers {
-    /// Completion: armed by `listen_completion_requests` from
-    /// `LspConfig::completion::delay_ms`.
-    pub completion_timer: Timer,
-    pub pending_completion: Option<PendingLspRequest>,
-
-    /// Hover: armed by `listen_hover_requests` from
-    /// `LspConfig::hover::delay_ms`.
-    pub hover_timer: Timer,
-    pub pending_hover: Option<PendingLspRequest>,
+/// An armed debounce timer paired with the request it will fire on expiry.
+#[derive(Clone, Debug)]
+pub struct DebouncedRequest {
+    pub timer: Timer,
+    pub request: PendingLspRequest,
 }
 
-impl Default for LspDebounceTimers {
-    fn default() -> Self {
-        // Durations are placeholders — the request-arming code re-sets each
-        // timer's duration from `LspConfig` before resetting it, so what
-        // matters here is that the timer starts in a `finished()` state.
-        let t = |secs: f32| {
-            let mut timer = Timer::from_seconds(secs, TimerMode::Once);
-            timer.tick(std::time::Duration::from_secs_f32(secs));
-            timer
-        };
-        Self {
-            completion_timer: t(0.1),
-            pending_completion: None,
-            hover_timer: t(0.3),
-            pending_hover: None,
-        }
+/// Per-feature LSP debounce state for completion and hover requests.
+#[derive(Component, Default, Debug)]
+pub struct LspDebounceTimers {
+    pub completion: Option<DebouncedRequest>,
+    pub hover: Option<DebouncedRequest>,
+}
+
+impl LspDebounceTimers {
+    pub fn arm_completion(&mut self, delay_ms: u64, request: PendingLspRequest) {
+        self.completion = Some(DebouncedRequest {
+            timer: Timer::from_seconds(delay_ms as f32 / 1000.0, TimerMode::Once),
+            request,
+        });
     }
+
+    pub fn arm_hover(&mut self, delay_ms: u64, request: PendingLspRequest) {
+        self.hover = Some(DebouncedRequest {
+            timer: Timer::from_seconds(delay_ms as f32 / 1000.0, TimerMode::Once),
+            request,
+        });
+    }
+}
+
+/// Mode of buffered edits waiting for `textDocument/didChange` debounce expiry.
+#[derive(Default, Debug)]
+pub enum DidChangeBatch {
+    #[default]
+    Clean,
+    Incremental {
+        pending: Vec<TextDocumentContentChangeEvent>,
+        timer: Timer,
+    },
+    FullDocument {
+        timer: Timer,
+    },
 }
 
 /// Per-editor `textDocument/didChange` batcher.
-///
-/// `listen_text_edit_events` pushes one [`TextDocumentContentChangeEvent`]
-/// per editor edit and resets `timer`; `sync_lsp_document` flushes the
-/// accumulated batch in a single notification when the timer expires.
-/// Mirrors the debounced approach used by Zed / VS Code / Helix: typing
-/// bursts collapse into one server reparse, but trailing edits still
-/// reach the server within `LspConfig::did_change_delay_ms`.
-///
-/// `LspDocument` owns `uri` and `version`; this Component owns the
-/// pending payload + cadence.
-#[derive(Component)]
+#[derive(Component, Default, Debug)]
 pub struct LspDidChangeBatcher {
-    /// Pending incremental change events, in edit order.
-    pub pending: Vec<TextDocumentContentChangeEvent>,
-    /// When set, the next flush sends a full-document sync instead of
-    /// the accumulated incremental batch. Set on first edit without a
-    /// pre-edit rope snapshot, or when `LspConfig::full_document_sync`
-    /// is on. Cleared after every flush.
-    pub force_full_doc: bool,
-    /// Debounce timer; reset on every queued edit, fires when typing pauses.
-    pub timer: Timer,
+    pub batch: DidChangeBatch,
 }
 
-impl Default for LspDidChangeBatcher {
-    fn default() -> Self {
-        // Duration overwritten on first edit from `LspConfig::did_change_delay_ms`.
-        Self {
-            pending: Vec::new(),
-            force_full_doc: false,
-            timer: Timer::from_seconds(0.15, TimerMode::Once),
+impl LspDidChangeBatcher {
+    pub fn is_clean(&self) -> bool {
+        matches!(self.batch, DidChangeBatch::Clean)
+    }
+
+    pub fn queue_incremental(&mut self, delay_ms: u64, change: TextDocumentContentChangeEvent) {
+        let duration = std::time::Duration::from_millis(delay_ms);
+        match &mut self.batch {
+            DidChangeBatch::Clean => {
+                self.batch = DidChangeBatch::Incremental {
+                    pending: vec![change],
+                    timer: Timer::new(duration, TimerMode::Once),
+                };
+            }
+            DidChangeBatch::Incremental { pending, timer } => {
+                pending.push(change);
+                if timer.duration() != duration {
+                    timer.set_duration(duration);
+                }
+                timer.reset();
+            }
+            DidChangeBatch::FullDocument { timer } => {
+                if timer.duration() != duration {
+                    timer.set_duration(duration);
+                }
+                timer.reset();
+            }
         }
+    }
+
+    pub fn promote_full_document(&mut self, delay_ms: u64) {
+        let duration = std::time::Duration::from_millis(delay_ms);
+        match &mut self.batch {
+            DidChangeBatch::FullDocument { timer } => {
+                if timer.duration() != duration {
+                    timer.set_duration(duration);
+                }
+                timer.reset();
+            }
+            DidChangeBatch::Clean | DidChangeBatch::Incremental { .. } => {
+                self.batch = DidChangeBatch::FullDocument {
+                    timer: Timer::new(duration, TimerMode::Once),
+                };
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.batch = DidChangeBatch::Clean;
     }
 }
 
-/// Per-editor document highlight state (all occurrences of symbol under cursor).
-///
-/// Was `bevy_lsp::DocumentHighlightState` (Resource).
-#[derive(Component, Default)]
-pub struct LspDocumentHighlights {
-    /// Current highlights
-    pub highlights: Vec<DocumentHighlight>,
-    /// The cursor position for which highlights were requested
-    pub cursor_position: usize,
-    /// Whether highlights are currently visible
-    pub visible: bool,
-    /// Timer for debouncing highlight requests
-    pub debounce_timer: Option<Timer>,
-    pub in_flight_position: Option<usize>,
+/// Explicit state machine for per-editor document highlights.
+#[derive(Component, Default, Debug)]
+pub enum LspDocumentHighlights {
+    #[default]
+    Idle,
+    Debouncing {
+        cursor_pos: CharOffset,
+        timer: Timer,
+    },
+    InFlight {
+        cursor_pos: CharOffset,
+        request_id: LspRequestId,
+    },
+    Visible {
+        cursor_pos: CharOffset,
+        highlights: Vec<DocumentHighlight>,
+    },
 }
 
 impl LspDocumentHighlights {
-    /// Reset state
-    pub fn reset(&mut self) {
-        self.highlights.clear();
-        self.visible = false;
-        self.debounce_timer = None;
-        self.in_flight_position = None;
+    pub fn highlights(&self) -> &[DocumentHighlight] {
+        match self {
+            Self::Visible { highlights, .. } => highlights,
+            _ => &[],
+        }
     }
 
-    /// Clear highlights without resetting timer
-    pub fn clear_highlights(&mut self) {
-        self.highlights.clear();
-        self.visible = false;
+    pub fn cursor_position(&self) -> Option<CharOffset> {
+        match self {
+            Self::Idle => None,
+            Self::Debouncing { cursor_pos, .. }
+            | Self::InFlight { cursor_pos, .. }
+            | Self::Visible { cursor_pos, .. } => Some(*cursor_pos),
+        }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        matches!(self, Self::Visible { highlights, .. } if !highlights.is_empty())
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::Idle;
     }
 }
 
-/// Per-editor rename popup state.
-///
-/// Was `bevy_lsp::RenameState` (Resource).
-#[derive(Component, Default)]
-pub struct LspRenamePopup {
-    /// Whether rename dialog is visible
-    pub visible: bool,
-    /// The range being renamed
-    pub range: Option<Range>,
-    /// The original text being renamed
-    pub original_text: String,
-    /// The new name being typed
-    pub new_name: String,
-    /// Position where rename was initiated
-    pub position: Option<Position>,
-    /// Error message if rename failed
-    pub error: Option<String>,
+/// Explicit state machine for per-editor inline rename popup.
+#[derive(Component, Default, Debug)]
+pub enum LspRenamePopup {
+    #[default]
+    Idle,
+    Preparing {
+        position: Position,
+    },
+    Editing {
+        position: Position,
+        range: Range,
+        original_text: String,
+        new_name: String,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 impl LspRenamePopup {
-    /// Clear popup-local state.
+    pub fn is_visible(&self) -> bool {
+        matches!(self, Self::Editing { .. })
+    }
+
+    pub fn position(&self) -> Option<Position> {
+        match self {
+            Self::Preparing { position } | Self::Editing { position, .. } => Some(*position),
+            Self::Idle | Self::Failed { .. } => None,
+        }
+    }
+
+    pub fn new_name_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Editing { new_name, .. } => Some(new_name),
+            _ => None,
+        }
+    }
+
     pub fn dismiss(&mut self) {
-        self.visible = false;
-        self.range = None;
-        self.original_text.clear();
-        self.new_name.clear();
-        self.position = None;
-        self.error = None;
+        *self = Self::Idle;
     }
 
-    /// Reset state
-    pub fn reset(&mut self) {
-        self.dismiss();
-    }
-
-    /// Start preparing rename at position. The "preparing" flag now
-    /// lives implicitly on [`RenameLifecycle`] — non-zero `request_id`
-    /// with `popup_entity == None` means a prepareRename is in flight.
     pub fn start_prepare(&mut self, position: Position) {
-        self.reset();
-        self.position = Some(position);
+        *self = Self::Preparing { position };
     }
 
-    /// Handle prepare rename response
-    pub fn on_prepare_response(&mut self, range: Range, placeholder: Option<String>) {
-        self.range = Some(range);
-        self.original_text = placeholder.clone().unwrap_or_default();
-        self.new_name = placeholder.unwrap_or_default();
-        self.visible = true;
+    pub fn enter_editing(&mut self, range: Range, placeholder: Option<String>) {
+        let Some(position) = self.position() else {
+            return;
+        };
+        let original = placeholder.clone().unwrap_or_default();
+        let new_name = placeholder.unwrap_or_default();
+        *self = Self::Editing {
+            position,
+            range,
+            original_text: original,
+            new_name,
+        };
     }
 
-    /// Check if rename is ready to submit
+    pub fn fail(&mut self, message: impl Into<String>) {
+        *self = Self::Failed {
+            message: message.into(),
+        };
+    }
+
     pub fn can_submit(&self) -> bool {
-        self.visible && !self.new_name.is_empty() && self.new_name != self.original_text
+        match self {
+            Self::Editing {
+                original_text,
+                new_name,
+                ..
+            } => !new_name.is_empty() && new_name != original_text,
+            _ => false,
+        }
     }
 }
 

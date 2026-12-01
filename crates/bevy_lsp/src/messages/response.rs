@@ -3,6 +3,9 @@
 use bevy_lsp_macros::LspDispatch;
 use lsp_types::*;
 
+use crate::error::LspProtocolError;
+use crate::types::LspDocumentVersion;
+
 use super::events::*;
 
 /// Incoming message from the language server over the internal transport channel.
@@ -13,11 +16,11 @@ pub(crate) enum LspResponse {
         capabilities: Box<ServerCapabilities>,
     },
     InitFailed {
-        message: String,
+        error: LspProtocolError,
     },
     Diagnostics {
         uri: Url,
-        version: Option<i32>,
+        version: Option<LspDocumentVersion>,
         diagnostics: Vec<Diagnostic>,
     },
     LogMessage {
@@ -44,7 +47,7 @@ pub(crate) enum LspResponse {
     #[broadcast]
     Crashed(LspServerCrashed),
     #[broadcast]
-    ShutdownAck(LspShutdownAck),
+    ServerShutdown(LspServerShutdown),
     #[broadcast]
     SemanticTokensRefreshRequested(LspSemanticTokensRefreshRequested),
     #[broadcast]
@@ -60,7 +63,7 @@ pub(crate) enum LspResponse {
     #[inbound]
     ApplyEditRequested(LspApplyEditRequested),
     #[inbound]
-    ShowMessageRequestRequested(LspShowMessageRequestRequested),
+    MessagePromptRequested(LspMessagePromptRequested),
     #[inbound]
     ShowDocumentRequested(LspShowDocumentRequested),
     #[inbound]
@@ -76,7 +79,7 @@ pub(crate) enum LspResponse {
     #[reply]
     Completion(LspCompletionResponse),
     #[reply]
-    ResolvedCompletionItem(LspResolvedCompletionItem),
+    CompletionItemResolve(LspCompletionItemResolveResponse),
     #[reply]
     Hover(LspHoverResponse),
     #[reply]
@@ -98,7 +101,7 @@ pub(crate) enum LspResponse {
     #[reply]
     WorkspaceSymbols(LspWorkspaceSymbolsResponse),
     #[reply]
-    ResolvedWorkspaceSymbol(LspResolvedWorkspaceSymbol),
+    WorkspaceSymbolResolve(LspWorkspaceSymbolResolveResponse),
     #[reply]
     FoldingRanges(LspFoldingRangesResponse),
     #[reply]
@@ -106,23 +109,25 @@ pub(crate) enum LspResponse {
     #[reply]
     CodeActions(LspCodeActionsResponse),
     #[reply]
-    ResolvedCodeAction(LspResolvedCodeAction),
+    CodeActionResolve(LspCodeActionResolveResponse),
     #[reply]
-    Format(LspFormatResponse),
+    Formatting(LspFormattingResponse),
     #[reply]
     RangeFormatting(LspRangeFormattingResponse),
     #[reply]
     OnTypeFormatting(LspOnTypeFormattingResponse),
     #[reply]
+    ExecuteCommand(LspExecuteCommandResponse),
+    #[reply]
     WillSaveWaitUntil(LspWillSaveWaitUntilResponse),
     #[reply]
     InlayHints(LspInlayHintsResponse),
     #[reply]
-    ResolvedInlayHint(LspResolvedInlayHint),
+    InlayHintResolve(LspInlayHintResolveResponse),
     #[reply]
     DocumentLinks(LspDocumentLinksResponse),
     #[reply]
-    ResolvedDocumentLink(LspResolvedDocumentLink),
+    DocumentLinkResolve(LspDocumentLinkResolveResponse),
     #[reply]
     DocumentColors(LspDocumentColorsResponse),
     #[reply]

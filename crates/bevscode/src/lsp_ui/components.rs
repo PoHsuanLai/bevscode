@@ -1,37 +1,23 @@
-//! LSP UI marker components
+//! Semantic LSP UI data components materialized by [`super::sync`].
 //!
-//! These components contain all data needed to render LSP UI elements.
-//! The crate's sync systems create / update marker entities with `*PopupData`
-//! components; hosts query them and render however they prefer (see
-//! `examples/lsp.rs` for an `egui` + `armas` reference renderer).
-//!
-//! # Architecture
-//!
-//! 1. **State resources** (e.g., `CompletionState`) hold the raw LSP data
-//! 2. **Sync systems** create/update marker entities with `*PopupData` components
-//! 3. **Host renderers** query marker components and draw them however they want
+//! Host renderers (including [`crate::lsp_ui_tempera`]) query these components
+//! and render them however they prefer. This module depends only on `bevy_ecs` /
+//! editor data types — not on any specific UI toolkit.
 
 use bevy::prelude::*;
 
-use super::completion::UnifiedCompletionItem;
-use crate::lsp_ui_tempera::LspPopupRoot;
+use super::completion::{CompletionKind, UnifiedCompletionItem};
+
+/// Trait implemented by per-popup semantic data components so both sync systems
+/// and renderers can resolve the owning editor entity uniformly.
+pub trait PopupData: Component {
+    fn editor(&self) -> Entity;
+}
 
 /// Completion popup data. Hosts query this and render however they prefer.
-///
-/// Anchor is given as `(line, character)` of the cursor; the renderer
-/// composes screen position from those + the editor's `RowMetrics`, so
-/// scroll / viewport / font changes don't need to invalidate the data.
-///
-/// `#[require]`s [`Node`] + [`LspPopupRoot`], so the built-in
-/// [`LspUiTemperaPlugin`](crate::lsp_ui_tempera::LspUiTemperaPlugin)
-/// renders this without the host wiring up extra components. The popup
-/// entity is reparented under `editor` by the `on_add: LspPopupRoot`
-/// observer.
 #[derive(Component, Clone, Debug)]
-#[require(Node, LspPopupRoot)]
 pub struct CompletionPopupData {
-    /// Owning editor entity. Used by renderers to look up theme, font,
-    /// anchor, etc.
+    /// Owning editor entity.
     pub editor: Entity,
     /// 0-indexed buffer line of the cursor (anchor row).
     pub line: u32,
@@ -44,38 +30,45 @@ pub struct CompletionPopupData {
     pub max_visible: usize,
     pub width: f32,
     pub height: f32,
-    /// Docs for the selected item. Markdown is passed as raw `value` per LSP spec.
+    /// Docs for the selected item (raw markdown/text per LSP spec).
     pub selected_documentation: Option<String>,
+}
+
+impl PopupData for CompletionPopupData {
+    fn editor(&self) -> Entity {
+        self.editor
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct CompletionItemData {
     pub label: String,
     pub detail: Option<String>,
-    pub kind_icon: String,
+    pub kind: CompletionKind,
     pub is_word: bool,
     pub insert_text: String,
+}
+
+impl CompletionItemData {
+    pub const fn kind_icon(&self) -> &'static str {
+        self.kind.icon()
+    }
 }
 
 impl From<&UnifiedCompletionItem> for CompletionItemData {
     fn from(item: &UnifiedCompletionItem) -> Self {
         Self {
             label: item.label().to_string(),
-            detail: item.detail().map(|s| s.to_string()),
-            kind_icon: item.kind_icon().to_string(),
+            detail: item.detail().map(str::to_owned),
+            kind: item.kind(),
             is_word: item.is_word(),
             insert_text: item.insert_text().to_string(),
         }
     }
 }
 
-/// Hover popup data. Hosts query this and render however they prefer.
-///
-/// Anchor is given as `(line, character)` of the trigger position; the
-/// renderer composes screen position from those + the editor's
-/// `RowMetrics`.
+/// Hover popup data.
 #[derive(Component, Clone, Debug)]
-#[require(Node, LspPopupRoot)]
 pub struct HoverPopupData {
     pub editor: Entity,
     /// 0-indexed buffer line of the trigger position.
@@ -87,42 +80,64 @@ pub struct HoverPopupData {
     pub height: f32,
 }
 
-/// Marker component for the signature help popup entity.
-/// Contains all data needed to render signature help.
-///
-/// Anchor is given as `(line, character)` of the cursor; the renderer
-/// composes screen position from those + the editor's `RowMetrics` and
-/// flips above/below the line as needed.
+impl PopupData for HoverPopupData {
+    fn editor(&self) -> Entity {
+        self.editor
+    }
+}
+
+/// Signature help popup data.
 #[derive(Component, Clone, Debug)]
-#[require(Node, LspPopupRoot)]
 pub struct SignatureHelpPopupData {
     pub editor: Entity,
     /// 0-indexed buffer line of the cursor.
     pub line: u32,
     /// 0-indexed character column of the cursor.
     pub character: u32,
-    /// Signature label text
+    /// Signature label text.
     pub label: String,
-    /// Active parameter index (for highlighting)
+    /// Active parameter index (for highlighting).
     pub active_parameter: usize,
-    /// Parameter ranges in the label (start, end) for highlighting
+    /// Validated UTF-8 byte ranges `(start, end)` within `label` for each parameter.
     pub parameter_ranges: Vec<(usize, usize)>,
-    /// Total number of signatures (for "1/3" indicator)
+    /// Total number of signatures (for "1/3" indicator).
     pub total_signatures: usize,
-    /// Current signature index
+    /// Current signature index.
     pub current_index: usize,
-    /// Calculated popup width
     pub width: f32,
-    /// Calculated popup height
     pub height: f32,
 }
 
-/// Code actions popup data. Hosts query this and render however they prefer.
-///
-/// Anchor is given as `(line, character)` of the cursor; the renderer
-/// composes screen position from those + the editor's `RowMetrics`.
+impl PopupData for SignatureHelpPopupData {
+    fn editor(&self) -> Entity {
+        self.editor
+    }
+}
+
+/// Semantic category for a code action item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CodeActionCategory {
+    QuickFix,
+    Refactor,
+    Source,
+    Command,
+    Other,
+}
+
+impl CodeActionCategory {
+    pub const fn icon(self) -> &'static str {
+        match self {
+            Self::QuickFix => "🔧",
+            Self::Refactor => "✨",
+            Self::Source => "📁",
+            Self::Command => "⚡",
+            Self::Other => "💡",
+        }
+    }
+}
+
+/// Code actions popup data.
 #[derive(Component, Clone, Debug)]
-#[require(Node, LspPopupRoot)]
 pub struct CodeActionsPopupData {
     pub editor: Entity,
     /// 0-indexed buffer line of the cursor.
@@ -135,98 +150,106 @@ pub struct CodeActionsPopupData {
     pub height: f32,
 }
 
+impl PopupData for CodeActionsPopupData {
+    fn editor(&self) -> Entity {
+        self.editor
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CodeActionItemData {
     pub title: String,
-    pub icon: String,
+    pub category: CodeActionCategory,
     pub is_preferred: bool,
 }
 
-/// Marker component for the rename input entity.
-/// Contains all data needed to render the inline rename dialog.
-///
-/// Anchor is given as `(line, character)` at the symbol's start; the
-/// renderer composes screen position from those + the editor's
-/// `RowMetrics`.
+impl CodeActionItemData {
+    pub const fn icon(&self) -> &'static str {
+        self.category.icon()
+    }
+}
+
+/// Inline rename popup data.
 #[derive(Component, Clone, Debug)]
-#[require(Node, LspPopupRoot)]
-pub struct RenameInputData {
+pub struct RenamePopupData {
     pub editor: Entity,
     /// 0-indexed buffer line of the symbol start.
     pub line: u32,
-    /// 0-indexed character column of the symbol start.
+    /// 0-indexed character column of the symbol start (buffer chars).
     pub character: u32,
-    /// Current input text
+    /// Current input text.
     pub text: String,
-    /// Original symbol text (for placeholder/comparison)
+    /// Original symbol text.
     pub original_text: String,
-    /// Cursor position within the text
+    /// Cursor position in input (char offset).
     pub cursor_position: usize,
-    /// Calculated input width
     pub width: f32,
-    /// Calculated input height
     pub height: f32,
+}
+
+impl PopupData for RenamePopupData {
+    fn editor(&self) -> Entity {
+        self.editor
+    }
 }
 
 /// Semantic data for a single inlay hint.
 ///
-/// Carries *what* to render (line + character + label + kind), not
-/// *where*. Renderers compose the world position from these fields
-/// plus the editor's `RowMetrics`.
+/// `character` stays in the LSP server's negotiated position encoding and is
+/// decoded against `LspServerCapabilities::position_encoding()` during splice.
 #[derive(Component, Clone, Debug)]
 pub struct InlayHintData {
-    /// Hint label text.
+    pub editor: Entity,
     pub label: String,
-    /// Hint kind for coloring.
     pub kind: InlayHintKind,
     /// 0-indexed buffer line.
     pub line: u32,
-    /// 0-indexed character column (UTF-16 code units, per LSP).
+    /// 0-indexed column in the server's negotiated position encoding.
     pub character: u32,
 }
 
-/// Kind of inlay hint (for styling)
+/// Kind of inlay hint (for styling).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlayHintKind {
-    /// Type annotation hint
     Type,
-    /// Parameter name hint
     Parameter,
-    /// Other/unknown hint
     Other,
 }
 
-/// Semantic data for a single document highlight.
-///
-/// Carries *what* to highlight (line + character range + read/write
-/// kind), not *where* to draw it on the screen. Renderers compose the
-/// world position from these fields plus the editor's
-/// `RowMetrics` — that way the highlight stays anchored correctly as
-/// the user scrolls, resizes, or zooms, without `sync_document_highlights`
-/// re-running on every viewport change.
+/// Semantic data for a single document highlight in UTF-8 line byte coordinates.
 #[derive(Component, Clone, Debug)]
 pub struct DocumentHighlightData {
+    pub editor: Entity,
     /// 0-indexed buffer line.
     pub line: u32,
-    /// 0-indexed start column in characters (UTF-16 code units, per
-    /// LSP).
-    pub start_character: u32,
-    /// 0-indexed end column in characters (exclusive). May span past
-    /// the end of the line; renderers should clamp.
-    pub end_character: u32,
-    /// `true` for write references (assignment / definition site),
-    /// `false` for read references. Renderers typically distinguish
-    /// these with different background colors.
+    /// 0-indexed start byte offset within `line`.
+    pub start_byte: usize,
+    /// Exclusive end byte offset within `line`, or `None` to highlight to end-of-line.
+    pub end_byte: Option<usize>,
+    /// `true` for write references, `false` for read references.
     pub is_write: bool,
 }
 
-/// Marker for entities that are part of the LSP UI.
-/// Used for cleanup and querying all LSP UI entities.
-#[derive(Component, Clone, Copy, Debug)]
-pub struct LspUiElement;
+/// Theme colors and scale for inline LSP decorations (inlay hints and document highlights).
+#[derive(Resource, Clone, Debug)]
+pub struct InlineDecorationsTheme {
+    pub inlay_type: Color,
+    pub inlay_parameter: Color,
+    pub inlay_other: Color,
+    pub inlay_font_scale: f32,
+    pub highlight_read: Color,
+    pub highlight_write: Color,
+}
 
-/// Marker for the visual/rendered part of an LSP UI element.
-/// The data component (e.g., `CompletionPopupData`) is on the parent entity,
-/// and this marker is on the spawned visual children.
-#[derive(Component, Clone, Copy, Debug)]
-pub struct LspUiVisual;
+impl Default for InlineDecorationsTheme {
+    fn default() -> Self {
+        Self {
+            inlay_type: Color::srgba(0.5, 0.7, 0.9, 0.7),
+            inlay_parameter: Color::srgba(0.7, 0.6, 0.9, 0.7),
+            inlay_other: Color::srgba(0.6, 0.6, 0.6, 0.7),
+            inlay_font_scale: 0.85,
+            highlight_read: Color::srgba(0.5, 0.6, 0.8, 0.25),
+            highlight_write: Color::srgba(0.8, 0.5, 0.3, 0.3),
+        }
+    }
+}

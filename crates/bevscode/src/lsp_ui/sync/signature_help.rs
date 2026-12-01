@@ -2,53 +2,96 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
 use bevy_instanced_text_editor::RopeBuffer;
+use bevy_lsp::CharOffset;
 
 use crate::text_view::InstancedText;
 use crate::types::{CodeEditor, CursorState};
 
 use super::super::components::SignatureHelpPopupData;
 use super::super::state::LspSignatureHelpPopup;
-use super::{buffer_position, despawn_all, upsert_popup};
+use super::{
+    buffer_position, despawn_popups_except, despawn_popups_for_editor, has_popup_for_editor,
+    upsert_popup,
+};
 
 type SignatureHelpSyncQuery<'w, 's> = Query<
     'w,
     's,
     (
         Entity,
-        &'static LspSignatureHelpPopup,
-        &'static CursorState,
-        &'static InstancedText<RopeBuffer>,
-        &'static TextFont,
-        &'static MonoCellWidth,
+        Ref<'static, LspSignatureHelpPopup>,
+        Ref<'static, CursorState>,
+        Ref<'static, InstancedText<RopeBuffer>>,
+        Ref<'static, TextFont>,
+        Ref<'static, MonoCellWidth>,
     ),
     With<CodeEditor>,
 >;
 
-/// Sync signature help state to marker entity
+/// Convert UTF-16 code-unit offsets `[start_u16, end_u16]` into valid UTF-8
+/// byte indices within `label`, returning `None` if reversed or out of bounds.
+fn utf16_range_to_utf8_bytes(label: &str, start_u16: u32, end_u16: u32) -> Option<(usize, usize)> {
+    if start_u16 >= end_u16 {
+        return None;
+    }
+    let mut u16_pos = 0u32;
+    let mut start_byte = None;
+    let mut end_byte = None;
+
+    for (byte_idx, ch) in label.char_indices() {
+        if u16_pos == start_u16 && start_byte.is_none() {
+            start_byte = Some(byte_idx);
+        }
+        if u16_pos == end_u16 && end_byte.is_none() {
+            end_byte = Some(byte_idx);
+            break;
+        }
+        u16_pos = u16_pos.saturating_add(ch.len_utf16() as u32);
+    }
+    if end_byte.is_none() && u16_pos == end_u16 {
+        end_byte = Some(label.len());
+    }
+
+    match (start_byte, end_byte) {
+        (Some(s), Some(e)) if s < e => Some((s, e)),
+        _ => None,
+    }
+}
+
+/// Sync signature help state to semantic popup data.
 pub fn sync_signature_help_popup(
     mut commands: Commands,
     query: SignatureHelpSyncQuery,
-    existing: Query<Entity, With<SignatureHelpPopupData>>,
+    existing: Query<(Entity, &SignatureHelpPopupData)>,
     input_focus: Res<InputFocus>,
 ) {
-    let Some(focused) = input_focus.get() else {
+    let focused = input_focus.get();
+    despawn_popups_except(&mut commands, &existing, focused);
+
+    let Some(focused) = focused else {
         return;
     };
     let Ok((editor, sig_state, cursor_state, buffer, font, mono)) = query.get(focused) else {
         return;
     };
 
-    if !sig_state.visible || sig_state.signatures.is_empty() {
-        despawn_all(&mut commands, existing.iter());
-        return;
-    }
-
     let Some(signature) = sig_state.current_signature() else {
-        despawn_all(&mut commands, existing.iter());
+        despawn_popups_for_editor(&mut commands, &existing, editor);
         return;
     };
 
-    let (line, character) = buffer_position(buffer, cursor_state.cursor_pos);
+    let already_exists = has_popup_for_editor(&existing, editor);
+    if already_exists
+        && !sig_state.is_changed()
+        && !cursor_state.is_changed()
+        && !buffer.is_changed()
+        && !font.is_changed()
+        && !mono.is_changed()
+    {
+        return;
+    }
+
+    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.cursor_pos));
 
     let font_size = bevy_instanced_text::font_size_px(font.font_size) * 0.9;
     let padding = 8.0;
@@ -66,7 +109,7 @@ pub fn sync_signature_help_popup(
                 .iter()
                 .filter_map(|p| match &p.label {
                     lsp_types::ParameterLabel::LabelOffsets(offsets) => {
-                        Some((offsets[0] as usize, offsets[1] as usize))
+                        utf16_range_to_utf8_bytes(sig_label, offsets[0], offsets[1])
                     }
                     lsp_types::ParameterLabel::Simple(s) => sig_label
                         .find(s.as_str())
@@ -90,4 +133,26 @@ pub fn sync_signature_help_popup(
     };
 
     upsert_popup(&mut commands, &existing, popup_data, "SignatureHelpPopup");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::utf16_range_to_utf8_bytes;
+
+    #[test]
+    fn utf16_label_offsets_convert_to_utf8_byte_slices() {
+        // '😀' is 2 UTF-16 code units and 4 UTF-8 bytes.
+        let label = "fn f(a: 😀, b: u32)";
+        // Parameter 2 ("b: u32") starts after "fn f(a: 😀, " -> UTF-16 offset 12, len 6.
+        let (s, e) = utf16_range_to_utf8_bytes(label, 12, 18).expect("valid utf16 range");
+        assert_eq!(&label[s..e], "b: u32");
+    }
+
+    #[test]
+    fn utf16_label_offsets_reject_reversed_or_oob() {
+        let label = "fn f(x: i32)";
+        assert!(utf16_range_to_utf8_bytes(label, 5, 5).is_none());
+        assert!(utf16_range_to_utf8_bytes(label, 8, 3).is_none());
+        assert!(utf16_range_to_utf8_bytes(label, 0, 99).is_none());
+    }
 }

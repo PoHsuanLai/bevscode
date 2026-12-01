@@ -3,21 +3,23 @@
 use bevy_ecs::prelude::*;
 use lsp_types::{TextDocumentContentChangeEvent, Url};
 
+use crate::types::{LspDocumentVersion, LspLanguageId};
+
 /// One open LSP document. [`crate::LspPlugin`] auto-sends
 /// `textDocument/didChange` on mutation via Bevy change detection.
 #[derive(Component, Debug, Clone)]
 pub struct LspDocument {
     pub uri: Url,
-    pub language_id: String,
-    version: i32,
+    pub language_id: LspLanguageId,
+    version: LspDocumentVersion,
     pub(crate) pending_changes: Vec<TextDocumentContentChangeEvent>,
 }
 
 impl LspDocument {
-    pub fn new(uri: Url, language_id: impl Into<String>) -> Self {
+    pub fn new(uri: Url, language_id: impl Into<LspLanguageId>) -> Self {
         Self {
             uri,
-            version: 1,
+            version: LspDocumentVersion::INITIAL,
             language_id: language_id.into(),
             pending_changes: Vec::new(),
         }
@@ -36,15 +38,17 @@ impl LspDocument {
         });
     }
 
-    pub fn version(&self) -> i32 {
+    pub fn version(&self) -> LspDocumentVersion {
         self.version
     }
 
-    pub(crate) fn take_changes(&mut self) -> Option<(i32, Vec<TextDocumentContentChangeEvent>)> {
+    pub(crate) fn take_changes(
+        &mut self,
+    ) -> Option<(LspDocumentVersion, Vec<TextDocumentContentChangeEvent>)> {
         if self.pending_changes.is_empty() {
             return None;
         }
-        self.version += 1;
-        Some((self.version, std::mem::take(&mut self.pending_changes)))
+        let next_version = self.version.advance();
+        Some((next_version, std::mem::take(&mut self.pending_changes)))
     }
 }

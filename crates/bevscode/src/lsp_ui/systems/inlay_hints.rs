@@ -1,24 +1,27 @@
 //! Inlay hints: drain responses and request hints for the visible range.
 
+use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
+use bevy::ui::{ComputedNode, ScrollPosition};
+use bevy_instanced_text::MonoCellWidth;
 use bevy_instanced_text_editor::RopeBuffer;
 use lsp_types::*;
 
 use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
-use bevy::input_focus::InputFocus;
-use bevy::ui::{ComputedNode, ScrollPosition};
-use bevy_instanced_text::MonoCellWidth;
 
 use super::super::state::LspInlayHints;
-use bevy_lsp::{LspDocument, LspInlayHintsResponse, LspMessage, LspRequest, ServerCapabilities};
+use bevy_lsp::{
+    LspDocument, LspDocumentOf, LspInlayHintsResponse, LspOutbound, LspRequest, LspRequestId,
+    LspServerCapabilities,
+};
 
 type RequestInlayHintsQuery<'w, 's> = Query<
     'w,
     's,
     (
         Entity,
-        &'static ServerCapabilities,
+        &'static LspServerCapabilities,
         Ref<'static, InstancedText<RopeBuffer>>,
         Ref<'static, ScrollPosition>,
         Ref<'static, ComputedNode>,
@@ -28,7 +31,7 @@ type RequestInlayHintsQuery<'w, 's> = Query<
         &'static bevy::text::LineHeight,
         &'static MonoCellWidth,
         Option<&'static crate::settings::Suggest>,
-        Option<&'static bevy_lsp::LspServiceRef>,
+        Option<&'static LspDocumentOf>,
     ),
     With<CodeEditor>,
 >;
@@ -42,12 +45,11 @@ pub fn on_lsp_inlay_hints(
         return;
     };
     #[cfg(debug_assertions)]
-    debug!("[LSP] InlayHints: {} hint(s)", ev.hints.len());
-    hint_state.hints = ev.hints.clone();
-    hint_state.needs_refresh = false;
+    debug!("[LSP] InlayHints(id={}): {} hint(s)", ev.id, ev.hints.len());
+    hint_state.finish_request(ev.id, ev.hints.clone());
 }
 
-/// System to request inlay hints for visible range
+/// Request inlay hints for the visible viewport range of the focused editor.
 pub fn request_inlay_hints(
     mut query: RequestInlayHintsQuery,
     mut lsp_requests: MessageWriter<LspRequest>,
@@ -69,7 +71,7 @@ pub fn request_inlay_hints(
         lh,
         _mono,
         suggest,
-        service_ref,
+        document_of,
     )) = query.get_mut(focused)
     else {
         return;
@@ -96,13 +98,6 @@ pub fn request_inlay_hints(
         return;
     }
 
-    // The buffer changing invalidates the cache by line number: the line
-    // that *was* `let mut app = App::new()` (with an `app:` parameter hint)
-    // might now be `let zzz = 1`, but the cached `cached_range` still
-    // covers the same line indices, so without this the stale hints would
-    // stick to the new content until the user scrolled. Clearing here
-    // also drops the visible labels immediately while the new request is
-    // in flight, instead of leaving wrong text on-screen for a round trip.
     if buffer.is_changed() {
         hint_state.invalidate();
     }
@@ -111,7 +106,6 @@ pub fn request_inlay_hints(
         return;
     };
 
-    // Calculate visible range with some buffer
     let inv = computed.inverse_scale_factor();
     let viewport_height = computed.size().y * inv;
     let visible_start_line = (scroll.y / line_height) as u32;
@@ -129,21 +123,19 @@ pub fn request_inlay_hints(
         },
     };
 
-    // Check if range is already cached
-    if hint_state.is_range_cached(&range) && !hint_state.needs_refresh {
+    if hint_state.covers_range(&range) && !hint_state.needs_refresh {
         return;
     }
 
+    let id = LspRequestId::next();
+    hint_state.mark_in_flight(range, id);
     lsp_requests.write(LspRequest::routed(
         entity,
-        service_ref,
-        LspMessage::InlayHint {
+        document_of,
+        LspOutbound::InlayHint {
             uri: lsp_document.uri.clone(),
             range,
-            id: crate::lsp_ui::session::next_lsp_request_id(),
+            id,
         },
     ));
-
-    hint_state.cached_range = Some(range);
-    hint_state.needs_refresh = false;
 }

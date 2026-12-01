@@ -61,7 +61,7 @@ LSP_CMD=pyright-langserver LSP_ARGS="--stdio" npm start
 
 `LspClient::start_with(WebSocketTransport::new(url))` is the only
 target-specific call. Everything above the transport
-(`LspMessage::Initialize`, the response router, the per-document state)
+(`LspOutbound::Initialize`, the response router, the per-document state)
 is identical to the native `editor_lsp` example.
 
 The transport adapter lives in

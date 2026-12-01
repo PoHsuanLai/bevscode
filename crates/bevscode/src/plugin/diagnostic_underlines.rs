@@ -1,6 +1,6 @@
 //! Wavy / squiggle underlines for LSP diagnostics.
 //!
-//! Consumes `DiagnosticMarker` entities spawned by `on_lsp_diagnostics` and
+//! Consumes `DiagnosticMarker` entities spawned by `handle_lsp_diagnostics` and
 //! produces a per-editor [`DiagnosticUnderlineRects`] Vec which the central
 //! `merge_overlay_components` system folds into `TextOverlays`. Tinted by
 //! [`DiagnosticColors`].
@@ -28,6 +28,7 @@ type DiagnosticUnderlinesQuery<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         EditorRenderView,
         Option<&'static TextBounds>,
         &'static DiagnosticColors,
@@ -61,7 +62,7 @@ pub(crate) fn update_diagnostic_underlines(
     mut editors: DiagnosticUnderlinesQuery,
 ) {
     let tokens = tokens.map(|t| t.clone()).unwrap_or_default();
-    for (rv, bounds, colors, render, misc, mut out_rects) in editors.iter_mut() {
+    for (editor_entity, rv, bounds, colors, render, misc, mut out_rects) in editors.iter_mut() {
         let render_decorations = match render.render_validation_decorations {
             RenderValidationDecorations::Off => false,
             RenderValidationDecorations::On => true,
@@ -94,7 +95,10 @@ pub(crate) fn update_diagnostic_underlines(
         let mut new_rects: Vec<RectOverlay> = Vec::new();
 
         for d in diagnostics.iter() {
-            let buffer_line = d.line;
+            if d.editor != editor_entity {
+                continue;
+            }
+            let buffer_line = d.range.start.line as usize;
             if buffer_line < visible.start || buffer_line >= visible.end {
                 continue;
             }

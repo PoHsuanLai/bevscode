@@ -1,23 +1,25 @@
-//! Entity relationships and request-origin routing for shared `LspClient` entities.
+//! Entity relationships and request-origin routing for shared [`crate::LspClient`] entities.
 
 use std::collections::{HashMap, HashSet};
 
 use bevy_ecs::prelude::*;
 
+use crate::types::LspRequestId;
+
 /// Relationship pointing a document/editor entity at the entity carrying its
 /// [`crate::LspClient`].
 ///
 /// Bevy automatically maintains the inverse [`LspAttachedDocuments`]
-/// component on the service entity. When absent, [`crate::LspPlugin`] falls
+/// component on the client entity. When absent, [`crate::LspPlugin`] falls
 /// back to assuming the [`crate::LspClient`] lives on the same entity.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[relationship(relationship_target = LspAttachedDocuments)]
-pub struct LspServiceRef(pub Entity);
+pub struct LspDocumentOf(pub Entity);
 
-/// Automatically maintained list of document/editor entities pointing to a
-/// [`crate::LspClient`] service entity via [`LspServiceRef`].
+/// Automatically maintained list of document/editor entities attached to a
+/// [`crate::LspClient`] entity via [`LspDocumentOf`].
 #[derive(Component, Debug, Default)]
-#[relationship_target(relationship = LspServiceRef)]
+#[relationship_target(relationship = LspDocumentOf)]
 pub struct LspAttachedDocuments(Vec<Entity>);
 
 impl LspAttachedDocuments {
@@ -38,48 +40,51 @@ impl LspAttachedDocuments {
 /// late responses for cancelled request IDs.
 ///
 /// Automatically required by [`crate::LspClient`]. When multiple entities
-/// share one `LspClient` (linked via [`LspServiceRef`]), [`crate::LspPlugin`]:
+/// share one `LspClient` (linked via [`LspDocumentOf`]), [`crate::LspPlugin`]:
 ///
 /// - Records `(request_id → origin)` when dispatching requests that carry an
 ///   [`LspRequest::origin`](crate::LspRequest::origin).
 /// - Resolves the origin in [`LspSystems::DrainResponses`](crate::LspSystems::DrainResponses)
 ///   so ID-bearing response `EntityEvent`s target the originating entity.
-const MAX_CANCEL_TOMBSTONES: usize = 1024;
-
 #[derive(Component, Default, Debug)]
 pub struct LspRequestOrigins {
-    pending: HashMap<u64, Entity>,
-    cancelled: HashSet<u64>,
+    pending: HashMap<LspRequestId, Entity>,
+    /// Cancelled IDs kept across two `DrainResponses` cycles to catch responses
+    /// sent concurrently right before local future cancellation, without leaking.
+    cancelled_current: HashSet<LspRequestId>,
+    cancelled_previous: HashSet<LspRequestId>,
 }
 
 impl LspRequestOrigins {
-    pub fn track(&mut self, request_id: u64, origin: Entity) {
-        self.cancelled.remove(&request_id);
+    pub fn track(&mut self, request_id: LspRequestId, origin: Entity) {
+        self.cancelled_current.remove(&request_id);
+        self.cancelled_previous.remove(&request_id);
         self.pending.insert(request_id, origin);
     }
 
-    pub fn resolve(&mut self, request_id: u64) -> Option<Entity> {
+    pub fn resolve(&mut self, request_id: LspRequestId) -> Option<Entity> {
         self.pending.remove(&request_id)
     }
 
-    pub fn cancel(&mut self, request_id: u64) {
+    pub fn cancel(&mut self, request_id: LspRequestId) {
         self.pending.remove(&request_id);
-        // Aborted requests never reply, so their tombstones are never consumed;
-        // cap the set so cancel-per-keystroke can't grow it without bound.
-        if self.cancelled.len() >= MAX_CANCEL_TOMBSTONES {
-            self.cancelled.clear();
-        }
-        self.cancelled.insert(request_id);
+        self.cancelled_current.insert(request_id);
     }
 
     /// Returns `true` (and consumes the tombstone) if `request_id` was cancelled
     /// while its reply was already in flight.
-    pub fn take_cancelled(&mut self, request_id: u64) -> bool {
-        self.cancelled.remove(&request_id)
+    pub fn take_cancelled(&mut self, request_id: LspRequestId) -> bool {
+        self.cancelled_current.remove(&request_id) || self.cancelled_previous.remove(&request_id)
+    }
+
+    /// Rotates cancelled tombstones after draining buffered transport responses.
+    pub(crate) fn finish_drain_cycle(&mut self) {
+        self.cancelled_previous = std::mem::take(&mut self.cancelled_current);
     }
 
     pub fn clear(&mut self) {
         self.pending.clear();
-        self.cancelled.clear();
+        self.cancelled_current.clear();
+        self.cancelled_previous.clear();
     }
 }

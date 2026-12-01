@@ -2,8 +2,8 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 use bevy_lsp::{
-    rope_char_to_lsp_position, LspDocument, LspMessage, LspRequest, LspServiceRef,
-    ServerCapabilities,
+    rope_char_to_lsp_position, CharOffset, LspDocument, LspDocumentOf, LspOutbound, LspRequest,
+    LspServerCapabilities,
 };
 
 use crate::settings::{LspConfig, Suggest};
@@ -24,7 +24,7 @@ type DebounceRequestQuery<'w, 's> = Query<
     (
         &'static InstancedText<RopeBuffer>,
         Option<&'static LspDocument>,
-        &'static ServerCapabilities,
+        &'static LspServerCapabilities,
         &'static mut LspDebounceTimers,
         &'static LspConfig,
     ),
@@ -38,10 +38,10 @@ type RenameRequestQuery<'w, 's> = Query<
         Entity,
         &'static InstancedText<RopeBuffer>,
         Option<&'static LspDocument>,
-        &'static ServerCapabilities,
+        &'static LspServerCapabilities,
         &'static mut LspRenamePopup,
         &'static mut RenameLifecycle,
-        Option<&'static LspServiceRef>,
+        Option<&'static LspDocumentOf>,
     ),
     With<CodeEditor>,
 >;
@@ -53,11 +53,11 @@ type SignatureHelpRequestQuery<'w, 's> = Query<
         Entity,
         &'static InstancedText<RopeBuffer>,
         Option<&'static LspDocument>,
-        &'static ServerCapabilities,
+        &'static LspServerCapabilities,
         &'static mut LspSignatureHelpPopup,
         &'static mut SignatureLifecycle,
         Option<&'static Suggest>,
-        Option<&'static LspServiceRef>,
+        Option<&'static LspDocumentOf>,
     ),
     With<CodeEditor>,
 >;
@@ -70,7 +70,7 @@ type DebounceTickQuery<'w, 's> = Query<
         &'static mut LspDebounceTimers,
         &'static mut CompletionLifecycle,
         &'static mut HoverLifecycle,
-        Option<&'static LspServiceRef>,
+        Option<&'static LspDocumentOf>,
     ),
     With<CodeEditor>,
 >;
@@ -91,16 +91,17 @@ pub fn listen_completion_requests(
     };
     let enc = caps.position_encoding();
     for event in events.read() {
-        debounce.pending_completion = Some(PendingLspRequest {
-            uri: lsp_document.uri.clone(),
-            position: rope_char_to_lsp_position(buffer.rope(), event.cursor_char, enc),
-        });
-        debounce
-            .completion_timer
-            .set_duration(std::time::Duration::from_millis(
-                settings.completion.delay_ms,
-            ));
-        debounce.completion_timer.reset();
+        debounce.arm_completion(
+            settings.completion.delay_ms,
+            PendingLspRequest {
+                uri: lsp_document.uri.clone(),
+                position: rope_char_to_lsp_position(
+                    buffer.rope(),
+                    CharOffset(event.cursor_char),
+                    enc,
+                ),
+            },
+        );
     }
 }
 
@@ -120,14 +121,17 @@ pub fn listen_hover_requests(
     };
     let enc = caps.position_encoding();
     for event in events.read() {
-        debounce.pending_hover = Some(PendingLspRequest {
-            uri: lsp_document.uri.clone(),
-            position: rope_char_to_lsp_position(buffer.rope(), event.cursor_char, enc),
-        });
-        debounce
-            .hover_timer
-            .set_duration(std::time::Duration::from_millis(settings.hover.delay_ms));
-        debounce.hover_timer.reset();
+        debounce.arm_hover(
+            settings.hover.delay_ms,
+            PendingLspRequest {
+                uri: lsp_document.uri.clone(),
+                position: rope_char_to_lsp_position(
+                    buffer.rope(),
+                    CharOffset(event.cursor_char),
+                    enc,
+                ),
+            },
+        );
     }
 }
 
@@ -140,15 +144,8 @@ pub fn listen_rename_requests(
     let Some(focused) = input_focus.get() else {
         return;
     };
-    let Ok((
-        entity,
-        buffer,
-        lsp_document,
-        caps,
-        mut rename_state,
-        mut rename_lifecycle,
-        service_ref,
-    )) = query.get_mut(focused)
+    let Ok((entity, buffer, lsp_document, caps, mut rename_state, mut rename_lifecycle, doc_of)) =
+        query.get_mut(focused)
     else {
         return;
     };
@@ -157,13 +154,13 @@ pub fn listen_rename_requests(
     };
     let enc = caps.position_encoding();
     for event in events.read() {
-        let position = rope_char_to_lsp_position(buffer.rope(), event.cursor_char, enc);
+        let position = rope_char_to_lsp_position(buffer.rope(), CharOffset(event.cursor_char), enc);
         rename_state.start_prepare(position);
         let id = rename_lifecycle.new_request();
         lsp_requests.write(LspRequest::routed(
             entity,
-            service_ref,
-            LspMessage::PrepareRename {
+            doc_of,
+            LspOutbound::PrepareRename {
                 uri: lsp_document.uri.clone(),
                 position,
                 id,
@@ -189,7 +186,7 @@ pub fn listen_signature_help_requests(
         mut signature_state,
         mut signature_lifecycle,
         suggest,
-        service_ref,
+        doc_of,
     )) = query.get_mut(focused)
     else {
         return;
@@ -208,45 +205,39 @@ pub fn listen_signature_help_requests(
         let id = signature_lifecycle.new_request();
         lsp_requests.write(LspRequest::routed(
             entity,
-            service_ref,
-            LspMessage::SignatureHelp {
+            doc_of,
+            LspOutbound::SignatureHelp {
                 uri: lsp_document.uri.clone(),
-                position: rope_char_to_lsp_position(buffer.rope(), event.cursor_char, enc),
+                position: rope_char_to_lsp_position(
+                    buffer.rope(),
+                    CharOffset(event.cursor_char),
+                    enc,
+                ),
                 id,
             },
         ));
     }
 }
 
-/// Tick the [`LspDebounceTimers`] (completion + hover) and fire the
-/// pending LSP requests when they expire. Document highlights and code
-/// actions tick their own component-local timers — see
-/// [`super::super::systems::request_document_highlights`] and the popup-side
-/// arming in `LspCodeActionsPopup`.
+/// Tick armed [`LspDebounceTimers`] across all editors and fire expired requests.
 pub fn tick_lsp_debounce_timers(
     time: Res<Time>,
     mut query: DebounceTickQuery,
     mut lsp_requests: MessageWriter<LspRequest>,
-    input_focus: Res<InputFocus>,
 ) {
-    let Some(focused) = input_focus.get() else {
-        return;
-    };
-    let Ok((entity, mut debounce, mut completion_lifecycle, mut hover_lifecycle, service_ref)) =
-        query.get_mut(focused)
-    else {
-        return;
-    };
-
-    if debounce.pending_completion.is_some() {
-        debounce.completion_timer.tick(time.delta());
-        if debounce.completion_timer.just_finished() {
-            if let Some(req) = debounce.pending_completion.take() {
+    let dt = time.delta();
+    for (entity, mut debounce, mut completion_lifecycle, mut hover_lifecycle, doc_of) in
+        &mut query
+    {
+        if let Some(debounced) = debounce.completion.as_mut() {
+            debounced.timer.tick(dt);
+            if debounced.timer.is_finished() {
+                let req = debounce.completion.take().expect("just ticked").request;
                 let id = completion_lifecycle.new_request();
                 lsp_requests.write(LspRequest::routed(
                     entity,
-                    service_ref,
-                    LspMessage::Completion {
+                    doc_of,
+                    LspOutbound::Completion {
                         uri: req.uri,
                         position: req.position,
                         id,
@@ -254,17 +245,16 @@ pub fn tick_lsp_debounce_timers(
                 ));
             }
         }
-    }
 
-    if debounce.pending_hover.is_some() {
-        debounce.hover_timer.tick(time.delta());
-        if debounce.hover_timer.just_finished() {
-            if let Some(req) = debounce.pending_hover.take() {
+        if let Some(debounced) = debounce.hover.as_mut() {
+            debounced.timer.tick(dt);
+            if debounced.timer.is_finished() {
+                let req = debounce.hover.take().expect("just ticked").request;
                 let id = hover_lifecycle.new_request();
                 lsp_requests.write(LspRequest::routed(
                     entity,
-                    service_ref,
-                    LspMessage::Hover {
+                    doc_of,
+                    LspOutbound::Hover {
                         uri: req.uri,
                         position: req.position,
                         id,

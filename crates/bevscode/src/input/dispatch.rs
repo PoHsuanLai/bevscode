@@ -505,7 +505,7 @@ pub fn execute_editor_action(
     // leafwing's.
     #[cfg(feature = "lsp")]
     if let Ok((_, _, _, Some(rename_state), _, _)) = lsp_query.get(focused) {
-        if rename_state.visible {
+        if rename_state.is_visible() {
             return;
         }
     }
@@ -581,8 +581,11 @@ pub fn execute_editor_action(
 
     #[cfg(feature = "lsp")]
     {
-        pending.was_delete_backward = matches!(action, EditorAction::DeleteBackward);
-        pending.action_fired = true;
+        *pending = if matches!(action, EditorAction::DeleteBackward) {
+            PendingActionFollowup::DeleteBackward
+        } else {
+            PendingActionFollowup::Action
+        };
     }
 
     if matches!(action, EditorAction::InsertNewline) {

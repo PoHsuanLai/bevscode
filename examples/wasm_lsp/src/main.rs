@@ -13,7 +13,7 @@ fn main() {
     use bevscode::lsp_ui::attach_lsp;
     use bevscode::prelude::*;
     use bevy::prelude::*;
-    use bevy_lsp::{LspClient, LspMessage, LspRequest, WebSocketTransport};
+    use bevy_lsp::{LspClient, LspOutbound, LspRequest, WebSocketTransport};
 
     console_error_panic_hook::set_once();
 
@@ -97,14 +97,13 @@ fn main() {
         let root_uri = lsp_types::Url::parse("file:///workspace/")
             .expect("Failed to parse workspace root URI");
 
-        lsp_requests.write(LspRequest {
-            entity: service,
-            origin: None,
-            msg: LspMessage::Initialize {
+        lsp_requests.write(LspRequest::direct(
+            service,
+            LspOutbound::Initialize {
                 root_uri,
                 capabilities: Box::new(lsp_types::ClientCapabilities::default()),
             },
-        });
+        ));
         attach_lsp(
             &mut commands,
             &mut lsp_requests,

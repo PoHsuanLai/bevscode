@@ -1,19 +1,20 @@
-//! Server lifecycle: initialize, init-failed, request-failed, shutdown-ack, and crash handling.
+//! Server lifecycle: initialize, init-failed, request-failed, shutdown, and crash handling.
 
 use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 
 use crate::types::CodeEditor;
 
-use super::super::completion::LspCompletionPopup;
+use super::super::completion::{CompletionResolveState, LspCompletionPopup};
 use super::super::state::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, LspCodeActionsPopup,
     LspDebounceTimers, LspDocumentHighlights, LspHoverPopup, LspInlayHints, LspRenamePopup,
     LspSignatureHelpPopup, RenameLifecycle, SignatureLifecycle,
 };
+use super::diagnostics::DiagnosticMarker;
 use bevy_lsp::{
-    LspAttachedDocuments, LspRequestFailed, LspServerCrashed, LspServerInitFailed,
-    LspServerInitialized, LspShutdownAck,
+    LspAttachedDocuments, LspMethod, LspRequestFailed, LspServerCrashed, LspServerInitFailed,
+    LspServerInitialized, LspServerShutdown,
 };
 
 #[derive(QueryData)]
@@ -38,6 +39,9 @@ pub struct CrashedServerRow {
 #[query_data(mutable)]
 pub struct FailedRequestRow {
     completion_state: &'static mut LspCompletionPopup,
+    hover_state: &'static mut LspHoverPopup,
+    signature_state: &'static mut LspSignatureHelpPopup,
+    action_state: &'static mut LspCodeActionsPopup,
     highlight_state: &'static mut LspDocumentHighlights,
     inlay_hints: &'static mut LspInlayHints,
     rename_state: &'static mut LspRenamePopup,
@@ -49,7 +53,7 @@ pub struct FailedRequestRow {
 }
 
 /// Logs when the language server finishes `initialize`. Service-to-editor
-/// [`bevy_lsp::ServerCapabilities`] synchronization runs via
+/// [`bevy_lsp::LspServerCapabilities`] synchronization runs via
 /// `sync_capabilities_from_service`.
 pub fn on_lsp_initialized(trigger: On<LspServerInitialized>) {
     let ev = trigger.event();
@@ -61,7 +65,7 @@ pub fn on_lsp_init_failed(trigger: On<LspServerInitFailed>) {
     let ev = trigger.event();
     warn!(
         "[LSP] Server initialization failed for {}: {}",
-        ev.entity, ev.message
+        ev.entity, ev.error
     );
 }
 
@@ -72,60 +76,77 @@ pub fn on_lsp_request_failed(
     let ev = trigger.event();
     debug!(
         "[LSP] Request {} (id={}) failed on {}: {}",
-        ev.method, ev.id, ev.entity, ev.message
+        ev.method, ev.id, ev.entity, ev.error
     );
     let Ok(mut row) = query.get_mut(ev.entity) else {
         return;
     };
     match ev.method {
-        "textDocument/documentHighlight" => {
-            row.highlight_state.in_flight_position = None;
-        }
-        "textDocument/inlayHint" => {
-            row.inlay_hints.cached_range = None;
-            row.inlay_hints.needs_refresh = true;
-        }
-        "completionItem/resolve" => {
-            if row
-                .completion_state
-                .pending_resolve
-                .as_ref()
-                .is_some_and(|(_, pending_id)| *pending_id == ev.id)
-            {
-                row.completion_state.pending_resolve = None;
+        LspMethod::DocumentHighlight => {
+            if matches!(
+                *row.highlight_state,
+                LspDocumentHighlights::InFlight { request_id, .. } if request_id == ev.id
+            ) {
+                row.highlight_state.reset();
             }
         }
-        "textDocument/completion" => row.completion_lifecycle.fail_request(ev.id),
-        "textDocument/hover" => row.hover_lifecycle.fail_request(ev.id),
-        "textDocument/signatureHelp" => row.signature_lifecycle.fail_request(ev.id),
-        "textDocument/codeAction" => row.actions_lifecycle.fail_request(ev.id),
-        "textDocument/prepareRename" | "textDocument/rename" => {
-            // Rename is a single-flight modal flow whose ids come from several allocators,
-            // so any failure closes it rather than relying on an id match.
-            row.rename_lifecycle.dismiss();
-            row.rename_state.reset();
+        LspMethod::InlayHint => {
+            row.inlay_hints.fail_request(ev.id);
+        }
+        LspMethod::ResolveCompletionItem => {
+            if matches!(
+                &row.completion_state.resolve_state,
+                CompletionResolveState::InFlight { request_id, .. } if *request_id == ev.id
+            ) {
+                row.completion_state.resolve_state = CompletionResolveState::Idle;
+            }
+        }
+        LspMethod::Completion if row.completion_lifecycle.fail_request(ev.id) => {
+            row.completion_state.dismiss();
+        }
+        LspMethod::Hover if row.hover_lifecycle.fail_request(ev.id) => {
+            row.hover_state.dismiss();
+        }
+        LspMethod::SignatureHelp if row.signature_lifecycle.fail_request(ev.id) => {
+            row.signature_state.dismiss();
+        }
+        LspMethod::CodeAction if row.actions_lifecycle.fail_request(ev.id) => {
+            row.action_state.dismiss();
+        }
+        LspMethod::PrepareRename | LspMethod::Rename if row.rename_lifecycle.fail_request(ev.id) => {
+            row.rename_state.fail(ev.error.to_string());
         }
         _ => {}
     }
 }
 
-pub fn on_lsp_shutdown_ack(_trigger: On<LspShutdownAck>) {
-    debug!("[LSP] ShutdownAck received");
+pub fn on_lsp_server_shutdown(_trigger: On<LspServerShutdown>) {
+    debug!("[LSP] Server shutdown acknowledged");
 }
 
 pub fn on_lsp_server_crashed(
     trigger: On<LspServerCrashed>,
+    mut commands: Commands,
     attached_query: Query<&LspAttachedDocuments>,
+    diagnostics_q: Query<(Entity, &DiagnosticMarker)>,
     mut query: Query<CrashedServerRow, With<CodeEditor>>,
 ) {
     let ev = trigger.event();
-    warn!("[LSP] server reported crashed / channel closed");
+    warn!("[LSP] server crashed on {}: {}", ev.entity, ev.reason);
 
     let mut targets = Vec::new();
     if let Ok(attached) = attached_query.get(ev.entity) {
         targets.extend(attached.iter());
     }
     targets.push(ev.entity);
+
+    for (marker_entity, marker) in diagnostics_q.iter() {
+        if targets.contains(&marker.editor) {
+            commands
+                .entity(marker_entity)
+                .queue_silenced(bevy::ecs::system::entity_command::despawn());
+        }
+    }
 
     for target in targets {
         let Ok(mut row) = query.get_mut(target) else {
@@ -142,9 +163,8 @@ pub fn on_lsp_server_crashed(
         row.highlight_state.reset();
         row.rename_state.dismiss();
         row.rename_lifecycle.dismiss();
-        row.inlay_hints.cached_range = None;
-        row.inlay_hints.needs_refresh = true;
-        row.debounce.pending_completion = None;
-        row.debounce.pending_hover = None;
+        row.inlay_hints.invalidate();
+        row.debounce.completion = None;
+        row.debounce.hover = None;
     }
 }

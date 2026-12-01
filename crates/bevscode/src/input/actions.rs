@@ -13,7 +13,10 @@ use crate::lsp_ui::completion::LspCompletionPopup;
 #[cfg(feature = "lsp")]
 use bevy::log::trace;
 #[cfg(feature = "lsp")]
-use bevy_lsp::{LspDocument, LspMessage, LspRequest};
+use bevy_lsp::{
+    CharOffset, LspDocument, LspDocumentOf, LspOutbound, LspRequest, LspServerCapabilities,
+    PositionEncoding,
+};
 
 pub fn insert_closing_char(cursor: &CursorState, buffer: &mut InstancedText<RopeBuffer>, c: char) {
     let cursor_pos = cursor.cursor_pos.min(buffer.len_chars());
@@ -133,7 +136,8 @@ pub fn update_completion_filter(
 #[allow(clippy::too_many_arguments)]
 pub fn request_completion(
     entity: Entity,
-    service_ref: Option<&bevy_lsp::LspServiceRef>,
+    document_of: Option<&LspDocumentOf>,
+    capabilities: Option<&LspServerCapabilities>,
     cursor: &CursorState,
     rope: &Rope,
     completion_state: &mut LspCompletionPopup,
@@ -142,8 +146,10 @@ pub fn request_completion(
     lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
     let cursor_pos = cursor.cursor_pos.min(rope.len_chars());
-    let lsp_position =
-        bevy_lsp::rope_char_to_lsp_position(rope, cursor_pos, bevy_lsp::PositionEncoding::Utf16);
+    let encoding = capabilities
+        .map(LspServerCapabilities::position_encoding)
+        .unwrap_or(PositionEncoding::Utf16);
+    let lsp_position = bevy_lsp::rope_char_to_lsp_position(rope, CharOffset(cursor_pos), encoding);
 
     if let Some(doc) = lsp_document {
         trace!(
@@ -179,8 +185,8 @@ pub fn request_completion(
             let id = completion_lifecycle.new_request();
             lsp_requests.write(LspRequest::routed(
                 entity,
-                service_ref,
-                LspMessage::Completion {
+                document_of,
+                LspOutbound::Completion {
                     uri: doc.uri.clone(),
                     position: lsp_position,
                     id,
@@ -192,7 +198,7 @@ pub fn request_completion(
         }
 
         completion_state.filter = new_query;
-        completion_state.update_word_completions(rope, cursor_pos);
+        completion_state.update_word_completions(rope, CharOffset(cursor_pos));
         completion_state.visible =
             !completion_state.word_items.is_empty() || !completion_state.items.is_empty();
     } else {
@@ -203,7 +209,7 @@ pub fn request_completion(
             completion_state.filter.clear();
         }
 
-        completion_state.update_word_completions(rope, cursor_pos);
+        completion_state.update_word_completions(rope, CharOffset(cursor_pos));
         completion_state.visible = true;
 
         trace!(

@@ -9,9 +9,10 @@ use lsp_types::*;
 
 use crate::client::{emit, spawn_request, text_pos, InflightAborts, Tx};
 use crate::messages::{
-    CodeActionOrCommand, LspCodeActionsResponse, LspCompletionResponse, LspHoverResponse,
-    LspPrepareRenameResponse, LspSignatureHelpResponse,
+    CodeActionOrCommand, HoverContent, LspCodeActionsResponse, LspCompletionResponse,
+    LspHoverResponse, LspPrepareRenameResponse, LspSignatureHelpResponse, PrepareRenameOutcome,
 };
+use crate::types::{LspMethod, LspRequestId};
 
 pub(crate) fn completion(
     server: &ServerSocket,
@@ -19,7 +20,7 @@ pub(crate) fn completion(
     aborts: &InflightAborts,
     uri: Url,
     position: Position,
-    id: u64,
+    id: LspRequestId,
 ) {
     let params = CompletionParams {
         text_document_position: text_pos(uri, position),
@@ -27,23 +28,31 @@ pub(crate) fn completion(
         partial_result_params: Default::default(),
         context: None,
     };
-    spawn_request::<Completion>(server, tx, aborts, Some(id), params, move |result, tx| {
-        let (items, is_incomplete) = match result {
-            Some(CompletionResponse::Array(items)) => (items, false),
-            Some(CompletionResponse::List(list)) => (list.items, list.is_incomplete),
-            None => (Vec::new(), false),
-        };
-        emit(
-            tx,
-            LspCompletionResponse {
-                entity: Entity::PLACEHOLDER,
-                id,
-                items,
-                is_incomplete,
-            }
-            .into(),
-        );
-    });
+    spawn_request::<Completion>(
+        server,
+        tx,
+        aborts,
+        id,
+        LspMethod::Completion,
+        params,
+        move |result, tx| {
+            let (items, is_incomplete) = match result {
+                Some(CompletionResponse::Array(items)) => (items, false),
+                Some(CompletionResponse::List(list)) => (list.items, list.is_incomplete),
+                None => (Vec::new(), false),
+            };
+            emit(
+                tx,
+                LspCompletionResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    items,
+                    is_incomplete,
+                }
+                .into(),
+            );
+        },
+    );
 }
 
 pub(crate) fn hover(
@@ -52,32 +61,39 @@ pub(crate) fn hover(
     aborts: &InflightAborts,
     uri: Url,
     position: Position,
-    id: u64,
+    id: LspRequestId,
 ) {
     let params = HoverParams {
         text_document_position_params: text_pos(uri, position),
         work_done_progress_params: Default::default(),
     };
-    spawn_request::<HoverRequest>(server, tx, aborts, Some(id), params, move |result, tx| {
-        let (content, kind, range) = match result {
-            Some(h) => {
+    spawn_request::<HoverRequest>(
+        server,
+        tx,
+        aborts,
+        id,
+        LspMethod::Hover,
+        params,
+        move |result, tx| {
+            let hover = result.map(|h| {
                 let (content, kind) = extract_hover_content(&h.contents);
-                (content, kind, h.range)
-            }
-            None => (String::new(), MarkupKind::PlainText, None),
-        };
-        emit(
-            tx,
-            LspHoverResponse {
-                entity: Entity::PLACEHOLDER,
-                id,
-                content,
-                kind,
-                range,
-            }
-            .into(),
-        );
-    });
+                HoverContent {
+                    content,
+                    kind,
+                    range: h.range,
+                }
+            });
+            emit(
+                tx,
+                LspHoverResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    hover,
+                }
+                .into(),
+            );
+        },
+    );
 }
 
 pub(crate) fn signature_help(
@@ -86,7 +102,7 @@ pub(crate) fn signature_help(
     aborts: &InflightAborts,
     uri: Url,
     position: Position,
-    id: u64,
+    id: LspRequestId,
 ) {
     let params = SignatureHelpParams {
         text_document_position_params: text_pos(uri, position),
@@ -97,7 +113,8 @@ pub(crate) fn signature_help(
         server,
         tx,
         aborts,
-        Some(id),
+        id,
+        LspMethod::SignatureHelp,
         params,
         move |result, tx| {
             let (signatures, active_signature, active_parameter) = match result {
@@ -126,7 +143,7 @@ pub(crate) fn code_action(
     uri: Url,
     range: Range,
     diagnostics: Vec<Diagnostic>,
-    id: u64,
+    id: LspRequestId,
 ) {
     let params = CodeActionParams {
         text_document: TextDocumentIdentifier { uri },
@@ -139,27 +156,35 @@ pub(crate) fn code_action(
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     };
-    spawn_request::<CodeActionRequest>(server, tx, aborts, Some(id), params, move |result, tx| {
-        let actions = result
-            .unwrap_or_default()
-            .into_iter()
-            .map(|a| match a {
-                lsp_types::CodeActionOrCommand::CodeAction(a) => {
-                    CodeActionOrCommand::Action(Box::new(a))
+    spawn_request::<CodeActionRequest>(
+        server,
+        tx,
+        aborts,
+        id,
+        LspMethod::CodeAction,
+        params,
+        move |result, tx| {
+            let actions = result
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| match a {
+                    lsp_types::CodeActionOrCommand::CodeAction(a) => {
+                        CodeActionOrCommand::Action(Box::new(a))
+                    }
+                    lsp_types::CodeActionOrCommand::Command(c) => CodeActionOrCommand::Command(c),
+                })
+                .collect();
+            emit(
+                tx,
+                LspCodeActionsResponse {
+                    entity: Entity::PLACEHOLDER,
+                    id,
+                    actions,
                 }
-                lsp_types::CodeActionOrCommand::Command(c) => CodeActionOrCommand::Command(c),
-            })
-            .collect();
-        emit(
-            tx,
-            LspCodeActionsResponse {
-                entity: Entity::PLACEHOLDER,
-                id,
-                actions,
-            }
-            .into(),
-        );
-    });
+                .into(),
+            );
+        },
+    );
 }
 
 pub(crate) fn prepare_rename(
@@ -168,30 +193,32 @@ pub(crate) fn prepare_rename(
     aborts: &InflightAborts,
     uri: Url,
     position: Position,
-    id: u64,
+    id: LspRequestId,
 ) {
     spawn_request::<PrepareRenameRequest>(
         server,
         tx,
         aborts,
-        Some(id),
+        id,
+        LspMethod::PrepareRename,
         text_pos(uri, position),
         move |result, tx| {
-            let (range, placeholder) = match result {
-                Some(PrepareRenameResponse::Range(range)) => (Some(range), None),
+            let outcome = match result {
+                Some(PrepareRenameResponse::Range(range)) => PrepareRenameOutcome::Range(range),
                 Some(PrepareRenameResponse::RangeWithPlaceholder { range, placeholder }) => {
-                    (Some(range), Some(placeholder))
+                    PrepareRenameOutcome::RangeWithPlaceholder { range, placeholder }
                 }
-                // DefaultBehavior needs identifier-at-cursor, which the protocol layer can't compute.
-                Some(PrepareRenameResponse::DefaultBehavior { .. }) | None => (None, None),
+                Some(PrepareRenameResponse::DefaultBehavior { .. }) => {
+                    PrepareRenameOutcome::DefaultBehavior
+                }
+                None => PrepareRenameOutcome::CannotRename,
             };
             emit(
                 tx,
                 LspPrepareRenameResponse {
                     entity: Entity::PLACEHOLDER,
                     id,
-                    range,
-                    placeholder,
+                    outcome,
                 }
                 .into(),
             );
