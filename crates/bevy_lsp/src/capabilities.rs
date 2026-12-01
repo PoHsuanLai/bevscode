@@ -1,5 +1,5 @@
 //! Per-entity LSP server capabilities. All `supports_*` predicates return
-//! `false` until [`LspResponse::Initialized`](crate::LspResponse::Initialized)
+//! `false` until [`LspServerInitialized`](crate::LspServerInitialized)
 //! has been observed.
 
 use bevy_ecs::prelude::*;

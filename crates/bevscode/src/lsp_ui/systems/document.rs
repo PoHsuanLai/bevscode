@@ -1,4 +1,4 @@
-//! Document sync: flush debounced `didChange` batches and clean up timeouts.
+//! Document sync: flush debounced `didChange` batches.
 
 use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
@@ -9,15 +9,8 @@ use crate::types::CodeEditor;
 use bevy::input_focus::InputFocus;
 
 use super::super::state::LspDidChangeBatcher;
-use bevy_lsp::{LspClient, LspDocument};
+use bevy_lsp::LspDocument;
 
-/// Flush the [`LspDidChangeBatcher`] when its debounce timer expires.
-///
-/// `listen_text_edit_events` queues incremental change events and arms
-/// the timer; this system ticks the timer and, on expiry, sends one
-/// `textDocument/didChange` carrying the whole batch (or a full-document
-/// sync if any queued edit lacked a pre-edit rope snapshot or
-/// `LspConfig::full_document_sync` is on).
 /// Editor state read/mutated by [`sync_lsp_document`]: the buffer to sync,
 /// the optional mutable document the change batch is pushed onto, and the
 /// mutable debounce batcher.
@@ -29,6 +22,7 @@ pub struct LspDocumentSyncRow {
     batcher: &'static mut LspDidChangeBatcher,
 }
 
+/// Flush the [`LspDidChangeBatcher`] when its debounce timer expires.
 pub fn sync_lsp_document(
     time: Res<Time>,
     mut query: Query<LspDocumentSyncRow, With<CodeEditor>>,
@@ -70,16 +64,4 @@ pub fn sync_lsp_document(
 
     batcher.force_full_doc = false;
     batcher.timer.reset();
-}
-
-/// System to clean up LSP timeout requests
-pub fn cleanup_lsp_timeouts(
-    sessions: Query<&crate::lsp_ui::session::LspSession, With<CodeEditor>>,
-    clients: Query<&LspClient>,
-) {
-    for session in sessions.iter() {
-        if let Ok(lsp_client) = clients.get(session.0) {
-            lsp_client.cleanup_timeouts();
-        }
-    }
 }

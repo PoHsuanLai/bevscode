@@ -136,6 +136,26 @@ impl FakeLanguageServer {
         }
     }
 
+    pub fn send_request<R>(
+        &self,
+        params: R::Params,
+    ) -> async_channel::Receiver<Result<R::Result, String>>
+    where
+        R: Request,
+        R::Params: Send + 'static,
+        R::Result: Send + 'static,
+    {
+        let (tx, rx) = async_channel::bounded(1);
+        let socket = self.server_socket.clone();
+        AsyncComputeTaskPool::get()
+            .spawn(async move {
+                let res = socket.request::<R>(params).await.map_err(|e| e.to_string());
+                let _ = tx.try_send(res);
+            })
+            .detach();
+        rx
+    }
+
     pub fn try_recv_notification(&self) -> Option<ReceivedNotification> {
         self.received_notifications.try_recv().ok()
     }
@@ -145,7 +165,7 @@ impl FakeLanguageServer {
     }
 
     /// Triggers the transport exit signal and drops the server driver,
-    /// causing the client to observe [`crate::LspResponse::Crashed`].
+    /// causing the client to observe [`crate::LspServerCrashed`].
     pub fn simulate_exit(&mut self) {
         if let Some(tx) = self.exit_tx.take() {
             let _ = tx.send(());

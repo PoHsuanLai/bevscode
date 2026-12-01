@@ -1,11 +1,11 @@
 [package]
 name = "bevy_lsp"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 authors = ["PoHsuanLai"]
 license = "MIT OR Apache-2.0"
 readme = "README.md"
-description = "Per-entity Language Server Protocol transport for Bevy: async-lsp over Bevy's smol-based task pool, request/response routing, server-capability querying, per-document URI/version tracking. Just the protocol — UI state (popups, completion filtering, debouncing) lives in the consumer."
+description = "Per-entity Language Server Protocol transport for Bevy: async-lsp over Bevy's task pool, EntityEvent/Message routing, server-capability querying, and relationship-linked document tracking. Just the protocol — UI state lives in the consumer."
 repository = "https://github.com/PoHsuanLai/bevscode"
 keywords = ["bevy", "lsp", "language-server"]
 categories = ["game-development", "development-tools"]
@@ -14,6 +14,7 @@ categories = ["game-development", "development-tools"]
 bevy_app = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_log = { workspace = true }
+bevy_lsp_macros = { path = "../bevy_lsp_macros" }
 bevy_tasks = { workspace = true }
 
 async-lsp = { version = "0.2", default-features = false, features = ["tracing"] }

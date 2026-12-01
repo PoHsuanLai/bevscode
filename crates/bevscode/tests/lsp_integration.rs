@@ -255,18 +255,27 @@ fn pre_init_didopen_drains_after_initialize() {
 
 /// Completion roundtrip: client sends `textDocument/completion`, fake
 /// handler returns a single item, the response surfaces as an
-/// `LspCompletionResponse` message tagged with the editor entity.
+/// `LspCompletionResponse` `EntityEvent` targeted at the editor entity.
 #[test]
 fn completion_roundtrip_emits_response() {
     use bevy_lsp::messages::LspCompletionResponse;
     use lsp_types::request::Completion;
     use lsp_types::{CompletionItem, CompletionResponse, Position};
 
+    #[derive(Resource, Default)]
+    struct SeenCompletion(Vec<Entity>);
+
     let caps = ServerCapabilities {
         completion_provider: Some(lsp_types::CompletionOptions::default()),
         ..Default::default()
     };
     let mut ctx = LspTestContext::new(caps);
+    ctx.app.init_resource::<SeenCompletion>();
+    ctx.app.add_observer(
+        |trigger: On<LspCompletionResponse>, mut seen: ResMut<SeenCompletion>| {
+            seen.0.push(trigger.event().entity);
+        },
+    );
     ctx.initialize();
 
     ctx.fake
@@ -292,32 +301,33 @@ fn completion_roundtrip_emits_response() {
     });
 
     let saw_completion = ctx.run_until(Duration::from_secs(5), |app, editor| {
-        let messages = app
-            .world()
-            .resource::<bevy::ecs::message::Messages<LspCompletionResponse>>();
-        let mut reader = messages.get_cursor();
-        reader.read(messages).any(|m| m.entity == editor)
+        app.world().resource::<SeenCompletion>().0.contains(&editor)
     });
     assert!(saw_completion, "LspCompletionResponse never emitted");
 }
 
 /// Simulated server crash: tripping the fake's exit signal should surface
-/// as an `LspServerCrashed` message tagged with the editor entity.
+/// as an `LspServerCrashed` `EntityEvent` targeted at the editor entity.
 #[test]
 fn server_crash_emits_message() {
     use bevy_lsp::messages::LspServerCrashed;
 
+    #[derive(Resource, Default)]
+    struct SeenCrash(Vec<Entity>);
+
     let mut ctx = LspTestContext::new(ServerCapabilities::default());
+    ctx.app.init_resource::<SeenCrash>();
+    ctx.app.add_observer(
+        |trigger: On<LspServerCrashed>, mut seen: ResMut<SeenCrash>| {
+            seen.0.push(trigger.event().entity);
+        },
+    );
     ctx.initialize();
 
     ctx.fake.simulate_exit();
 
     let saw_crash = ctx.run_until(Duration::from_secs(5), |app, editor| {
-        let messages = app
-            .world()
-            .resource::<bevy::ecs::message::Messages<LspServerCrashed>>();
-        let mut reader = messages.get_cursor();
-        reader.read(messages).any(|m| m.entity == editor)
+        app.world().resource::<SeenCrash>().0.contains(&editor)
     });
     assert!(saw_crash, "LspServerCrashed never emitted");
 }

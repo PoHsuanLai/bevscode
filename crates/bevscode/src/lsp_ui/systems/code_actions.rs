@@ -1,4 +1,4 @@
-//! Code actions: drain responses, request, and execute code actions.
+//! Code actions: handle responses, request, and execute code actions.
 
 use bevy::prelude::*;
 use lsp_types::*;
@@ -11,26 +11,25 @@ use bevy_lsp::{
 };
 
 pub fn on_lsp_code_actions(
-    mut events: MessageReader<LspCodeActionsResponse>,
+    trigger: On<LspCodeActionsResponse>,
     mut q: Query<(&mut LspCodeActionsPopup, &mut CodeActionsLifecycle), With<CodeEditor>>,
 ) {
-    for ev in events.read() {
-        let Ok((mut action_state, mut action_lc)) = q.get_mut(ev.entity) else {
-            continue;
-        };
-        #[cfg(debug_assertions)]
-        debug!(
-            "[LSP] CodeActions(id={}): {} action(s)",
-            ev.id,
-            ev.actions.len()
-        );
-        if !action_lc.accept_response(ev.id) {
-            continue;
-        }
-        action_state.actions = ev.actions.clone();
-        action_state.visible = !action_state.actions.is_empty();
-        action_state.selected_index = 0;
+    let ev = trigger.event();
+    let Ok((mut action_state, mut action_lc)) = q.get_mut(ev.entity) else {
+        return;
+    };
+    #[cfg(debug_assertions)]
+    debug!(
+        "[LSP] CodeActions(id={}): {} action(s)",
+        ev.id,
+        ev.actions.len()
+    );
+    if !action_lc.accept_response(ev.id) {
+        return;
     }
+    action_state.actions = ev.actions.clone();
+    action_state.visible = !action_state.actions.is_empty();
+    action_state.selected_index = 0;
 }
 
 /// Send `textDocument/codeAction`. The id-bump lives on

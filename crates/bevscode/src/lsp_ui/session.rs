@@ -1,4 +1,4 @@
-//! LSP session wiring — connects a [`CodeEditor`] to a [`LanguageService`]
+//! LSP session wiring — connects a [`CodeEditor`] to a `LanguageService`
 //! entity.
 
 use bevy::ecs::system::SystemParam;
@@ -83,14 +83,14 @@ pub fn lsp_request(
 
 /// Spawn a `LanguageService` entity that owns the LSP transport.
 ///
-/// Starts the language server process, spawns an entity with the
-/// [`LspClient`](bevy_lsp::LspClient),
-/// [`ServerCapabilities`](bevy_lsp::ServerCapabilities), and
-/// [`LspRequestOrigins`](bevy_lsp::LspRequestOrigins), then queues
-/// `Initialize` and `Initialized` requests. Returns the service
-/// entity, or an error if the server process failed to start.
+/// Starts the language server process, spawns an entity with
+/// [`LspClient`](bevy_lsp::LspClient) (which automatically requires
+/// [`ServerCapabilities`](bevy_lsp::ServerCapabilities) and
+/// [`LspRequestOrigins`](bevy_lsp::LspRequestOrigins)), then queues an
+/// `Initialize` request. Returns the service entity.
 ///
 /// Wire editors to this service with [`attach_lsp`].
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_language_service(
     commands: &mut Commands,
     lsp_w: &mut MessageWriter<bevy_lsp::LspRequest>,
@@ -100,15 +100,9 @@ pub fn spawn_language_service(
     capabilities: lsp_types::ClientCapabilities,
 ) -> std::io::Result<Entity> {
     let mut client = bevy_lsp::LspClient::new();
-    client.start(command, args)?;
+    client.start(command, args);
 
-    let service = commands
-        .spawn((
-            client,
-            bevy_lsp::ServerCapabilities::default(),
-            bevy_lsp::LspRequestOrigins::default(),
-        ))
-        .id();
+    let service = commands.spawn(client).id();
 
     lsp_w.write(bevy_lsp::LspRequest {
         entity: service,
@@ -117,11 +111,6 @@ pub fn spawn_language_service(
             root_uri,
             capabilities: Box::new(capabilities),
         },
-    });
-    lsp_w.write(bevy_lsp::LspRequest {
-        entity: service,
-        origin: None,
-        msg: bevy_lsp::LspMessage::Initialized,
     });
 
     Ok(service)
@@ -161,17 +150,36 @@ pub fn attach_lsp(
     });
 }
 
-/// Syncs [`bevy_lsp::ServerCapabilities`] from the service entity to
-/// editors that have an [`LspSession`]. This lets existing systems
-/// that query `&ServerCapabilities` on the editor continue to work
-/// without modification.
+type ChangedServiceCapsQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static bevy_lsp::ServerCapabilities,
+        &'static bevy_lsp::LspAttachedDocuments,
+    ),
+    Changed<bevy_lsp::ServerCapabilities>,
+>;
+type AddedLspSessionQuery<'w, 's> =
+    Query<'w, 's, (Entity, &'static LspSession), (With<CodeEditor>, Added<LspSession>)>;
+
+/// Syncs [`bevy_lsp::ServerCapabilities`] from a service entity to its
+/// attached editors when capabilities change or when a new session attaches.
 pub(crate) fn sync_capabilities_from_service(
     mut commands: Commands,
-    editors: Query<(Entity, &LspSession), With<CodeEditor>>,
-    services: Query<&bevy_lsp::ServerCapabilities>,
+    changed_services: ChangedServiceCapsQuery,
+    new_sessions: AddedLspSessionQuery,
+    all_services: Query<&bevy_lsp::ServerCapabilities>,
+    editors: Query<(), With<CodeEditor>>,
 ) {
-    for (editor, session) in &editors {
-        if let Ok(caps) = services.get(session.0) {
+    for (caps, attached) in &changed_services {
+        for editor in attached.iter() {
+            if editors.get(editor).is_ok() {
+                commands.entity(editor).insert(caps.clone());
+            }
+        }
+    }
+    for (editor, session) in &new_sessions {
+        if let Ok(caps) = all_services.get(session.0) {
             commands.entity(editor).insert(caps.clone());
         }
     }
