@@ -112,6 +112,7 @@ fn drain_lsp_responses(
                 response.response_id(),
             );
             match response {
+                R::Initialized { .. } if client.is_shutting_down() => {}
                 R::Initialized { capabilities } => {
                     let caps = *capabilities;
                     server_caps.set(caps.clone());

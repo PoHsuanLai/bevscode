@@ -271,10 +271,11 @@ fn completion_roundtrip_emits_response() {
     };
     let mut ctx = LspTestContext::new(caps);
     ctx.app.init_resource::<SeenCompletion>();
-    ctx.app
-        .add_observer(|trigger: On<LspCompletionResponse>, mut seen: ResMut<SeenCompletion>| {
+    ctx.app.add_observer(
+        |trigger: On<LspCompletionResponse>, mut seen: ResMut<SeenCompletion>| {
             seen.0.push(trigger.event().entity);
-        });
+        },
+    );
     ctx.initialize();
 
     ctx.fake
@@ -316,10 +317,11 @@ fn server_crash_emits_message() {
 
     let mut ctx = LspTestContext::new(ServerCapabilities::default());
     ctx.app.init_resource::<SeenCrash>();
-    ctx.app
-        .add_observer(|trigger: On<LspServerCrashed>, mut seen: ResMut<SeenCrash>| {
+    ctx.app.add_observer(
+        |trigger: On<LspServerCrashed>, mut seen: ResMut<SeenCrash>| {
             seen.0.push(trigger.event().entity);
-        });
+        },
+    );
     ctx.initialize();
 
     ctx.fake.simulate_exit();

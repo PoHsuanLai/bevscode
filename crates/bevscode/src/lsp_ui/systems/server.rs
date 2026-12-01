@@ -70,10 +70,7 @@ pub fn on_lsp_shutdown_ack(_trigger: On<LspShutdownAck>) {
     debug!("[LSP] ShutdownAck received");
 }
 
-pub fn on_lsp_server_crashed(
-    trigger: On<LspServerCrashed>,
-    mut q: LspServerCrashedQuery,
-) {
+pub fn on_lsp_server_crashed(trigger: On<LspServerCrashed>, mut q: LspServerCrashedQuery) {
     let ev = trigger.event();
     let Ok((
         mut completion_state,

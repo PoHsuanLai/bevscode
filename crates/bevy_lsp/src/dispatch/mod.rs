@@ -343,16 +343,21 @@ pub(crate) fn dispatch(
                 .into()
             },
         ),
-        M::WorkspaceSymbolResolve { symbol, id } => {
-            spawn_reply::<WorkspaceSymbolResolve, _>(server, tx, aborts, id, symbol, |id, symbol| {
+        M::WorkspaceSymbolResolve { symbol, id } => spawn_reply::<WorkspaceSymbolResolve, _>(
+            server,
+            tx,
+            aborts,
+            id,
+            symbol,
+            |id, symbol| {
                 LspResolvedWorkspaceSymbol {
                     entity: Entity::PLACEHOLDER,
                     id,
                     symbol,
                 }
                 .into()
-            })
-        }
+            },
+        ),
 
         M::FoldingRange { uri, id } => spawn_reply::<FoldingRangeRequest, _>(
             server,

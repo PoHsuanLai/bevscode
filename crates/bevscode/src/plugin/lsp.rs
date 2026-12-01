@@ -22,9 +22,9 @@ use crate::lsp_ui::systems::{
     on_lsp_diagnostics, on_lsp_document_highlights, on_lsp_format, on_lsp_hover,
     on_lsp_init_failed, on_lsp_initialized, on_lsp_inlay_hints, on_lsp_prepare_rename,
     on_lsp_references, on_lsp_rename, on_lsp_request_failed, on_lsp_resolved_completion,
-    on_lsp_server_crashed, on_lsp_shutdown_ack, on_lsp_signature_help,
-    request_document_highlights, request_inlay_hints, sync_lsp_document, MultipleLocationsEvent,
-    NavigateToFileEvent, WorkspaceEditEvent,
+    on_lsp_server_crashed, on_lsp_shutdown_ack, on_lsp_signature_help, request_document_highlights,
+    request_inlay_hints, sync_lsp_document, MultipleLocationsEvent, NavigateToFileEvent,
+    WorkspaceEditEvent,
 };
 use crate::settings::LspConfig;
 use crate::types::CodeEditor;
@@ -88,10 +88,7 @@ impl Plugin for LspPlugin {
 
         app.add_systems(
             Update,
-            (
-                clear_stale_diagnostics_on_edit,
-                on_lsp_diagnostics,
-            )
+            (clear_stale_diagnostics_on_edit, on_lsp_diagnostics)
                 .chain()
                 .after(bevy_lsp::LspSystems::DrainResponses),
         );

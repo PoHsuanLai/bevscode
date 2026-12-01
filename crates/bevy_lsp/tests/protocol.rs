@@ -21,9 +21,8 @@ use lsp_types::request::{
     GotoDefinition, HoverRequest, Initialize, Request, Shutdown, WorkspaceConfiguration,
 };
 use lsp_types::{
-    ClientCapabilities, ConfigurationItem, ConfigurationParams, Position,
-    PublishDiagnosticsParams, Range, ServerCapabilities as LspServerCaps,
-    TextDocumentContentChangeEvent, Url,
+    ClientCapabilities, ConfigurationItem, ConfigurationParams, Position, PublishDiagnosticsParams,
+    Range, ServerCapabilities as LspServerCaps, TextDocumentContentChangeEvent, Url,
 };
 
 fn setup_app() -> App {
@@ -169,6 +168,66 @@ fn initialize_failure_emits_init_failed_and_clears_pre_init_queue() {
 }
 
 #[test]
+fn initialize_can_be_retried_after_failure() {
+    #[derive(Resource, Default)]
+    struct FailCount(usize);
+
+    let mut app = setup_app();
+    app.init_resource::<FailCount>();
+    app.add_observer(|_: On<LspServerInitFailed>, mut n: ResMut<FailCount>| n.0 += 1);
+
+    let (transport, fake) = FakeLanguageServer::new(LspServerCaps::default());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_h = calls.clone();
+    fake.set_request_handler::<Initialize, _, _>(move |_| {
+        let first = calls_h.fetch_add(1, Ordering::SeqCst) == 0;
+        async move {
+            if first {
+                Err(async_lsp::ResponseError::new(
+                    async_lsp::ErrorCode::INTERNAL_ERROR,
+                    "init rejected",
+                ))
+            } else {
+                Ok(lsp_types::InitializeResult::default())
+            }
+        }
+    });
+
+    let mut client = LspClient::new();
+    client.start_with(transport);
+    let service = app.world_mut().spawn(client).id();
+
+    let send_init = |app: &mut App| {
+        app.world_mut().write_message(LspRequest {
+            entity: service,
+            origin: None,
+            msg: LspMessage::Initialize {
+                root_uri: Url::parse("file:///tmp/test").unwrap(),
+                capabilities: Box::new(ClientCapabilities::default()),
+            },
+        });
+    };
+
+    send_init(&mut app);
+    assert!(
+        run_until(&mut app, Duration::from_secs(5), |app| {
+            app.world().resource::<FailCount>().0 == 1
+        }),
+        "first initialize should fail"
+    );
+
+    send_init(&mut app);
+    assert!(
+        run_until(&mut app, Duration::from_secs(5), |app| {
+            app.world()
+                .get::<LspClient>(service)
+                .is_some_and(|c| c.is_ready())
+        }),
+        "retried initialize never completed"
+    );
+}
+
+#[test]
 fn empty_hover_and_error_responses_route_to_origin_and_clear_tracking() {
     #[derive(Resource, Default)]
     struct Seen {
@@ -202,7 +261,10 @@ fn empty_hover_and_error_responses_route_to_origin_and_clear_tracking() {
     let uri = Url::parse("file:///tmp/test/a.rs").unwrap();
     let editor = app
         .world_mut()
-        .spawn((LspDocument::new(uri.clone(), "rust"), LspServiceRef(service)))
+        .spawn((
+            LspDocument::new(uri.clone(), "rust"),
+            LspServiceRef(service),
+        ))
         .id();
     init_service(&mut app, service);
 
@@ -236,7 +298,10 @@ fn empty_hover_and_error_responses_route_to_origin_and_clear_tracking() {
     assert_eq!(seen.failures, vec![(editor, 43, GotoDefinition::METHOD)]);
 
     // Origin map must have cleared both IDs.
-    let origins = app.world_mut().get_mut::<LspRequestOrigins>(service).unwrap();
+    let origins = app
+        .world_mut()
+        .get_mut::<LspRequestOrigins>(service)
+        .unwrap();
     let mut origins = origins;
     assert_eq!(origins.resolve(42), None);
     assert_eq!(origins.resolve(43), None);
@@ -249,9 +314,11 @@ fn cancel_request_aborts_inflight_and_clears_origin() {
 
     let mut app = setup_app();
     app.init_resource::<GotHover>();
-    app.add_observer(|_trigger: On<LspHoverResponse>, mut got: ResMut<GotHover>| {
-        got.0 = true;
-    });
+    app.add_observer(
+        |_trigger: On<LspHoverResponse>, mut got: ResMut<GotHover>| {
+            got.0 = true;
+        },
+    );
 
     let (transport, fake) = FakeLanguageServer::new(LspServerCaps::default());
     fake.set_request_handler::<HoverRequest, _, _>(|_| async move {
@@ -265,7 +332,10 @@ fn cancel_request_aborts_inflight_and_clears_origin() {
     let uri = Url::parse("file:///tmp/test/c.rs").unwrap();
     let editor = app
         .world_mut()
-        .spawn((LspDocument::new(uri.clone(), "rust"), LspServiceRef(service)))
+        .spawn((
+            LspDocument::new(uri.clone(), "rust"),
+            LspServiceRef(service),
+        ))
         .id();
     init_service(&mut app, service);
 
@@ -287,7 +357,10 @@ fn cancel_request_aborts_inflight_and_clears_origin() {
     });
     app.update();
 
-    let mut origins = app.world_mut().get_mut::<LspRequestOrigins>(service).unwrap();
+    let mut origins = app
+        .world_mut()
+        .get_mut::<LspRequestOrigins>(service)
+        .unwrap();
     assert_eq!(origins.resolve(99), None);
     assert!(!app.world().resource::<GotHover>().0);
 }
@@ -302,9 +375,11 @@ fn relationship_routes_init_diagnostics_and_clean_despawn() {
 
     let mut app = setup_app();
     app.init_resource::<Events>();
-    app.add_observer(|trigger: On<LspServerInitialized>, mut evs: ResMut<Events>| {
-        evs.inits.push(trigger.event().entity);
-    });
+    app.add_observer(
+        |trigger: On<LspServerInitialized>, mut evs: ResMut<Events>| {
+            evs.inits.push(trigger.event().entity);
+        },
+    );
     app.add_observer(|trigger: On<LspServerCrashed>, mut evs: ResMut<Events>| {
         evs.crashes.push(trigger.event().entity);
     });
@@ -322,7 +397,10 @@ fn relationship_routes_init_diagnostics_and_clean_despawn() {
     let uri_b = Url::parse("file:///tmp/test/b.rs").unwrap();
     let doc_a = app
         .world_mut()
-        .spawn((LspDocument::new(uri_a.clone(), "rust"), LspServiceRef(service)))
+        .spawn((
+            LspDocument::new(uri_a.clone(), "rust"),
+            LspServiceRef(service),
+        ))
         .id();
     let doc_b = app
         .world_mut()
@@ -330,7 +408,10 @@ fn relationship_routes_init_diagnostics_and_clean_despawn() {
         .id();
 
     assert_eq!(
-        app.world().get::<LspAttachedDocuments>(service).unwrap().len(),
+        app.world()
+            .get::<LspAttachedDocuments>(service)
+            .unwrap()
+            .len(),
         2
     );
 
@@ -355,9 +436,14 @@ fn relationship_routes_init_diagnostics_and_clean_despawn() {
     let got_diag = run_until(&mut app, Duration::from_secs(5), |app| {
         let msgs = app.world().resource::<Messages<LspDiagnosticsUpdated>>();
         let mut cursor = msgs.get_cursor();
-        cursor.read(msgs).any(|m| m.entity == doc_a && m.uri == uri_a)
+        cursor
+            .read(msgs)
+            .any(|m| m.entity == doc_a && m.uri == uri_a)
     });
-    assert!(got_diag, "diagnostics did not route to matching LspDocument");
+    assert!(
+        got_diag,
+        "diagnostics did not route to matching LspDocument"
+    );
 
     // Despawning the service entity triggers on_remove without spurious crashes.
     app.world_mut().despawn(service);
@@ -479,7 +565,10 @@ fn pre_init_cancel_request_drops_queued_item_without_sending() {
     let uri = Url::parse("file:///tmp/test/pre_cancel.rs").unwrap();
     let editor = app
         .world_mut()
-        .spawn((LspDocument::new(uri.clone(), "rust"), LspServiceRef(service)))
+        .spawn((
+            LspDocument::new(uri.clone(), "rust"),
+            LspServiceRef(service),
+        ))
         .id();
 
     app.world_mut().write_message(LspRequest {
@@ -507,10 +596,17 @@ fn pre_init_cancel_request_drops_queued_item_without_sending() {
     }
 
     assert_eq!(hover_hits.load(Ordering::SeqCst), 0);
-    let mut origins = app.world_mut().get_mut::<LspRequestOrigins>(service).unwrap();
+    let mut origins = app
+        .world_mut()
+        .get_mut::<LspRequestOrigins>(service)
+        .unwrap();
     assert_eq!(origins.resolve(42), None);
     while let Some(n) = fake.try_recv_notification() {
-        assert_ne!(n.method, Cancel::METHOD, "should not send $/cancelRequest for un-sent item");
+        assert_ne!(
+            n.method,
+            Cancel::METHOD,
+            "should not send $/cancelRequest for un-sent item"
+        );
     }
 }
 

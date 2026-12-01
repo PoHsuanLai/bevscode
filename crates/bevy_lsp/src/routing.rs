@@ -44,6 +44,8 @@ impl LspAttachedDocuments {
 ///   [`LspRequest::origin`](crate::LspRequest::origin).
 /// - Resolves the origin in [`LspSystems::DrainResponses`](crate::LspSystems::DrainResponses)
 ///   so ID-bearing response `EntityEvent`s target the originating entity.
+const MAX_CANCEL_TOMBSTONES: usize = 1024;
+
 #[derive(Component, Default, Debug)]
 pub struct LspRequestOrigins {
     pending: HashMap<u64, Entity>,
@@ -62,6 +64,11 @@ impl LspRequestOrigins {
 
     pub fn cancel(&mut self, request_id: u64) {
         self.pending.remove(&request_id);
+        // Aborted requests never reply, so their tombstones are never consumed;
+        // cap the set so cancel-per-keystroke can't grow it without bound.
+        if self.cancelled.len() >= MAX_CANCEL_TOMBSTONES {
+            self.cancelled.clear();
+        }
         self.cancelled.insert(request_id);
     }
 

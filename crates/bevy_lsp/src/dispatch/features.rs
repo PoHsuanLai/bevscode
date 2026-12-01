@@ -139,34 +139,27 @@ pub(crate) fn code_action(
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     };
-    spawn_request::<CodeActionRequest>(
-        server,
-        tx,
-        aborts,
-        Some(id),
-        params,
-        move |result, tx| {
-            let actions = result
-                .unwrap_or_default()
-                .into_iter()
-                .map(|a| match a {
-                    lsp_types::CodeActionOrCommand::CodeAction(a) => {
-                        CodeActionOrCommand::Action(Box::new(a))
-                    }
-                    lsp_types::CodeActionOrCommand::Command(c) => CodeActionOrCommand::Command(c),
-                })
-                .collect();
-            emit(
-                tx,
-                LspCodeActionsResponse {
-                    entity: Entity::PLACEHOLDER,
-                    id,
-                    actions,
+    spawn_request::<CodeActionRequest>(server, tx, aborts, Some(id), params, move |result, tx| {
+        let actions = result
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| match a {
+                lsp_types::CodeActionOrCommand::CodeAction(a) => {
+                    CodeActionOrCommand::Action(Box::new(a))
                 }
-                .into(),
-            );
-        },
-    );
+                lsp_types::CodeActionOrCommand::Command(c) => CodeActionOrCommand::Command(c),
+            })
+            .collect();
+        emit(
+            tx,
+            LspCodeActionsResponse {
+                entity: Entity::PLACEHOLDER,
+                id,
+                actions,
+            }
+            .into(),
+        );
+    });
 }
 
 pub(crate) fn prepare_rename(

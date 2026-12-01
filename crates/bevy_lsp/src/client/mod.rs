@@ -18,7 +18,7 @@ use bevy_ecs::world::DeferredWorld;
 use bevy_log::{debug, info, warn};
 use bevy_tasks::{AsyncComputeTaskPool, Task};
 use futures::channel::oneshot;
-use futures::future::{abortable, AbortHandle};
+use futures::future::{abortable, AbortHandle, FutureExt, Shared};
 use lsp_types::notification::{
     Exit as ExitNotif, Initialized as InitializedNotif, Notification as LspNotificationTrait,
 };
@@ -28,12 +28,14 @@ use lsp_types::request::{
 use lsp_types::*;
 use tower::ServiceBuilder;
 
-pub(crate) use router::{InboundReplySlots, fulfill_slot};
 use router::build_router;
+pub(crate) use router::{fulfill_slot, InboundReplySlots};
 
 use crate::capabilities::ServerCapabilities as LspServerCapabilities;
 use crate::dispatch::dispatch;
-use crate::messages::{LspMessage, LspRequestFailed, LspResponse, LspServerCrashed, LspShutdownAck};
+use crate::messages::{
+    LspMessage, LspRequestFailed, LspResponse, LspServerCrashed, LspShutdownAck,
+};
 use crate::routing::LspRequestOrigins;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::transport::StdioTransport;
@@ -74,7 +76,7 @@ pub struct LspClient {
     next_inbound_request_id: Arc<AtomicU64>,
     inbound_slots: Arc<InboundReplySlots>,
     inflight_aborts: InflightAborts,
-    connect_rx: Option<oneshot::Receiver<Option<u32>>>,
+    connect_rx: Option<Shared<oneshot::Receiver<Option<u32>>>>,
 }
 
 fn on_lsp_client_removed(mut world: DeferredWorld, ctx: HookContext) {
@@ -130,7 +132,12 @@ impl LspClient {
         self.initialized = false;
         self.init_started = false;
         self.shutting_down = Arc::new(AtomicBool::new(false));
-        while self.response_rx.try_recv().is_ok() {}
+        // Fresh channel and inbound slots per session: detached tasks from the old session
+        // keep the old (now unread) channel, so their late responses can't reach this one.
+        let (response_tx, response_rx) = async_channel::unbounded();
+        self.response_tx = response_tx;
+        self.response_rx = response_rx;
+        self.inbound_slots = Arc::new(InboundReplySlots::default());
 
         let bridge_tx = self.response_tx.clone();
         let next_id = self.next_inbound_request_id.clone();
@@ -149,7 +156,7 @@ impl LspClient {
         let watchdog_tx = self.response_tx.clone();
         let watchdog_flag = self.shutting_down.clone();
         let (connect_tx, connect_rx) = oneshot::channel();
-        self.connect_rx = Some(connect_rx);
+        self.connect_rx = Some(connect_rx.shared());
 
         info!("[LSP] start_with: scheduling driver task on AsyncComputeTaskPool");
         let driver = spawn_task(async move {
@@ -233,11 +240,14 @@ impl LspClient {
             }
             LspMessage::Shutdown => self.shutdown(),
             LspMessage::Exit => {
-                self.shutting_down.store(true, Ordering::Release);
+                // `shutdown()` already sends `exit`; don't send it twice.
+                let already_exiting = self.shutting_down.swap(true, Ordering::AcqRel);
                 self.initialized = false;
                 self.pre_init_queue.clear();
                 self.abort_all_inflight();
-                fire::<ExitNotif>(&server, ());
+                if !already_exiting {
+                    fire::<ExitNotif>(&server, ());
+                }
             }
             other if !self.initialized => {
                 self.pre_init_queue.push(other);
@@ -265,7 +275,8 @@ impl LspClient {
         self.init_started = true;
 
         let tx = self.response_tx.clone();
-        let connect_rx = self.connect_rx.take();
+        // Shared (clonable) so a retry after InitFailed/Crashed can await the same connect result.
+        let connect_rx = self.connect_rx.clone();
         spawn_task(async move {
             // Wait for transport.connect() so process_id is populated before initialize.
             let pid = match connect_rx {
@@ -319,6 +330,10 @@ impl LspClient {
     }
 
     pub(crate) fn complete_initialize(&mut self) {
+        // A late `Initialized` from an init that raced with shutdown must not revive the client.
+        if self.is_shutting_down() {
+            return;
+        }
         self.initialized = true;
         for msg in std::mem::take(&mut self.pre_init_queue) {
             self.send(msg);

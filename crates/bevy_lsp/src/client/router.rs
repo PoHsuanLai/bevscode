@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use async_lsp::router::Router;
 use async_lsp::ResponseError;
-use bevy_log::{debug, info};
 use bevy_ecs::prelude::Entity;
+use bevy_log::{debug, info};
 use futures::channel::oneshot;
 use lsp_types::notification::{
     LogMessage, LogTrace, Progress, PublishDiagnostics, ShowMessage, TelemetryEvent,
