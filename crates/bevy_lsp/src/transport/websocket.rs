@@ -36,8 +36,7 @@ impl LspTransport for WebSocketTransport {
 
     fn connect(self) -> Self::Connect {
         async move {
-            let ws = WebSocket::open(&self.url)
-                .map_err(|err| io::Error::other(err.to_string()))?;
+            let ws = WebSocket::open(&self.url).map_err(|err| io::Error::other(err.to_string()))?;
 
             let (sink, stream) = ws.split();
 
@@ -93,17 +92,15 @@ impl LspTransport for WebSocketTransport {
                             }
                         }
                         WsWriteOp::Flush(ack) => {
-                            let res = sink
-                                .flush()
-                                .await
-                                .map_err(|err| io::Error::new(io::ErrorKind::BrokenPipe, err.to_string()));
+                            let res = sink.flush().await.map_err(|err| {
+                                io::Error::new(io::ErrorKind::BrokenPipe, err.to_string())
+                            });
                             let _ = ack.send(res);
                         }
                         WsWriteOp::Close(ack) => {
-                            let res = sink
-                                .close()
-                                .await
-                                .map_err(|err| io::Error::new(io::ErrorKind::BrokenPipe, err.to_string()));
+                            let res = sink.close().await.map_err(|err| {
+                                io::Error::new(io::ErrorKind::BrokenPipe, err.to_string())
+                            });
                             let _ = ack.send(res);
                             closed = true;
                             break;
