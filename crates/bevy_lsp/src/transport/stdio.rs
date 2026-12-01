@@ -3,7 +3,6 @@
 
 use std::process::Stdio;
 
-use async_process::Child;
 use bevy_log::debug;
 use bevy_tasks::AsyncComputeTaskPool;
 use futures::FutureExt;
@@ -42,6 +41,8 @@ impl LspTransport for StdioTransport {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
+                // Ensure despawning or dropping LspClient never leaves an orphaned server process.
+                .kill_on_drop(true)
                 .spawn()?;
 
             let stdin = child.stdin.take().ok_or_else(|| {
@@ -70,7 +71,8 @@ impl LspTransport for StdioTransport {
             });
 
             let exited = async move {
-                let _ = Child::status(&mut { child }).await;
+                let mut child = child;
+                let _ = child.status().await;
             }
             .boxed();
 

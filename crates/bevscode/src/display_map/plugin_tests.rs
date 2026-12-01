@@ -1181,7 +1181,7 @@ fn gpu_readback_renders_colored_pixels() {
     };
     let mut nonbg = 0usize;
     let mut max_dist = 0i32;
-    for px in data.chunks_exact(4) {
+    for px in data.as_chunks::<4>().0 {
         let dr = px[0] as i32 - bg_rgba_u8[0] as i32;
         let dg = px[1] as i32 - bg_rgba_u8[1] as i32;
         let db = px[2] as i32 - bg_rgba_u8[2] as i32;
