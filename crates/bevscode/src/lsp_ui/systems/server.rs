@@ -100,7 +100,9 @@ pub fn on_lsp_request_failed(
         "textDocument/signatureHelp" => row.signature_lifecycle.fail_request(ev.id),
         "textDocument/codeAction" => row.actions_lifecycle.fail_request(ev.id),
         "textDocument/prepareRename" | "textDocument/rename" => {
-            row.rename_lifecycle.fail_request(ev.id);
+            // Rename is a single-flight modal flow whose ids come from several allocators,
+            // so any failure closes it rather than relying on an id match.
+            row.rename_lifecycle.dismiss();
             row.rename_state.reset();
         }
         _ => {}

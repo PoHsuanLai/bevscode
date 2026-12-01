@@ -19,7 +19,10 @@ pub struct PendingActionFollowup {
 pub fn lsp_followup(
     mut pending: ResMut<PendingActionFollowup>,
     input_focus: Res<InputFocus>,
-    editor_query: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
+    editor_query: Query<
+        (&CursorState, &crate::text_view::InstancedText<RopeBuffer>),
+        With<CodeEditor>,
+    >,
     mut lsp_query: Query<
         (
             Option<&mut bevy_lsp::LspDocument>,
@@ -41,7 +44,8 @@ pub fn lsp_followup(
     let Ok((cursor, buffer)) = editor_query.get(entity) else {
         return;
     };
-    let Ok((lsp_document, mut completion_state, mut completion_lifecycle)) = lsp_query.get_mut(entity)
+    let Ok((lsp_document, mut completion_state, mut completion_lifecycle)) =
+        lsp_query.get_mut(entity)
     else {
         return;
     };

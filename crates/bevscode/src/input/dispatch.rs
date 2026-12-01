@@ -435,7 +435,10 @@ pub fn dispatch_action_events(
         if let Some(current_action) = key_repeat_state.current_action {
             if action_state.pressed(&current_action) {
                 let default = CursorSettings::default();
-                let cursor_settings = selection.cursor_settings_query.get(focused).unwrap_or(&default);
+                let cursor_settings = selection
+                    .cursor_settings_query
+                    .get(focused)
+                    .unwrap_or(&default);
                 if let Some(action) = key_repeat_state.tick(now, &cursor_settings.key_repeat) {
                     action_to_execute = Some(action);
                 }

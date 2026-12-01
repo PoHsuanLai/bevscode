@@ -371,7 +371,12 @@ fn spawn_focused_code_editor(app: &mut App, text: &str) -> Entity {
     editor
 }
 
-fn send_key(app: &mut App, _editor: Entity, key_code: KeyCode, logical_key: bevy::input::keyboard::Key) {
+fn send_key(
+    app: &mut App,
+    _editor: Entity,
+    key_code: KeyCode,
+    logical_key: bevy::input::keyboard::Key,
+) {
     use bevy::input::keyboard::KeyboardInput;
     use bevy::input::ButtonState;
 
@@ -413,10 +418,12 @@ fn non_lsp_editor_accepts_keyboard_input_with_lsp_plugin_loaded() {
 /// `LspServiceRef` back to the editor's popups with unique request IDs.
 #[test]
 fn attach_lsp_wires_service_routing_and_unique_request_ids() {
-    use bevy_lsp::ServerCapabilities as BevyLspCaps;
     use bevscode::lsp_ui::{attach_lsp, LspCompletionPopup, LspRenamePopup};
+    use bevy_lsp::ServerCapabilities as BevyLspCaps;
     use lsp_types::request::{Completion, PrepareRenameRequest};
-    use lsp_types::{CompletionItem, CompletionOptions, CompletionResponse, PrepareRenameResponse, Range};
+    use lsp_types::{
+        CompletionItem, CompletionOptions, CompletionResponse, PrepareRenameResponse, Range,
+    };
     use std::sync::{Arc, Mutex};
 
     let mut app = make_editor_lsp_app();
@@ -485,7 +492,11 @@ fn attach_lsp_wires_service_routing_and_unique_request_ids() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         app.update();
-        if app.world().get::<BevyLspCaps>(editor).is_some_and(|c| c.supports_completion()) {
+        if app
+            .world()
+            .get::<BevyLspCaps>(editor)
+            .is_some_and(|c| c.supports_completion())
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -495,7 +506,9 @@ fn attach_lsp_wires_service_routing_and_unique_request_ids() {
         "On<Add, LspServiceRef> observer must insert LSP UI state components"
     );
     assert!(
-        app.world().get::<BevyLspCaps>(editor).is_some_and(|c| c.supports_prepare_rename()),
+        app.world()
+            .get::<BevyLspCaps>(editor)
+            .is_some_and(|c| c.supports_prepare_rename()),
         "sync_capabilities_from_service must copy capabilities onto editor"
     );
 
@@ -544,18 +557,23 @@ fn attach_lsp_wires_service_routing_and_unique_request_ids() {
 /// hints, and fail active popup lifecycles for the matching request id.
 #[test]
 fn lsp_request_failed_clears_inflight_popup_and_highlight_state() {
-    use bevy_lsp::{LspRequestFailed, LspServiceRef};
     use bevscode::lsp_ui::{HoverLifecycle, LspDocumentHighlights, LspInlayHints};
+    use bevy_lsp::{LspRequestFailed, LspServiceRef};
 
     let mut app = make_editor_lsp_app();
     let service = app.world_mut().spawn(LspClient::new()).id();
     let editor = spawn_focused_code_editor(&mut app, "fn main() {}");
-    app.world_mut().entity_mut(editor).insert(LspServiceRef(service));
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(LspServiceRef(service));
     app.update();
 
     let hover_id = {
         let mut entity = app.world_mut().entity_mut(editor);
-        entity.get_mut::<LspDocumentHighlights>().unwrap().in_flight_position = Some(3);
+        entity
+            .get_mut::<LspDocumentHighlights>()
+            .unwrap()
+            .in_flight_position = Some(3);
         let mut hints = entity.get_mut::<LspInlayHints>().unwrap();
         hints.cached_range = Some(lsp_types::Range::default());
         hints.needs_refresh = false;
@@ -585,8 +603,17 @@ fn lsp_request_failed_clears_inflight_popup_and_highlight_state() {
     });
 
     let entity = app.world().entity(editor);
-    assert_eq!(entity.get::<HoverLifecycle>().unwrap().last_accepted_id, entity.get::<HoverLifecycle>().unwrap().request_id);
-    assert_eq!(entity.get::<LspDocumentHighlights>().unwrap().in_flight_position, None);
+    assert_eq!(
+        entity.get::<HoverLifecycle>().unwrap().last_accepted_id,
+        entity.get::<HoverLifecycle>().unwrap().request_id
+    );
+    assert_eq!(
+        entity
+            .get::<LspDocumentHighlights>()
+            .unwrap()
+            .in_flight_position,
+        None
+    );
     let hints = entity.get::<LspInlayHints>().unwrap();
     assert_eq!(hints.cached_range, None);
     assert!(hints.needs_refresh);
@@ -604,9 +631,10 @@ fn utf16_emoji_edit_and_goto_definition_land_at_exact_rope_char() {
     let service = app.world_mut().spawn(LspClient::new()).id();
     let editor = spawn_focused_code_editor(&mut app, initial);
     let uri = Url::parse("file:///tmp/lsp_integration/emoji.rs").unwrap();
-    app.world_mut()
-        .entity_mut(editor)
-        .insert((LspDocument::new(uri.clone(), "rust"), LspServiceRef(service)));
+    app.world_mut().entity_mut(editor).insert((
+        LspDocument::new(uri.clone(), "rust"),
+        LspServiceRef(service),
+    ));
     app.update();
 
     // `"let 😀"` = 4 ASCII chars + 1 surrogate-pair emoji (2 UTF-16 code units).

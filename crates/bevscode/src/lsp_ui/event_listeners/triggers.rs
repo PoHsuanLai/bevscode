@@ -140,8 +140,15 @@ pub fn listen_rename_requests(
     let Some(focused) = input_focus.get() else {
         return;
     };
-    let Ok((entity, buffer, lsp_document, caps, mut rename_state, mut rename_lifecycle, service_ref)) =
-        query.get_mut(focused)
+    let Ok((
+        entity,
+        buffer,
+        lsp_document,
+        caps,
+        mut rename_state,
+        mut rename_lifecycle,
+        service_ref,
+    )) = query.get_mut(focused)
     else {
         return;
     };

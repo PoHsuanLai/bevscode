@@ -90,7 +90,13 @@ pub fn on_lsp_rename(
             }
         }
 
-        workspace_edit_events.write(WorkspaceEditRequested { edit: edit.clone() });
+        // The current document's edits were applied above; forward only the rest so a
+        // host applying `WorkspaceEditRequested` doesn't apply them a second time.
+        let mut forwarded = edit.clone();
+        if let (Some(changes), Some(doc)) = (forwarded.changes.as_mut(), lsp_document) {
+            changes.remove(&doc.uri);
+        }
+        workspace_edit_events.write(WorkspaceEditRequested { edit: forwarded });
     }
     rename_state.reset();
 }

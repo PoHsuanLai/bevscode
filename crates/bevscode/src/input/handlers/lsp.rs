@@ -37,7 +37,10 @@ type RenameLspQuery<'w, 's> = Query<
 pub fn handle_request_completion(
     mut events: MessageReader<RequestCompletionRequested>,
     input_focus: Res<InputFocus>,
-    editor_query: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
+    editor_query: Query<
+        (&CursorState, &crate::text_view::InstancedText<RopeBuffer>),
+        With<CodeEditor>,
+    >,
     mut lsp_query: CompletionLspQuery,
     mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
 ) {
@@ -70,7 +73,10 @@ pub fn handle_request_completion(
 pub fn handle_rename_symbol(
     mut events: MessageReader<RenameSymbolRequested>,
     input_focus: Res<InputFocus>,
-    editor_query: Query<(&CursorState, &crate::text_view::InstancedText<RopeBuffer>), With<CodeEditor>>,
+    editor_query: Query<
+        (&CursorState, &crate::text_view::InstancedText<RopeBuffer>),
+        With<CodeEditor>,
+    >,
     mut lsp_query: RenameLspQuery,
     mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
 ) {

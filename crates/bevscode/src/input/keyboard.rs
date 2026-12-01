@@ -178,30 +178,32 @@ pub fn on_focused_keyboard(
                         indentation,
                     },
                     #[cfg(feature = "lsp")]
-                    lsp_state.as_mut().and_then(|(
-                        lsp_document,
-                        service_ref,
-                        capabilities,
-                        completion_state,
-                        _,
-                        completion_lifecycle,
-                        _,
-                        syntax_tree,
-                        lsp,
-                    )| {
-                        Some(InsertCharLspCtx {
+                    lsp_state.as_mut().and_then(
+                        |(
+                            lsp_document,
+                            service_ref,
+                            capabilities,
+                            completion_state,
+                            _,
+                            completion_lifecycle,
+                            _,
+                            syntax_tree,
                             lsp,
-                            entity,
-                            service_ref: service_ref.as_deref(),
-                            capabilities: capabilities.as_deref()?,
-                            completion_state: completion_state.as_deref_mut()?,
-                            completion_lifecycle: completion_lifecycle.as_deref_mut()?,
-                            lsp_document: lsp_document.as_deref_mut(),
-                            syntax_tree: *syntax_tree,
-                            lsp_requests: &mut lsp_requests,
-                            suggest,
-                        })
-                    }),
+                        )| {
+                            Some(InsertCharLspCtx {
+                                lsp,
+                                entity,
+                                service_ref: service_ref.as_deref(),
+                                capabilities: capabilities.as_deref()?,
+                                completion_state: completion_state.as_deref_mut()?,
+                                completion_lifecycle: completion_lifecycle.as_deref_mut()?,
+                                lsp_document: lsp_document.as_deref_mut(),
+                                syntax_tree: *syntax_tree,
+                                lsp_requests: &mut lsp_requests,
+                                suggest,
+                            })
+                        },
+                    ),
                 );
             }
         }
