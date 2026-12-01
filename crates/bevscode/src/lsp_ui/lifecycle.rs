@@ -1,48 +1,21 @@
 use bevy::prelude::*;
+use bevy_lsp::LspRequestId;
 use lsp_types::*;
 
-/// Dismiss-side lifecycle state shared by all five LSP popups.
+/// Dismiss-side and request-tracking lifecycle state shared by LSP popups.
 ///
 /// Not a `Component` itself — wrapped by the five typed lifecycle
 /// Components ([`HoverLifecycle`] et al.) so each popup gets its own
 /// instance on the editor entity and a `Query<&mut HoverLifecycle>`
 /// doesn't conflict with `Query<&mut CompletionLifecycle>`.
-///
-/// The shared concerns live here so we only encode the dismiss state
-/// machine once:
-///
-/// - `request_id` deduplicates LSP responses — bumped on every send
-///   AND on every dismiss, so any in-flight response for a popup that
-///   has since closed (or been retriggered at a different position)
-///   is dropped by the response handler's id check.
-/// - `popup_entity` is the chrome `Entity` produced by the renderer.
-///   `None` while the popup is hidden; the renderer writes it when it
-///   spawns chrome and clears it on dismiss.
-/// - `pointer_in_popup` is flipped by `Pointer<Over>`/`Pointer<Out>`
-///   observers attached to the popup chrome, so the editor's hover
-///   tracker can tell "pointer left the editor, but landed on my own
-///   popup" from "pointer actually left everything".
-/// - `dismiss_after` is the *grace* timer — `Some` means "schedule
-///   dismiss" and the generic tick system fires the feature's
-///   `dismiss()` only after it elapses with `pointer_in_popup ==
-///   false`. Moving the cursor onto the popup before it fires cancels
-///   it.
-/// - `hot_zone` is the LSP range the popup is "about" (set from the
-///   response). Pointer moves *inside* the range don't re-arm the
-///   debounce timer or cancel the visible popup — fixes the "wobble
-///   within an identifier dismisses my hover" symptom.
 #[derive(Default, Debug)]
 pub struct PopupLifecycleData {
-    pub request_id: u64,
-    /// Highest request id whose response has been accepted into the
-    /// popup state. Newer requests are still in flight; older
-    /// responses are dropped as stale. This lets us accept whichever
-    /// response arrives latest in wall-clock order — important when
-    /// the LSP server takes longer to respond than the user takes to
-    /// re-arm a new request at a nearby position (rust-analyzer cold
-    /// hovers are ~3s; a user moving the mouse may have already armed
-    /// requests 2-3 ahead).
-    pub last_accepted_id: u64,
+    /// Most recently issued request ID, cleared on [`Self::dismiss`].
+    pub latest_request: Option<LspRequestId>,
+    /// Highest request ID whose response was accepted or superseded by dismiss.
+    /// Any response with `id <= last_accepted` (including late responses for
+    /// pre-dismiss requests) is dropped as stale.
+    pub last_accepted: Option<LspRequestId>,
     pub popup_entity: Option<Entity>,
     pub pointer_in_popup: bool,
     pub dismiss_after: Option<Timer>,
@@ -50,53 +23,57 @@ pub struct PopupLifecycleData {
 }
 
 impl PopupLifecycleData {
-    /// Bump and return the next request id. The send-site stamps it
-    /// onto the wire message; the response handler matches.
-    pub fn new_request(&mut self) -> u64 {
-        self.request_id = self.request_id.wrapping_add(1);
-        self.request_id
+    /// Allocate and record the next request ID.
+    pub fn new_request(&mut self) -> LspRequestId {
+        let id = LspRequestId::next();
+        self.latest_request = Some(id);
+        id
     }
 
-    /// Bump the id (invalidating any in-flight response), clear the
-    /// popup-entity ref and the hot zone, and cancel any pending
-    /// dismiss timer. Callers also reset their feature-specific state
-    /// (selected_index, content, etc.).
+    /// Invalidate any pending pre-dismiss requests, clear the popup-entity ref
+    /// and hot zone, and cancel any pending dismiss timer.
     pub fn dismiss(&mut self) {
-        self.request_id = self.request_id.wrapping_add(1);
-        self.last_accepted_id = self.request_id;
+        self.last_accepted = match (self.last_accepted, self.latest_request) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        self.latest_request = None;
         self.popup_entity = None;
         self.hot_zone = None;
         self.dismiss_after = None;
         self.pointer_in_popup = false;
     }
 
-    /// Returns `true` when a response with `id` should supersede
-    /// whatever is currently in the popup. Used by response handlers
-    /// in place of a strict `id == request_id` check, which loses
-    /// responses whenever the user has re-armed before the previous
-    /// reply arrives. Accepts responses for *any* request the editor
-    /// has actually sent (`id <= request_id`) and that is newer than
-    /// what the popup is currently showing (`id > last_accepted_id`).
-    pub fn accept_response(&mut self, id: u64) -> bool {
-        if id == 0 || id > self.request_id || id <= self.last_accepted_id {
+    /// Returns `true` when a response with `id` should supersede whatever is
+    /// currently displayed: an in-flight request (`id <= latest_request`) that
+    /// is strictly newer than anything already shown or dismissed.
+    pub fn accept_response(&mut self, id: LspRequestId) -> bool {
+        let Some(latest) = self.latest_request else {
+            return false;
+        };
+        if id > latest {
             return false;
         }
-        self.last_accepted_id = id;
+        if self.last_accepted.is_some_and(|accepted| id <= accepted) {
+            return false;
+        }
+        self.last_accepted = Some(id);
         true
     }
 
-    /// Marks the request `id` as failed. Dismisses only when `id` matches
-    /// the latest issued request (`request_id`) so older cancellations do
-    /// not hide a newer request.
-    pub fn fail_request(&mut self, id: u64) {
-        if id != 0 && id == self.request_id {
+    /// Marks `id` as failed. Dismisses and returns `true` only when `id` matches
+    /// the latest issued request so stale failures do not hide a newer popup.
+    pub fn fail_request(&mut self, id: LspRequestId) -> bool {
+        if self.latest_request == Some(id) {
             self.dismiss();
+            true
+        } else {
+            false
         }
     }
 
     /// Schedule dismissal after `ms` milliseconds. Cancelled by setting
-    /// `dismiss_after = None` (e.g. when the pointer re-enters the
-    /// popup or the hot zone).
+    /// `dismiss_after = None` (e.g. when the pointer re-enters the popup or hot zone).
     pub fn arm_dismiss(&mut self, ms: u32) {
         self.dismiss_after = Some(Timer::new(
             std::time::Duration::from_millis(ms as u64),
@@ -104,9 +81,7 @@ impl PopupLifecycleData {
         ));
     }
 
-    /// True when the LSP `hot_zone` covers `position`. False when no
-    /// hot zone has been published yet (e.g. between debounce-fire and
-    /// response).
+    /// True when the LSP `hot_zone` covers `position`.
     pub fn hot_zone_contains(&self, position: Position) -> bool {
         let Some(range) = self.hot_zone else {
             return false;
@@ -119,15 +94,6 @@ impl PopupLifecycleData {
     }
 }
 
-/// Generate one typed lifecycle Component. Each Component is a newtype
-/// around [`PopupLifecycleData`] that `Deref`s through, so call sites look
-/// like `lc.new_request()` / `lc.popup_entity = …` rather than
-/// `lc.0.new_request()`.
-///
-/// The peer `PopupBackref<L>` chrome marker lives in
-/// `lsp_ui_tempera::chrome` — it's a renderer concern (it tags the
-/// rendered chrome entity), so a different renderer can mutate these
-/// lifecycles without inheriting tempera's chrome types.
 macro_rules! lifecycle_component {
     ($lifecycle:ident) => {
         #[derive(Component, Default, Debug)]
@@ -165,11 +131,11 @@ mod tests {
         let b = lc.new_request();
         let c = lc.new_request();
         assert!(a < b && b < c);
-        assert_eq!(lc.request_id, c);
+        assert_eq!(lc.latest_request, Some(c));
     }
 
     #[test]
-    fn dismiss_bumps_id_and_clears_state() {
+    fn dismiss_invalidates_pending_and_clears_state() {
         let mut lc = PopupLifecycleData::default();
         let id_before = lc.new_request();
         lc.popup_entity = Some(Entity::from_raw_u32(42).unwrap());
@@ -179,11 +145,18 @@ mod tests {
 
         lc.dismiss();
 
-        assert_eq!(lc.request_id, id_before.wrapping_add(1));
+        assert!(lc.latest_request.is_none());
+        assert_eq!(lc.last_accepted, Some(id_before));
+        assert!(!lc.accept_response(id_before));
         assert!(lc.popup_entity.is_none());
         assert!(lc.hot_zone.is_none());
         assert!(lc.dismiss_after.is_none());
         assert!(!lc.pointer_in_popup);
+
+        // Even after starting a new request, pre-dismiss replies remain rejected.
+        let id_after = lc.new_request();
+        assert!(!lc.accept_response(id_before));
+        assert!(lc.accept_response(id_after));
     }
 
     #[test]
@@ -215,44 +188,33 @@ mod tests {
     }
 
     #[test]
-    fn accept_response_drops_id_zero() {
-        let mut lc = PopupLifecycleData::default();
-        lc.new_request();
-        assert!(!lc.accept_response(0));
-    }
-
-    #[test]
     fn accept_response_drops_unseen_future_ids() {
         let mut lc = PopupLifecycleData::default();
-        lc.new_request(); // request_id = 1
-        assert!(!lc.accept_response(2));
-        assert_eq!(lc.last_accepted_id, 0);
+        let first = lc.new_request();
+        let future = LspRequestId::next();
+        assert!(future > first);
+        assert!(!lc.accept_response(future));
+        assert!(lc.last_accepted.is_none());
     }
 
     #[test]
     fn accept_response_drops_already_superseded() {
         let mut lc = PopupLifecycleData::default();
-        lc.new_request();
-        lc.new_request(); // request_id = 2
-        assert!(lc.accept_response(2));
-        assert_eq!(lc.last_accepted_id, 2);
-        // A late-arriving response for the older request is now stale.
-        assert!(!lc.accept_response(1));
+        let id1 = lc.new_request();
+        let id2 = lc.new_request();
+        assert!(lc.accept_response(id2));
+        assert_eq!(lc.last_accepted, Some(id2));
+        assert!(!lc.accept_response(id1));
     }
 
     #[test]
     fn accept_response_accepts_older_inflight_when_no_newer_seen() {
-        // The case that motivated the helper: user re-arms requests
-        // 1, 2, 3 before any response arrives. Response for 2 lands
-        // first; it should display. Response for 1 then arrives — it's
-        // stale because 2 has already been shown. Response for 3
-        // arrives — it should supersede 2.
         let mut lc = PopupLifecycleData::default();
-        lc.new_request();
-        lc.new_request();
-        lc.new_request(); // request_id = 3
-        assert!(lc.accept_response(2));
-        assert!(!lc.accept_response(1));
-        assert!(lc.accept_response(3));
+        let id1 = lc.new_request();
+        let id2 = lc.new_request();
+        let id3 = lc.new_request();
+        assert!(lc.accept_response(id2));
+        assert!(!lc.accept_response(id1));
+        assert!(lc.accept_response(id3));
     }
 }

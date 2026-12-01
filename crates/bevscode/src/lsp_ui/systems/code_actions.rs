@@ -6,8 +6,10 @@ use lsp_types::*;
 use crate::types::CodeEditor;
 
 use super::super::state::{CodeActionsLifecycle, LspCodeActionsPopup};
+use super::rename::WorkspaceEditRequested;
 use bevy_lsp::{
-    CodeActionOrCommand, LspCodeActionsResponse, LspMessage, LspRequest, ServerCapabilities,
+    CodeActionOrCommand, LspCodeActionsResponse, LspDocumentOf, LspOutbound, LspRequest,
+    LspRequestId, LspServerCapabilities,
 };
 
 pub fn on_lsp_code_actions(
@@ -28,23 +30,15 @@ pub fn on_lsp_code_actions(
         return;
     }
     action_state.actions = ev.actions.clone();
-    action_state.visible = !action_state.actions.is_empty();
     action_state.selected_index = 0;
 }
 
-/// Send `textDocument/codeAction`. The id-bump lives on
-/// [`CodeActionsLifecycle`] so the response handler can drop stale
-/// results.
-///
-/// Helper, not a system — no producer wires this up yet. A future
-/// "lightbulb / quick-fix" trigger system (cursor-on-diagnostic or
-/// explicit `Ctrl+.`) will call this directly with the relevant range
-/// and the diagnostics intersecting it.
+/// Send `textDocument/codeAction`, stamped onto [`CodeActionsLifecycle`].
 #[allow(clippy::too_many_arguments)]
 pub fn request_code_actions(
     entity: Entity,
-    service_ref: Option<&bevy_lsp::LspServiceRef>,
-    capabilities: &ServerCapabilities,
+    document_of: Option<&LspDocumentOf>,
+    capabilities: &LspServerCapabilities,
     uri: &Url,
     range: Range,
     diagnostics: Vec<Diagnostic>,
@@ -55,8 +49,8 @@ pub fn request_code_actions(
         let id = actions_lifecycle.new_request();
         lsp_requests.write(LspRequest::routed(
             entity,
-            service_ref,
-            LspMessage::CodeAction {
+            document_of,
+            LspOutbound::CodeAction {
                 uri: uri.clone(),
                 range,
                 diagnostics,
@@ -66,27 +60,29 @@ pub fn request_code_actions(
     }
 }
 
-/// Execute a code action
+/// Execute a code action (emitting workspace edits if present, then dispatching
+/// any attached command).
 pub fn execute_code_action(
     entity: Entity,
-    service_ref: Option<&bevy_lsp::LspServiceRef>,
+    document_of: Option<&LspDocumentOf>,
     action: &CodeActionOrCommand,
     lsp_requests: &mut MessageWriter<LspRequest>,
+    workspace_edits: &mut MessageWriter<WorkspaceEditRequested>,
 ) {
     match action {
         CodeActionOrCommand::Action(action) => {
-            #[cfg(debug_assertions)]
             if let Some(edit) = &action.edit {
-                debug!("[LSP] Code action has workspace edit: {:?}", edit);
+                workspace_edits.write(WorkspaceEditRequested { edit: edit.clone() });
             }
 
             if let Some(command) = &action.command {
                 lsp_requests.write(LspRequest::routed(
                     entity,
-                    service_ref,
-                    LspMessage::ExecuteCommand {
+                    document_of,
+                    LspOutbound::ExecuteCommand {
                         command: command.command.clone(),
-                        arguments: command.arguments.clone(),
+                        arguments: command.arguments.clone().unwrap_or_default(),
+                        id: LspRequestId::next(),
                     },
                 ));
             }
@@ -94,10 +90,11 @@ pub fn execute_code_action(
         CodeActionOrCommand::Command(command) => {
             lsp_requests.write(LspRequest::routed(
                 entity,
-                service_ref,
-                LspMessage::ExecuteCommand {
+                document_of,
+                LspOutbound::ExecuteCommand {
                     command: command.command.clone(),
-                    arguments: command.arguments.clone(),
+                    arguments: command.arguments.clone().unwrap_or_default(),
+                    id: LspRequestId::next(),
                 },
             ));
         }

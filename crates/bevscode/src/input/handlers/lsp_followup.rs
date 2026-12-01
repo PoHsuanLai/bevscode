@@ -6,14 +6,14 @@ use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 
 /// Carries the action snapshot from `dispatch_action_events` to
-/// `lsp_followup`. Cleared at the end of `lsp_followup` so it never leaks
+/// `lsp_followup`. Reset at the start of `lsp_followup` so it never leaks
 /// into the next frame.
-#[derive(Resource, Default, Debug, Clone, Copy)]
-pub struct PendingActionFollowup {
-    /// Backspace; `update_completion_filter` only fires on `DeleteBackward`.
-    pub was_delete_backward: bool,
-    /// `false` short-circuits `lsp_followup` before any LSP work runs.
-    pub action_fired: bool,
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingActionFollowup {
+    #[default]
+    Idle,
+    Action,
+    DeleteBackward,
 }
 
 pub fn lsp_followup(
@@ -32,11 +32,10 @@ pub fn lsp_followup(
         With<CodeEditor>,
     >,
 ) {
-    if !pending.action_fired {
+    let snapshot = std::mem::take(&mut *pending);
+    if snapshot != PendingActionFollowup::DeleteBackward {
         return;
     }
-    let snapshot = *pending;
-    pending.action_fired = false;
 
     let Some(entity) = input_focus.get() else {
         return;
@@ -50,21 +49,18 @@ pub fn lsp_followup(
         return;
     };
 
-    // (1) Backspace inside an active completion popup refilters or hides
-    //     the popup based on whether the cursor is still past the popup's
-    //     anchor position.
-    if snapshot.was_delete_backward && completion_state.visible {
+    // Backspace inside an active completion popup refilters or hides
+    // the popup based on whether the cursor is still past the popup's
+    // anchor position.
+    if completion_state.visible {
         if cursor.cursor_pos > completion_state.start_char_index {
             crate::input::actions::update_completion_filter(
                 cursor,
                 buffer.rope(),
                 &mut completion_state,
             );
-        } else if cursor.cursor_pos == completion_state.start_char_index {
-            // Empty prefix: hide (Zed behavior).
-            completion_state.dismiss();
-            completion_lifecycle.dismiss();
         } else {
+            // Empty prefix or cursor moved before anchor: hide.
             completion_state.dismiss();
             completion_lifecycle.dismiss();
         }

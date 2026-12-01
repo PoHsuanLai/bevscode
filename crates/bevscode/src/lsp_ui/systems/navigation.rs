@@ -10,46 +10,37 @@ use crate::types::{CodeEditor, CursorState};
 
 use bevy_lsp::{
     lsp_position_to_rope_char, LspDefinitionResponse, LspDocument, LspReferencesResponse,
-    PositionEncoding, ServerCapabilities,
+    LspServerCapabilities, PositionEncoding,
 };
 
-/// Message emitted when navigation to a different file is requested
+/// Message emitted when navigation to a different file is requested.
 #[derive(bevy::prelude::Message, Clone, Debug)]
 pub struct NavigateToFile {
-    /// URI of the file to open
     pub uri: Url,
-    /// Line number (0-indexed)
     pub line: usize,
-    /// Character position in line (0-indexed)
     pub character: usize,
 }
 
-/// Message emitted when there are multiple definition/reference locations
+/// Message emitted when there are multiple definition/reference locations.
 #[derive(bevy::prelude::Message, Clone, Debug)]
 pub struct MultipleLocations {
-    /// All available locations
     pub locations: Vec<Location>,
-    /// Type of locations (definition, references, etc.)
     pub location_type: LocationType,
 }
 
-/// Type of location event
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocationType {
     Definition,
     References,
 }
 
-/// Editor state mutated by [`on_lsp_definition`]: mutable cursor (moved to
-/// the definition site for same-file jumps) plus the buffer, document, and
-/// capabilities.
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub struct DefinitionResponseRow {
     cursor_state: &'static mut CursorState,
     buffer: &'static InstancedText<RopeBuffer>,
     lsp_document: Option<&'static LspDocument>,
-    capabilities: Option<&'static ServerCapabilities>,
+    capabilities: Option<&'static LspServerCapabilities>,
 }
 
 pub fn on_lsp_definition(
@@ -88,10 +79,10 @@ pub fn on_lsp_definition(
 
     if is_same_file {
         let encoding = capabilities
-            .map(ServerCapabilities::position_encoding)
+            .map(LspServerCapabilities::position_encoding)
             .unwrap_or(PositionEncoding::Utf16);
         cursor_state.cursor_pos =
-            lsp_position_to_rope_char(buffer.rope(), location.range.start, encoding);
+            lsp_position_to_rope_char(buffer.rope(), location.range.start, encoding).get();
     } else {
         navigate_events.write(NavigateToFile {
             uri: location.uri.clone(),

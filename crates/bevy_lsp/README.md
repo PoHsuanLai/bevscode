@@ -17,17 +17,17 @@ The protocol layer lives as **per-entity Components** and **Bevy `Relationship`s
 
 | Type | Kind | What it carries |
 |---|---|---|
-| **`LspClient`** | `Component` | One running language-server peer (`async-lsp 0.2` over Bevy's `AsyncComputeTaskPool`). Automatically `#[require]`s `ServerCapabilities` and `LspRequestOrigins`, and cleans up on removal / despawn. |
+| **`LspClient`** | `Component` | One running language-server peer (`async-lsp 0.2` over Bevy's `AsyncComputeTaskPool`). Automatically `#[require]`s `LspServerCapabilities` and `LspRequestOrigins`, and cleans up on removal / despawn. |
 | **`LspDocument`** | `Component` | One open document (`{ uri, version, language_id }`). Bumped automatically when `LspPlugin` flushes pending changes. |
-| **`LspServiceRef`** | `Component` (`Relationship`) | Points a document/editor entity at its `LspClient` entity; Bevy automatically maintains `LspAttachedDocuments` on the service entity. |
-| **`ServerCapabilities`** | `Component` | Parsed capabilities from the `initialize` response, populated automatically when `LspServerInitialized` arrives. |
+| **`LspDocumentOf`** | `Component` (`Relationship`) | Points a document/editor entity at its `LspClient` entity; Bevy automatically maintains `LspAttachedDocuments` on the client entity. |
+| **`LspServerCapabilities`** | `Component` | Parsed capabilities from the `initialize` response, populated automatically when `LspServerInitialized` arrives. |
 | **`LspRequestOrigins`** | `Component` | Tracks `(request_id -> origin)` so shared `LspClient` entities route reply `EntityEvent`s back to the requesting entity. |
 
 `LspPlugin` schedules three chained sets in `Update`:
 `LspSystems::DrainResponses -> LspSystems::FlushDocumentChanges -> LspSystems::DispatchRequests`.
 
-- **Buffered `Message` streams** (`MessageReader<T>`): `LspDiagnosticsUpdated`, `LspLogMessage`, `LspShowMessage`, `LspProgress`, `LspTelemetry`, `LspLogTrace`, and outbound `LspRequest`.
-- **Targeted `EntityEvent`s** (`On<E>` observers): discrete request replies (`LspHoverResponse`, `LspCompletionResponse`, `LspRequestFailed`, …), lifecycle events (`LspServerInitialized`, `LspServerInitFailed`, `LspServerCrashed`, `LspShutdownAck`), and inbound server requests (`LspConfigurationRequested`, `LspApplyEditRequested`, …).
+- **Buffered `Message` streams** (`MessageReader<T>`): `LspDiagnosticsUpdated`, `LspLogReceived`, `LspShowMessageReceived`, `LspProgressUpdated`, `LspTelemetryReceived`, `LspLogTraceReceived`, and outbound `LspRequest`.
+- **Targeted `EntityEvent`s** (`On<E>` observers): discrete request replies (`LspHoverResponse`, `LspCompletionResponse`, `LspRequestFailed`, …), lifecycle events (`LspServerInitialized`, `LspServerInitFailed`, `LspServerCrashed`, `LspServerShutdown`), and inbound server requests (`LspConfigurationRequested`, `LspApplyEditRequested`, …).
 
 ## Quick start
 
@@ -52,20 +52,22 @@ fn setup(mut commands: Commands, mut lsp_w: MessageWriter<LspRequest>) {
     client.start("rust-analyzer", &[]);
 
     let service = commands.spawn(client).id();
-    let doc = commands.spawn((LspDocument::new(uri.clone(), "rust"), LspServiceRef(service))).id();
+    let doc = commands.spawn((LspDocument::new(uri.clone(), "rust"), LspDocumentOf(service))).id();
 
-    lsp_w.write(LspRequest {
-        entity: service,
-        origin: Some(doc),
-        msg: LspMessage::Initialize {
+    lsp_w.write(LspRequest::routed(
+        doc,
+        Some(&LspDocumentOf(service)),
+        LspOutbound::Initialize {
             root_uri,
             capabilities: Box::new(lsp_types::ClientCapabilities::default()),
         },
-    });
+    ));
 }
 
 fn on_hover(trigger: On<LspHoverResponse>) {
-    info!("Hover for {:?}: {}", trigger.entity, trigger.content);
+    if let Some(hover) = &trigger.hover {
+        info!("Hover for {:?}: {}", trigger.entity, hover.content);
+    }
 }
 ```
 
@@ -74,23 +76,22 @@ fn on_hover(trigger: On<LspHoverResponse>) {
 LSP measures positions in **code units of a negotiated encoding** (UTF-16 by spec default). `bevy_lsp::pos` provides conversions between `ropey::Rope` offsets and `lsp_types::Position` for UTF-8, UTF-16, and UTF-32:
 
 ```rust
-use bevy_lsp::{rope_char_to_lsp_position, lsp_position_to_rope_char, PositionEncoding};
+use bevy_lsp::{rope_char_to_lsp_position, lsp_position_to_rope_char, CharOffset, PositionEncoding};
 
-let pos = rope_char_to_lsp_position(&rope, cursor_char, PositionEncoding::Utf16);
+let pos = rope_char_to_lsp_position(&rope, CharOffset(cursor_char), PositionEncoding::Utf16);
 let back = lsp_position_to_rope_char(&rope, pos, PositionEncoding::Utf16);
 ```
 
 ## Capability-aware sending
 
-Before sending a feature-specific request, check `ServerCapabilities`:
+Before sending a feature-specific request, check `LspServerCapabilities`:
 
 ```rust
 if capabilities.supports_hover() {
-    lsp_w.write(LspRequest {
-        entity: service,
-        origin: Some(editor),
-        msg: LspMessage::Hover { uri, position, id: 1 },
-    });
+    lsp_w.write(LspRequest::direct(
+        service,
+        LspOutbound::Hover { uri, position, id: LspRequestId::next() },
+    ));
 }
 ```
 

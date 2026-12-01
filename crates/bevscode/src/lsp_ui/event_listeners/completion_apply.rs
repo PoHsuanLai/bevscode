@@ -3,13 +3,13 @@ use bevy::prelude::*;
 use bevy_instanced_text_editor::{
     AnchorBias, EditHistoryState, EditKind, RopeBuffer, SelectionState,
 };
-use bevy_lsp::{LspMessage, LspRequest, LspServiceRef, ServerCapabilities};
+use bevy_lsp::{LspDocumentOf, LspOutbound, LspRequest, LspRequestId, LspServerCapabilities};
 
 use crate::text_view::InstancedText;
 use crate::types::events::{CompletionApplied, CompletionDismissed};
 use crate::types::{CodeEditor, CursorState};
 
-use super::super::completion::{LspCompletionPopup, UnifiedCompletionItem};
+use super::super::completion::{CompletionResolveState, LspCompletionPopup, UnifiedCompletionItem};
 use super::super::snippet;
 use super::super::state::{CompletionLifecycle, SessionTabstop, TabstopSession};
 use super::tabstops::focus_tabstop;
@@ -67,20 +67,20 @@ pub fn drive_completion_resolve(
         (
             Entity,
             &mut LspCompletionPopup,
-            &ServerCapabilities,
-            Option<&LspServiceRef>,
+            &LspServerCapabilities,
+            Option<&LspDocumentOf>,
         ),
         With<CodeEditor>,
     >,
     mut lsp_requests: MessageWriter<LspRequest>,
-    mut last_selected: Local<Option<usize>>,
+    mut last_selected: Local<Option<(Entity, usize)>>,
     input_focus: Res<InputFocus>,
 ) {
     let Some(focused) = input_focus.get() else {
         *last_selected = None;
         return;
     };
-    let Ok((entity, mut popup, caps, service_ref)) = query.get_mut(focused) else {
+    let Ok((entity, mut popup, caps, document_of)) = query.get_mut(focused) else {
         *last_selected = None;
         return;
     };
@@ -92,10 +92,10 @@ pub fn drive_completion_resolve(
         return;
     }
     let current = popup.selected_index;
-    if Some(current) == *last_selected {
+    if *last_selected == Some((entity, current)) {
         return;
     }
-    *last_selected = Some(current);
+    *last_selected = Some((entity, current));
 
     let filtered = popup.filtered_items();
     let Some(item) = filtered.get(current).cloned() else {
@@ -107,18 +107,21 @@ pub fn drive_completion_resolve(
     if popup.resolved.contains_key(&lsp_item.label) {
         return;
     }
-    if let Some((label, _)) = &popup.pending_resolve {
-        if label == &lsp_item.label {
-            return;
-        }
+    if matches!(
+        &popup.resolve_state,
+        CompletionResolveState::InFlight { label, .. } if label == &lsp_item.label
+    ) {
+        return;
     }
-    popup.resolve_request_id = popup.resolve_request_id.wrapping_add(1);
-    let id = popup.resolve_request_id;
-    popup.pending_resolve = Some((lsp_item.label.clone(), id));
+    let id = LspRequestId::next();
+    popup.resolve_state = CompletionResolveState::InFlight {
+        label: lsp_item.label.clone(),
+        request_id: id,
+    };
     lsp_requests.write(LspRequest::routed(
         entity,
-        service_ref,
-        LspMessage::ResolveCompletionItem { item: lsp_item, id },
+        document_of,
+        LspOutbound::ResolveCompletionItem { item: lsp_item, id },
     ));
 }
 

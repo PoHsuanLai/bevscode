@@ -7,12 +7,10 @@ use bevy_instanced_text_editor::RopeBuffer;
 use crate::text_view::InstancedText;
 use crate::types::{CodeEditor, CursorState};
 
-use super::super::completion::LspCompletionPopup;
+use super::super::completion::{CompletionResolveState, LspCompletionPopup};
 use super::super::state::CompletionLifecycle;
-use bevy_lsp::{LspCompletionResponse, LspResolvedCompletionItem};
+use bevy_lsp::{LspCompletionItemResolveResponse, LspCompletionResponse};
 
-/// Editor state mutated by [`on_lsp_completion`]: cursor + buffer for
-/// prefix checking, plus the mutable completion popup state / lifecycle.
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub struct CompletionResponseRow {
@@ -23,7 +21,7 @@ pub struct CompletionResponseRow {
     suggest: Option<&'static crate::settings::Suggest>,
 }
 
-/// Drop stale completion responses, reset resolve cache, decide visibility
+/// Drop stale completion responses, reset resolve cache, and decide visibility
 /// based on whether the cursor is still in the prefix word.
 pub fn on_lsp_completion(
     trigger: On<LspCompletionResponse>,
@@ -71,15 +69,11 @@ pub fn on_lsp_completion(
     completion_state.selected_index = completion_state
         .preselect_index(&filtered, mode)
         .unwrap_or(0);
-    // New item list invalidates any cached resolves keyed by labels that
-    // may no longer be present.
-    completion_state.resolved.clear();
-    completion_state.pending_resolve = None;
-    completion_state.resolve_request_id = completion_state.resolve_request_id.wrapping_add(1);
+    completion_state.invalidate_resolves();
 }
 
 pub fn on_lsp_resolved_completion(
-    trigger: On<LspResolvedCompletionItem>,
+    trigger: On<LspCompletionItemResolveResponse>,
     mut query: Query<&mut LspCompletionPopup, With<CodeEditor>>,
 ) {
     let ev = trigger.event();
@@ -87,19 +81,18 @@ pub fn on_lsp_resolved_completion(
         return;
     };
     trace!(
-        "[LSP] ResolvedCompletionItem(id={}, label={})",
+        "[LSP] CompletionItemResolve(id={}, label={})",
         ev.id,
         ev.item.label
     );
-    if ev.id != completion_state.resolve_request_id {
-        return;
-    }
-    if let Some((label, pending_id)) = &completion_state.pending_resolve {
-        if *pending_id == ev.id && label == &ev.item.label {
-            completion_state
-                .resolved
-                .insert(ev.item.label.clone(), ev.item.clone());
-            completion_state.pending_resolve = None;
-        }
+    if matches!(
+        &completion_state.resolve_state,
+        CompletionResolveState::InFlight { label, request_id }
+            if *request_id == ev.id && label == &ev.item.label
+    ) {
+        completion_state
+            .resolved
+            .insert(ev.item.label.clone(), (*ev.item).clone());
+        completion_state.resolve_state = CompletionResolveState::Idle;
     }
 }

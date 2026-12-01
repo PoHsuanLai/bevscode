@@ -110,16 +110,16 @@ type HoverTimerStateQuery<'w, 's> = Query<
     (
         Entity,
         Option<&'static bevy_lsp::LspDocument>,
-        Option<&'static bevy_lsp::ServerCapabilities>,
+        Option<&'static bevy_lsp::LspServerCapabilities>,
         &'static mut crate::lsp_ui::state::LspHoverPopup,
         &'static mut crate::lsp_ui::state::HoverLifecycle,
-        Option<&'static bevy_lsp::LspServiceRef>,
+        Option<&'static bevy_lsp::LspDocumentOf>,
     ),
     With<CodeEditor>,
 >;
 
 #[cfg(feature = "lsp")]
-use bevy_lsp::{LspMessage, LspRequest};
+use bevy_lsp::{CharOffset, LspOutbound, LspRequest, LspRequestId};
 
 /// Convert a Bevy picking [`HitData`] position to viewport-local pixel
 /// coordinates. The UI picking backend reports `hit.position` as a
@@ -365,7 +365,7 @@ pub fn on_alt_click(
     #[cfg(feature = "lsp")]
     {
         if let Ok((mut hover_state, mut hover_lifecycle)) = lsp_query.get_mut(entity) {
-            hover_state.reset();
+            hover_state.dismiss();
             hover_lifecycle.dismiss();
         }
     }
@@ -377,8 +377,8 @@ type CtrlClickLspQuery<'w, 's> = Query<
     's,
     (
         Option<&'static bevy_lsp::LspDocument>,
-        Option<&'static bevy_lsp::LspServiceRef>,
-        Option<&'static bevy_lsp::ServerCapabilities>,
+        Option<&'static bevy_lsp::LspDocumentOf>,
+        Option<&'static bevy_lsp::LspServerCapabilities>,
     ),
     With<CodeEditor>,
 >;
@@ -405,7 +405,7 @@ pub fn on_ctrl_click_goto_definition(
     else {
         return;
     };
-    let Ok((lsp_document, service_ref, capabilities)) = lsp_query.get(entity) else {
+    let Ok((lsp_document, document_of, capabilities)) = lsp_query.get(entity) else {
         return;
     };
     let Some(doc) = lsp_document else {
@@ -441,16 +441,17 @@ pub fn on_ctrl_click_goto_definition(
     }
 
     let encoding = capabilities
-        .map(bevy_lsp::ServerCapabilities::position_encoding)
+        .map(bevy_lsp::LspServerCapabilities::position_encoding)
         .unwrap_or(bevy_lsp::PositionEncoding::Utf16);
-    let lsp_position = bevy_lsp::rope_char_to_lsp_position(buffer.rope(), char_pos, encoding);
+    let lsp_position =
+        bevy_lsp::rope_char_to_lsp_position(buffer.rope(), CharOffset(char_pos), encoding);
     lsp_requests.write(LspRequest::routed(
         entity,
-        service_ref,
-        LspMessage::GotoDefinition {
+        document_of,
+        LspOutbound::GotoDefinition {
             uri: doc.uri.clone(),
             position: lsp_position,
-            id: crate::lsp_ui::session::next_lsp_request_id(),
+            id: LspRequestId::next(),
         },
     ));
 }
@@ -470,6 +471,7 @@ pub fn on_pointer_move_for_hover(
         (
             &mut crate::lsp_ui::state::LspHoverPopup,
             &mut crate::lsp_ui::state::HoverLifecycle,
+            Option<&bevy_lsp::LspServerCapabilities>,
         ),
         With<CodeEditor>,
     >,
@@ -483,7 +485,8 @@ pub fn on_pointer_move_for_hover(
     if !hover_settings.hover.enabled {
         return;
     }
-    let Ok((mut hover_state, mut hover_lifecycle)) = hover_query.get_mut(entity) else {
+    let Ok((mut hover_state, mut hover_lifecycle, capabilities)) = hover_query.get_mut(entity)
+    else {
         return;
     };
 
@@ -543,23 +546,27 @@ pub fn on_pointer_move_for_hover(
     // timer or clearing `visible` would make the popup churn while the
     // user moves between two characters of the same identifier.
     if hover_lifecycle.popup_entity.is_some() {
+        let encoding = capabilities
+            .map(bevy_lsp::LspServerCapabilities::position_encoding)
+            .unwrap_or(bevy_lsp::PositionEncoding::Utf16);
         let lsp_position = bevy_lsp::rope_char_to_lsp_position(
             buffer.rope(),
-            char_pos.min(buffer.len_chars()),
-            bevy_lsp::PositionEncoding::Utf16,
+            CharOffset(char_pos.min(buffer.len_chars())),
+            encoding,
         );
         if hover_lifecycle.hot_zone_contains(lsp_position) {
             return;
         }
     }
 
-    if hover_state.trigger_char_index != char_pos {
-        hover_state.trigger_char_index = char_pos;
+    let char_offset = CharOffset(char_pos);
+    if hover_state.trigger_char_index != char_offset {
+        hover_state.trigger_char_index = char_offset;
         hover_state.timer = Some(Timer::new(
             std::time::Duration::from_millis(hover_settings.hover.delay_ms),
             TimerMode::Once,
         ));
-        hover_state.visible = false;
+        hover_state.hide();
     }
 }
 
@@ -599,7 +606,7 @@ pub fn tick_lsp_hover_timer(
     time: Res<Time>,
     mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
 ) {
-    for (entity, lsp_document, capabilities, mut hover_state, mut hover_lifecycle, service_ref) in
+    for (entity, lsp_document, capabilities, mut hover_state, mut hover_lifecycle, document_of) in
         state_query.iter_mut()
     {
         let Ok(buffer) = editor_query.get(entity) else {
@@ -617,21 +624,22 @@ pub fn tick_lsp_hover_timer(
         let Some(doc) = lsp_document else { continue };
 
         // Clamp to last char of line (exclude newline).
-        let current_char_pos = hover_state.trigger_char_index.min(buffer.len_chars());
+        let current_char_pos = hover_state.trigger_char_index.get().min(buffer.len_chars());
         let line_index = buffer.char_to_line(current_char_pos);
         let line_start = buffer.line_to_char(line_index);
         let line_len = buffer.line(line_index).len_chars();
         let clamped = line_start + (current_char_pos - line_start).min(line_len.saturating_sub(1));
         let encoding = capabilities
-            .map(bevy_lsp::ServerCapabilities::position_encoding)
+            .map(bevy_lsp::LspServerCapabilities::position_encoding)
             .unwrap_or(bevy_lsp::PositionEncoding::Utf16);
-        let lsp_position = bevy_lsp::rope_char_to_lsp_position(buffer.rope(), clamped, encoding);
+        let lsp_position =
+            bevy_lsp::rope_char_to_lsp_position(buffer.rope(), CharOffset(clamped), encoding);
 
         let id = hover_lifecycle.new_request();
         lsp_requests.write(LspRequest::routed(
             entity,
-            service_ref,
-            LspMessage::Hover {
+            document_of,
+            LspOutbound::Hover {
                 uri: doc.uri.clone(),
                 position: lsp_position,
                 id,

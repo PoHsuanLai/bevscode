@@ -18,7 +18,8 @@ use bevy_ecs::world::DeferredWorld;
 use bevy_log::{debug, info, warn};
 use bevy_tasks::{AsyncComputeTaskPool, Task};
 use futures::channel::oneshot;
-use futures::future::{abortable, AbortHandle, FutureExt, Shared};
+use futures::future::{abortable, AbortHandle, Shared};
+use futures::FutureExt;
 use lsp_types::notification::{
     Exit as ExitNotif, Initialized as InitializedNotif, Notification as LspNotificationTrait,
 };
@@ -29,17 +30,19 @@ use lsp_types::*;
 use tower::ServiceBuilder;
 
 use router::build_router;
-pub(crate) use router::{fulfill_slot, InboundReplySlots};
+pub(crate) use router::{lock_unpoisoned, InboundReply, InboundReplySlots};
 
-use crate::capabilities::ServerCapabilities as LspServerCapabilities;
+use crate::capabilities::LspServerCapabilities;
 use crate::dispatch::dispatch;
+use crate::error::{LspCrashReason, LspProtocolError};
 use crate::messages::{
-    LspMessage, LspRequestFailed, LspResponse, LspServerCrashed, LspShutdownAck,
+    LspOutbound, LspRequestFailed, LspResponse, LspServerCrashed, LspServerShutdown,
 };
 use crate::routing::LspRequestOrigins;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::transport::StdioTransport;
 use crate::transport::{LspTransport, MaybeSend};
+use crate::types::{LspMethod, LspRequestId};
 
 /// Spawn on Bevy's compute pool: `spawn_local` on wasm32 (`!Send` handles),
 /// thread-pooled `spawn` elsewhere.
@@ -59,30 +62,57 @@ where
 }
 
 pub(crate) type Tx = async_channel::Sender<LspResponse>;
-pub(crate) type InflightAborts = Arc<Mutex<HashMap<u64, AbortHandle>>>;
+pub(crate) type InflightAborts = Arc<Mutex<HashMap<LspRequestId, AbortHandle>>>;
+
+#[derive(Default)]
+enum ClientState {
+    #[default]
+    Unstarted,
+    Running(RunningSession),
+}
+
+struct RunningSession {
+    server: ServerSocket,
+    phase: SessionPhase,
+    /// Shared across retryable `initialize` attempts after an `InitFailed`.
+    connect_pid: Shared<oneshot::Receiver<Option<u32>>>,
+    shutting_down: Arc<AtomicBool>,
+    _driver: Task<()>,
+}
+
+enum SessionPhase {
+    AwaitingInit { pre_init_queue: Vec<LspOutbound> },
+    Initializing { pre_init_queue: Vec<LspOutbound> },
+    Ready,
+    Stopped,
+}
+
+impl SessionPhase {
+    fn pre_init_queue_mut(&mut self) -> Option<&mut Vec<LspOutbound>> {
+        match self {
+            Self::AwaitingInit { pre_init_queue } | Self::Initializing { pre_init_queue } => {
+                Some(pre_init_queue)
+            }
+            Self::Ready | Self::Stopped => None,
+        }
+    }
+}
 
 #[derive(Component)]
 #[require(LspServerCapabilities, LspRequestOrigins)]
 #[component(on_remove = on_lsp_client_removed)]
 pub struct LspClient {
-    server: Option<ServerSocket>,
+    state: ClientState,
     response_tx: async_channel::Sender<LspResponse>,
     response_rx: async_channel::Receiver<LspResponse>,
-    initialized: bool,
-    init_started: bool,
-    _tasks: Vec<Task<()>>,
-    pre_init_queue: Vec<LspMessage>,
-    shutting_down: Arc<AtomicBool>,
     next_inbound_request_id: Arc<AtomicU64>,
     inbound_slots: Arc<InboundReplySlots>,
     inflight_aborts: InflightAborts,
-    connect_rx: Option<Shared<oneshot::Receiver<Option<u32>>>>,
 }
 
 fn on_lsp_client_removed(mut world: DeferredWorld, ctx: HookContext) {
-    if let Some(client) = world.get_mut::<LspClient>(ctx.entity) {
-        client.shutting_down.store(true, Ordering::Release);
-        client.abort_all_inflight();
+    if let Some(mut client) = world.get_mut::<LspClient>(ctx.entity) {
+        client.teardown_running();
     }
 }
 
@@ -96,18 +126,12 @@ impl LspClient {
     pub fn new() -> Self {
         let (response_tx, response_rx) = async_channel::unbounded();
         Self {
-            server: None,
+            state: ClientState::Unstarted,
             response_tx,
             response_rx,
-            initialized: false,
-            init_started: false,
-            _tasks: Vec::new(),
-            pre_init_queue: Vec::new(),
-            shutting_down: Arc::new(AtomicBool::new(false)),
             next_inbound_request_id: Arc::new(AtomicU64::new(1)),
             inbound_slots: Arc::new(InboundReplySlots::default()),
             inflight_aborts: Arc::new(Mutex::new(HashMap::new())),
-            connect_rx: None,
         }
     }
 
@@ -125,19 +149,8 @@ impl LspClient {
     /// launching the new transport.
     pub fn start_with<T: LspTransport>(&mut self, transport: T) {
         // Retire any previous session without letting its exiting driver emit a spurious crash.
-        self.shutting_down.store(true, Ordering::Release);
-        self._tasks.clear();
-        self.abort_all_inflight();
-        self.pre_init_queue.clear();
-        self.initialized = false;
-        self.init_started = false;
-        self.shutting_down = Arc::new(AtomicBool::new(false));
-        // Fresh channel and inbound slots per session: detached tasks from the old session
-        // keep the old (now unread) channel, so their late responses can't reach this one.
-        let (response_tx, response_rx) = async_channel::unbounded();
-        self.response_tx = response_tx;
-        self.response_rx = response_rx;
-        self.inbound_slots = Arc::new(InboundReplySlots::default());
+        self.teardown_running();
+        while self.response_rx.try_recv().is_ok() {}
 
         let bridge_tx = self.response_tx.clone();
         let next_id = self.next_inbound_request_id.clone();
@@ -151,12 +164,11 @@ impl LspClient {
                 .service(router)
         });
 
-        self.server = Some(server);
-
         let watchdog_tx = self.response_tx.clone();
-        let watchdog_flag = self.shutting_down.clone();
+        let shutting_down = Arc::new(AtomicBool::new(false));
+        let watchdog_flag = shutting_down.clone();
         let (connect_tx, connect_rx) = oneshot::channel();
-        self.connect_rx = Some(connect_rx.shared());
+        let connect_pid = connect_rx.shared();
 
         info!("[LSP] start_with: scheduling driver task on AsyncComputeTaskPool");
         let driver = spawn_task(async move {
@@ -173,6 +185,9 @@ impl LspClient {
                         let _ = watchdog_tx.try_send(
                             LspServerCrashed {
                                 entity: Entity::PLACEHOLDER,
+                                reason: LspCrashReason::ConnectFailed {
+                                    message: err.to_string(),
+                                },
                             }
                             .into(),
                         );
@@ -197,94 +212,134 @@ impl LspClient {
             info!("[LSP] transport handle exited");
 
             if !watchdog_flag.load(Ordering::Acquire) {
-                if let Err(err) = outcome {
-                    warn!("[LSP] main loop exited unexpectedly: {err}");
-                } else {
-                    warn!("[LSP] main loop exited unexpectedly");
-                }
+                let reason = match outcome {
+                    Err(err) => {
+                        warn!("[LSP] main loop exited unexpectedly: {err}");
+                        LspCrashReason::MainLoopFailed(err.into())
+                    }
+                    Ok(()) => {
+                        warn!("[LSP] main loop exited unexpectedly");
+                        LspCrashReason::UnexpectedExit
+                    }
+                };
                 let _ = watchdog_tx.try_send(
                     LspServerCrashed {
                         entity: Entity::PLACEHOLDER,
+                        reason,
                     }
                     .into(),
                 );
             }
         });
 
-        self._tasks.push(driver);
+        self.state = ClientState::Running(RunningSession {
+            server,
+            phase: SessionPhase::AwaitingInit {
+                pre_init_queue: Vec::new(),
+            },
+            connect_pid,
+            shutting_down,
+            _driver: driver,
+        });
     }
 
-    pub fn started(&self) -> bool {
-        self.server.is_some()
+    pub fn is_started(&self) -> bool {
+        matches!(self.state, ClientState::Running(_))
     }
 
-    pub fn send(&mut self, message: LspMessage) {
-        let Some(server) = self.server.clone() else {
+    pub fn is_ready(&self) -> bool {
+        matches!(
+            self.state,
+            ClientState::Running(RunningSession {
+                phase: SessionPhase::Ready,
+                ..
+            })
+        )
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        matches!(
+            &self.state,
+            ClientState::Running(session) if session.shutting_down.load(Ordering::Acquire)
+        )
+    }
+
+    pub fn send(&mut self, outbound: LspOutbound) {
+        match outbound {
+            LspOutbound::Initialize {
+                root_uri,
+                capabilities,
+            } => self.start_initialize(root_uri, capabilities),
+            LspOutbound::CancelRequest { id } => {
+                if let Some(handle) = lock_unpoisoned(&self.inflight_aborts).remove(&id) {
+                    handle.abort();
+                }
+                if let ClientState::Running(session) = &mut self.state {
+                    if let Some(queue) = session.phase.pre_init_queue_mut() {
+                        queue.retain(|m| m.request_id() != Some(id));
+                    }
+                }
+            }
+            LspOutbound::Shutdown => self.shutdown(),
+            LspOutbound::Exit => {
+                self.abort_all_inflight();
+                if let ClientState::Running(session) = &mut self.state {
+                    session.shutting_down.store(true, Ordering::Release);
+                    session.phase = SessionPhase::Stopped;
+                    fire::<ExitNotif>(&session.server, ());
+                }
+            }
+            other => {
+                let ClientState::Running(session) = &mut self.state else {
+                    #[cfg(debug_assertions)]
+                    debug!("[LSP] send() called before start(); dropping message");
+                    return;
+                };
+                match &mut session.phase {
+                    SessionPhase::AwaitingInit { pre_init_queue }
+                    | SessionPhase::Initializing { pre_init_queue } => {
+                        pre_init_queue.push(other);
+                    }
+                    SessionPhase::Ready => dispatch(
+                        &session.server,
+                        &self.response_tx,
+                        &self.inbound_slots,
+                        &self.inflight_aborts,
+                        other,
+                    ),
+                    SessionPhase::Stopped => {
+                        #[cfg(debug_assertions)]
+                        debug!("[LSP] send() called on stopped session; dropping message");
+                    }
+                }
+            }
+        }
+    }
+
+    fn start_initialize(&mut self, root_uri: Url, capabilities: Box<ClientCapabilities>) {
+        let ClientState::Running(session) = &mut self.state else {
             #[cfg(debug_assertions)]
-            debug!("[LSP] send() called before start(); dropping message");
+            debug!("[LSP] Initialize ignored before start()");
             return;
         };
 
-        match message {
-            LspMessage::Initialize {
-                root_uri,
-                capabilities,
-            } => {
-                self.start_initialize(server, root_uri, capabilities);
+        let pre_init_queue = match &mut session.phase {
+            SessionPhase::AwaitingInit { pre_init_queue } => std::mem::take(pre_init_queue),
+            SessionPhase::Initializing { .. } | SessionPhase::Ready | SessionPhase::Stopped => {
+                debug!("[LSP] ignoring duplicate Initialize request");
+                return;
             }
-            LspMessage::CancelRequest { id } => {
-                if let Some(handle) = self.inflight_aborts.lock().unwrap().remove(&id) {
-                    handle.abort();
-                }
-                self.pre_init_queue.retain(|m| m.request_id() != Some(id));
-            }
-            LspMessage::Shutdown => self.shutdown(),
-            LspMessage::Exit => {
-                // `shutdown()` already sends `exit`; don't send it twice.
-                let already_exiting = self.shutting_down.swap(true, Ordering::AcqRel);
-                self.initialized = false;
-                self.pre_init_queue.clear();
-                self.abort_all_inflight();
-                if !already_exiting {
-                    fire::<ExitNotif>(&server, ());
-                }
-            }
-            other if !self.initialized => {
-                self.pre_init_queue.push(other);
-            }
-            other => dispatch(
-                &server,
-                &self.response_tx,
-                &self.inbound_slots,
-                &self.inflight_aborts,
-                other,
-            ),
-        }
-    }
+        };
+        session.phase = SessionPhase::Initializing { pre_init_queue };
 
-    fn start_initialize(
-        &mut self,
-        server: ServerSocket,
-        root_uri: Url,
-        capabilities: Box<ClientCapabilities>,
-    ) {
-        if self.init_started {
-            debug!("[LSP] ignoring duplicate Initialize request");
-            return;
-        }
-        self.init_started = true;
-
+        let server = session.server.clone();
         let tx = self.response_tx.clone();
-        // Shared (clonable) so a retry after InitFailed/Crashed can await the same connect result.
-        let connect_rx = self.connect_rx.clone();
+        let connect_pid = session.connect_pid.clone();
+
         spawn_task(async move {
             // Wait for transport.connect() so process_id is populated before initialize.
-            let pid = match connect_rx {
-                Some(rx) => match rx.await {
-                    Ok(pid) => pid,
-                    Err(_) => return,
-                },
-                None => return,
+            let Ok(pid) = connect_pid.await else {
+                return;
             };
             #[allow(deprecated)]
             let params = InitializeParams {
@@ -313,12 +368,7 @@ impl LspClient {
                 }
                 Err(err) => {
                     warn!("[LSP] {} failed: {err}", InitializeRequest::METHOD);
-                    emit(
-                        &tx,
-                        LspResponse::InitFailed {
-                            message: err.to_string(),
-                        },
-                    );
+                    emit(&tx, LspResponse::InitFailed { error: err.into() });
                 }
             }
         })
@@ -330,51 +380,59 @@ impl LspClient {
     }
 
     pub(crate) fn complete_initialize(&mut self) {
-        // A late `Initialized` from an init that raced with shutdown must not revive the client.
-        if self.is_shutting_down() {
-            return;
-        }
-        self.initialized = true;
-        for msg in std::mem::take(&mut self.pre_init_queue) {
+        let queued = match &mut self.state {
+            ClientState::Running(session) => match &mut session.phase {
+                SessionPhase::Initializing { pre_init_queue }
+                | SessionPhase::AwaitingInit { pre_init_queue } => {
+                    let q = std::mem::take(pre_init_queue);
+                    session.phase = SessionPhase::Ready;
+                    q
+                }
+                SessionPhase::Ready | SessionPhase::Stopped => Vec::new(),
+            },
+            ClientState::Unstarted => Vec::new(),
+        };
+        for msg in queued {
             self.send(msg);
         }
     }
 
     pub(crate) fn fail_initialize(&mut self) {
-        self.initialized = false;
-        self.init_started = false;
-        self.pre_init_queue.clear();
+        if let ClientState::Running(session) = &mut self.state {
+            if matches!(session.phase, SessionPhase::Initializing { .. }) {
+                session.phase = SessionPhase::AwaitingInit {
+                    pre_init_queue: Vec::new(),
+                };
+            }
+        }
     }
 
     pub(crate) fn on_crashed(&mut self) {
-        self.initialized = false;
-        self.init_started = false;
-        self.pre_init_queue.clear();
         self.abort_all_inflight();
-    }
-
-    pub fn is_ready(&self) -> bool {
-        self.initialized
+        if let ClientState::Running(session) = &mut self.state {
+            session.phase = SessionPhase::Stopped;
+        }
     }
 
     /// Initiate a spec-ordered LSP shutdown: awaits the `shutdown` response,
-    /// emits [`LspShutdownAck`](crate::LspShutdownAck), and then sends `exit`.
+    /// emits [`LspServerShutdown`](crate::LspServerShutdown), and then sends `exit`.
     pub fn shutdown(&mut self) {
-        let Some(server) = self.server.clone() else {
+        let ClientState::Running(session) = &mut self.state else {
             return;
         };
-        if self.shutting_down.swap(true, Ordering::AcqRel) {
+        if session.shutting_down.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.initialized = false;
-        self.pre_init_queue.clear();
+        session.phase = SessionPhase::Stopped;
+        let server = session.server.clone();
         self.abort_all_inflight();
+
         let tx = self.response_tx.clone();
         spawn_task(async move {
             match server.request::<ShutdownRequest>(()).await {
                 Ok(()) => emit(
                     &tx,
-                    LspShutdownAck {
+                    LspServerShutdown {
                         entity: Entity::PLACEHOLDER,
                     }
                     .into(),
@@ -388,12 +446,18 @@ impl LspClient {
         .detach();
     }
 
-    pub fn is_shutting_down(&self) -> bool {
-        self.shutting_down.load(Ordering::Acquire)
+    fn teardown_running(&mut self) {
+        if let ClientState::Running(session) =
+            std::mem::replace(&mut self.state, ClientState::Unstarted)
+        {
+            session.shutting_down.store(true, Ordering::Release);
+            drop(session._driver);
+        }
+        self.abort_all_inflight();
     }
 
     fn abort_all_inflight(&self) {
-        let mut guard = self.inflight_aborts.lock().unwrap();
+        let mut guard = lock_unpoisoned(&self.inflight_aborts);
         for (_, handle) in guard.drain() {
             handle.abort();
         }
@@ -404,7 +468,8 @@ pub(crate) fn spawn_request<R>(
     server: &ServerSocket,
     tx: &Tx,
     aborts: &InflightAborts,
-    id: Option<u64>,
+    id: LspRequestId,
+    method: LspMethod,
     params: R::Params,
     map: impl FnOnce(R::Result, &Tx) + MaybeSend + 'static,
 ) where
@@ -417,57 +482,36 @@ pub(crate) fn spawn_request<R>(
     let aborts_ref = aborts.clone();
     let (fut, handle) = abortable(async move {
         let res = server.request::<R>(params).await;
-        if let Some(id) = id {
-            aborts_ref.lock().unwrap().remove(&id);
-        }
+        lock_unpoisoned(&aborts_ref).remove(&id);
         match res {
             Ok(result) => map(result, &tx),
             Err(err) => {
-                let code = error_code(&err);
-                log_request_error::<R>(&err);
-                if let Some(id) = id {
-                    emit(
-                        &tx,
-                        LspRequestFailed {
-                            entity: Entity::PLACEHOLDER,
-                            id,
-                            method: R::METHOD,
-                            code,
-                            message: err.to_string(),
-                        }
-                        .into(),
-                    );
+                let error = LspProtocolError::from(err);
+                if error.is_cancellation() {
+                    debug!("[LSP] {method} cancelled by server: {error}");
+                } else {
+                    warn!("[LSP] {method} failed: {error}");
                 }
+                emit(
+                    &tx,
+                    LspRequestFailed {
+                        entity: Entity::PLACEHOLDER,
+                        id,
+                        method,
+                        error,
+                    }
+                    .into(),
+                );
             }
         }
     });
-    if let Some(id) = id {
-        if let Some(prev) = aborts.lock().unwrap().insert(id, handle) {
-            prev.abort();
-        }
+    if let Some(prev) = lock_unpoisoned(aborts).insert(id, handle) {
+        prev.abort();
     }
     spawn_task(async move {
         let _ = fut.await;
     })
     .detach();
-}
-
-fn error_code(err: &async_lsp::Error) -> Option<i32> {
-    match err {
-        async_lsp::Error::Response(resp) => Some(resp.code.0),
-        _ => None,
-    }
-}
-
-fn log_request_error<R: LspRequestTrait>(err: &async_lsp::Error) {
-    use async_lsp::{Error, ErrorCode};
-    if let Error::Response(resp) = err {
-        if resp.code == ErrorCode::CONTENT_MODIFIED || resp.code == ErrorCode::REQUEST_CANCELLED {
-            debug!("[LSP] {} cancelled by server: {err}", R::METHOD);
-            return;
-        }
-    }
-    warn!("[LSP] {} failed: {err}", R::METHOD);
 }
 
 pub(crate) fn fire<N>(server: &ServerSocket, params: N::Params)

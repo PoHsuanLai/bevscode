@@ -6,7 +6,9 @@ use lsp_types::*;
 use crate::types::CodeEditor;
 
 use super::super::state::{LspSignatureHelpPopup, SignatureLifecycle};
-use bevy_lsp::{LspMessage, LspRequest, LspSignatureHelpResponse, ServerCapabilities};
+use bevy_lsp::{
+    LspDocumentOf, LspOutbound, LspRequest, LspServerCapabilities, LspSignatureHelpResponse,
+};
 
 pub fn on_lsp_signature_help(
     trigger: On<LspSignatureHelpResponse>,
@@ -28,15 +30,13 @@ pub fn on_lsp_signature_help(
     signature_state.signatures = ev.signatures.clone();
     signature_state.active_signature = ev.active_signature.unwrap_or(0) as usize;
     signature_state.active_parameter = ev.active_parameter.unwrap_or(0) as usize;
-    signature_state.visible = !signature_state.signatures.is_empty();
 }
 
-/// Helper to send signature help request. The id-bump lives on
-/// [`SignatureLifecycle`] so the response handler can drop stale results.
+/// Helper to send `textDocument/signatureHelp`.
 pub fn request_signature_help(
     entity: Entity,
-    service_ref: Option<&bevy_lsp::LspServiceRef>,
-    capabilities: &ServerCapabilities,
+    document_of: Option<&LspDocumentOf>,
+    capabilities: &LspServerCapabilities,
     uri: &Url,
     position: Position,
     signature_lifecycle: &mut SignatureLifecycle,
@@ -46,8 +46,8 @@ pub fn request_signature_help(
         let id = signature_lifecycle.new_request();
         lsp_requests.write(LspRequest::routed(
             entity,
-            service_ref,
-            LspMessage::SignatureHelp {
+            document_of,
+            LspOutbound::SignatureHelp {
                 uri: uri.clone(),
                 position,
                 id,

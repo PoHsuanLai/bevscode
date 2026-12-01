@@ -1,26 +1,4 @@
 //! Editor-coupled LSP UI adapter.
-//!
-//! The transport layer (JSON-RPC client, server capabilities, document URI /
-//! version) lives in the peer crate [`bevy_lsp`] as per-entity Components. This
-//! module is the editor-coupled adapter on top:
-//!
-//! - [`state`] — popup-state Components (completion popup, hover, signature
-//!   help, code actions, rename, inlay hints, document highlights), plus
-//!   debounce timers and the editor's `did_change` driver state.
-//! - [`components`] — *render-data* Components materialized by the sync
-//!   systems (e.g. `CompletionPopupData`). Hosts query these and draw them
-//!   however they want.
-//! - [`sync`] — systems that translate the popup-state Components into the
-//!   render-data Components above.
-//! - [`event_listeners`] — systems that translate editor events
-//!   ([`crate::types::events::TextEdited`], request events) into LSP
-//!   [`LspRequest`] messages through the entity's [`bevy_lsp::LspClient`].
-//! - [`systems`] — `On<E>` observers and message readers that drain LSP
-//!   responses into editor state, plus capability-aware request systems
-//!   (inlay hints, document highlights).
-//!
-//! Hosts that want completion / hover / etc. data must add this crate's
-//! `plugin::LspPlugin`; the editor cascade handles the rest.
 
 pub mod completion;
 pub mod components;
@@ -36,12 +14,12 @@ pub mod systems;
 
 pub mod prelude {
     pub use bevy_lsp::{
-        CodeActionOrCommand, LspAttachedDocuments, LspClient, LspDocument, LspMessage,
-        LspRequestFailed, LspServerInitFailed, LspSystems, ServerCapabilities,
+        CodeActionOrCommand, LspAttachedDocuments, LspClient, LspDocument, LspDocumentOf,
+        LspOutbound, LspRequestFailed, LspServerCapabilities, LspServerInitFailed, LspSystems,
     };
 
     pub use super::completion::{
-        LspCompletionPopup, UnifiedCompletionItem, WordCompletionItem,
+        CompletionKind, LspCompletionPopup, UnifiedCompletionItem, WordCompletionItem,
         COMPLETION_MAX_VISIBLE_DEFAULT,
     };
 
@@ -56,9 +34,9 @@ pub mod prelude {
     };
 
     pub use super::components::{
-        CodeActionItemData, CodeActionsPopupData, CompletionItemData, CompletionPopupData,
-        DocumentHighlightData, HoverPopupData, InlayHintData, InlayHintKind, LspUiElement,
-        LspUiVisual, RenameInputData, SignatureHelpPopupData,
+        CodeActionCategory, CodeActionItemData, CodeActionsPopupData, CompletionItemData,
+        CompletionPopupData, DocumentHighlightData, HoverPopupData, InlayHintData, InlayHintKind,
+        InlineDecorationsTheme, PopupData, RenamePopupData, SignatureHelpPopupData,
     };
     pub use super::event_listeners::{
         listen_apply_completion, listen_completion_requests, listen_dismiss_completion,
@@ -70,20 +48,22 @@ pub mod prelude {
         sync_inlay_hints, sync_rename_input, sync_signature_help_popup,
     };
     pub use super::systems::{
-        execute_code_action, request_code_actions, request_inlay_hints, request_signature_help,
-        sync_lsp_document, DiagnosticMarker, LocationType, MultipleLocations, NavigateToFile,
-        WorkspaceEditRequested,
+        execute_code_action, handle_lsp_diagnostics, request_code_actions, request_inlay_hints,
+        request_signature_help, sync_lsp_document, DiagnosticMarker, LocationType,
+        MultipleLocations, NavigateToFile, WorkspaceEditRequested,
     };
 }
 
 pub use bevy_lsp::{
-    CodeActionOrCommand, LspAttachedDocuments, LspClient, LspDocument, LspMessage, LspRequest,
-    LspRequestFailed, LspRequestOrigins, LspServerInitFailed, LspServiceRef, LspSystems,
-    ServerCapabilities,
+    CodeActionOrCommand, LspAttachedDocuments, LspClient, LspDocument, LspDocumentOf, LspOutbound,
+    LspRequest, LspRequestFailed, LspRequestOrigins, LspServerCapabilities, LspServerInitFailed,
+    LspSystems,
 };
 pub use completion::{
-    LspCompletionPopup, UnifiedCompletionItem, WordCompletionItem, COMPLETION_MAX_VISIBLE_DEFAULT,
+    CompletionKind, LspCompletionPopup, UnifiedCompletionItem, WordCompletionItem,
+    COMPLETION_MAX_VISIBLE_DEFAULT,
 };
+pub use components::InlineDecorationsTheme;
 pub use lifecycle::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycleData, RenameLifecycle,
     SignatureLifecycle,

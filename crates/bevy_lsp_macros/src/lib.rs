@@ -114,7 +114,7 @@ fn expand_lsp_dispatch(input: &DeriveInput) -> Result<proc_macro2::TokenStream> 
         impl #enum_ident {
             /// Returns the request ID for request/response pairs, `None` for
             /// server-initiated notifications and inbound requests.
-            pub(crate) fn response_id(&self) -> ::core::option::Option<u64> {
+            pub(crate) fn response_id(&self) -> ::core::option::Option<crate::types::LspRequestId> {
                 match self {
                     #(Self::#reply_idents(event) => ::core::option::Option::Some(event.id),)*
                     _ => ::core::option::Option::None,

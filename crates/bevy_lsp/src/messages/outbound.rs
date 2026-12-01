@@ -1,38 +1,41 @@
-//! Outgoing messages to the language server and shared payload types.
+//! Outgoing LSP traffic payloads and the queued [`LspRequest`] Bevy `Message`.
 
 use bevy_ecs::prelude::*;
 use lsp_types::*;
 use serde::{Deserialize, Serialize};
 
-use crate::routing::LspServiceRef;
+use crate::routing::LspDocumentOf;
+use crate::types::{
+    LspDocumentVersion, LspInboundRequestId, LspLanguageId, LspMethod, LspRequestId,
+};
 
-/// Outgoing message to the language server.
+/// Outgoing client-to-server LSP command, notification, request, or inbound-request reply.
 ///
-/// Request variants carry a client-allocated `id: u64` echoed back on their
-/// reply; notification variants are fire-and-forget. Inbound server-to-client
-/// reply variants (`Respond*`) carry `request_id: u64` matching the inbound
+/// Request variants carry a typed [`LspRequestId`] echoed back on their response
+/// `EntityEvent`; notification variants are fire-and-forget. Inbound server-to-client
+/// reply variants (`Respond*`) carry [`LspInboundRequestId`] matching the inbound
 /// `*Requested` event.
 #[derive(Debug, Clone)]
-pub enum LspMessage {
+pub enum LspOutbound {
     Initialize {
         root_uri: Url,
         capabilities: Box<ClientCapabilities>,
     },
 
     CancelRequest {
-        id: u64,
+        id: LspRequestId,
     },
 
     DidOpen {
         uri: Url,
-        language_id: String,
-        version: i32,
+        language_id: LspLanguageId,
+        version: LspDocumentVersion,
         text: String,
     },
 
     DidChange {
         uri: Url,
-        version: i32,
+        version: LspDocumentVersion,
         changes: Vec<TextDocumentContentChangeEvent>,
     },
 
@@ -54,7 +57,7 @@ pub enum LspMessage {
     WillSaveWaitUntil {
         uri: Url,
         reason: TextDocumentSaveReason,
-        id: u64,
+        id: LspRequestId,
     },
 
     DidChangeConfiguration {
@@ -66,117 +69,117 @@ pub enum LspMessage {
     },
 
     DidChangeWorkspaceFolders {
-        event: WorkspaceFoldersChangeEvent,
+        event: Box<WorkspaceFoldersChangeEvent>,
     },
 
     Completion {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     ResolveCompletionItem {
         item: Box<CompletionItem>,
-        id: u64,
+        id: LspRequestId,
     },
 
     Hover {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     SignatureHelp {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     GotoDeclaration {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     GotoDefinition {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     GotoTypeDefinition {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     GotoImplementation {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     References {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     DocumentHighlight {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     DocumentSymbol {
         uri: Url,
-        id: u64,
+        id: LspRequestId,
     },
 
     WorkspaceSymbol {
         query: String,
-        id: u64,
+        id: LspRequestId,
     },
 
     WorkspaceSymbolResolve {
-        symbol: WorkspaceSymbol,
-        id: u64,
+        symbol: Box<WorkspaceSymbol>,
+        id: LspRequestId,
     },
 
     FoldingRange {
         uri: Url,
-        id: u64,
+        id: LspRequestId,
     },
 
     SelectionRange {
         uri: Url,
         positions: Vec<Position>,
-        id: u64,
+        id: LspRequestId,
     },
 
     CodeAction {
         uri: Url,
         range: Range,
         diagnostics: Vec<Diagnostic>,
-        id: u64,
+        id: LspRequestId,
     },
 
     CodeActionResolve {
         action: Box<CodeAction>,
-        id: u64,
+        id: LspRequestId,
     },
 
-    Format {
+    Formatting {
         uri: Url,
         options: FormattingOptions,
-        id: u64,
+        id: LspRequestId,
     },
 
     RangeFormatting {
         uri: Url,
         range: Range,
         options: FormattingOptions,
-        id: u64,
+        id: LspRequestId,
     },
 
     OnTypeFormatting {
@@ -184,169 +187,170 @@ pub enum LspMessage {
         position: Position,
         ch: String,
         options: FormattingOptions,
-        id: u64,
+        id: LspRequestId,
     },
 
     ExecuteCommand {
         command: String,
-        arguments: Option<Vec<serde_json::Value>>,
+        arguments: Vec<serde_json::Value>,
+        id: LspRequestId,
     },
 
     InlayHint {
         uri: Url,
         range: Range,
-        id: u64,
+        id: LspRequestId,
     },
 
     InlayHintResolve {
-        hint: InlayHint,
-        id: u64,
+        hint: Box<InlayHint>,
+        id: LspRequestId,
     },
 
     DocumentLink {
         uri: Url,
-        id: u64,
+        id: LspRequestId,
     },
 
     DocumentLinkResolve {
-        link: DocumentLink,
-        id: u64,
+        link: Box<DocumentLink>,
+        id: LspRequestId,
     },
 
     DocumentColor {
         uri: Url,
-        id: u64,
+        id: LspRequestId,
     },
 
     ColorPresentation {
         uri: Url,
         color: lsp_types::Color,
         range: Range,
-        id: u64,
+        id: LspRequestId,
     },
 
     LinkedEditingRange {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     Moniker {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     PrepareRename {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     Rename {
         uri: Url,
         position: Position,
         new_name: String,
-        id: u64,
+        id: LspRequestId,
     },
 
     PrepareCallHierarchy {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     CallHierarchyIncomingCalls {
-        item: CallHierarchyItem,
-        id: u64,
+        item: Box<CallHierarchyItem>,
+        id: LspRequestId,
     },
 
     CallHierarchyOutgoingCalls {
-        item: CallHierarchyItem,
-        id: u64,
+        item: Box<CallHierarchyItem>,
+        id: LspRequestId,
     },
 
     PrepareTypeHierarchy {
         uri: Url,
         position: Position,
-        id: u64,
+        id: LspRequestId,
     },
 
     TypeHierarchySupertypes {
-        item: TypeHierarchyItem,
-        id: u64,
+        item: Box<TypeHierarchyItem>,
+        id: LspRequestId,
     },
 
     TypeHierarchySubtypes {
-        item: TypeHierarchyItem,
-        id: u64,
+        item: Box<TypeHierarchyItem>,
+        id: LspRequestId,
     },
 
     SemanticTokensFull {
         uri: Url,
-        id: u64,
+        id: LspRequestId,
     },
 
     SemanticTokensFullDelta {
         uri: Url,
         previous_result_id: String,
-        id: u64,
+        id: LspRequestId,
     },
 
     SemanticTokensRange {
         uri: Url,
         range: Range,
-        id: u64,
+        id: LspRequestId,
     },
 
     DocumentDiagnostic {
         uri: Url,
         identifier: Option<String>,
         previous_result_id: Option<String>,
-        id: u64,
+        id: LspRequestId,
     },
 
     WorkspaceDiagnostic {
         identifier: Option<String>,
         previous_result_ids: Vec<PreviousResultId>,
-        id: u64,
+        id: LspRequestId,
     },
 
     /// `items` must match the order of the server's `workspace/configuration` request.
     RespondConfiguration {
-        request_id: u64,
+        request_id: LspInboundRequestId,
         items: Vec<serde_json::Value>,
     },
 
     RespondApplyEdit {
-        request_id: u64,
+        request_id: LspInboundRequestId,
         response: ApplyWorkspaceEditResponse,
     },
 
     RespondShowMessageRequest {
-        request_id: u64,
+        request_id: LspInboundRequestId,
         action: Option<MessageActionItem>,
     },
 
     RespondShowDocument {
-        request_id: u64,
+        request_id: LspInboundRequestId,
         success: bool,
     },
 
     RespondWorkDoneProgressCreate {
-        request_id: u64,
+        request_id: LspInboundRequestId,
     },
 
     RespondRegisterCapability {
-        request_id: u64,
+        request_id: LspInboundRequestId,
     },
 
     RespondUnregisterCapability {
-        request_id: u64,
+        request_id: LspInboundRequestId,
     },
 
     RespondWorkspaceFolders {
-        request_id: u64,
+        request_id: LspInboundRequestId,
         folders: Option<Vec<WorkspaceFolder>>,
     },
 
@@ -359,10 +363,10 @@ pub enum LspMessage {
     Exit,
 }
 
-impl LspMessage {
-    /// Returns the client-allocated request ID, if this is a
-    /// client-to-server request (not a notification or inbound reply).
-    pub fn request_id(&self) -> Option<u64> {
+impl LspOutbound {
+    /// Returns the client-allocated request ID, if this is a client-to-server
+    /// request carrying one (not a notification or inbound reply).
+    pub fn request_id(&self) -> Option<LspRequestId> {
         match self {
             Self::Completion { id, .. }
             | Self::ResolveCompletionItem { id, .. }
@@ -381,9 +385,10 @@ impl LspMessage {
             | Self::SelectionRange { id, .. }
             | Self::CodeAction { id, .. }
             | Self::CodeActionResolve { id, .. }
-            | Self::Format { id, .. }
+            | Self::Formatting { id, .. }
             | Self::RangeFormatting { id, .. }
             | Self::OnTypeFormatting { id, .. }
+            | Self::ExecuteCommand { id, .. }
             | Self::WillSaveWaitUntil { id, .. }
             | Self::InlayHint { id, .. }
             | Self::InlayHintResolve { id, .. }
@@ -409,6 +414,77 @@ impl LspMessage {
             _ => None,
         }
     }
+
+    /// Returns the typed [`LspMethod`] for client-to-server requests/notifications,
+    /// or `None` for inbound server-request replies.
+    pub const fn method(&self) -> Option<LspMethod> {
+        Some(match self {
+            Self::Initialize { .. } => LspMethod::Initialize,
+            Self::CancelRequest { .. } => LspMethod::CancelRequest,
+            Self::Shutdown => LspMethod::Shutdown,
+            Self::Exit => LspMethod::Exit,
+            Self::DidOpen { .. } => LspMethod::DidOpen,
+            Self::DidChange { .. } => LspMethod::DidChange,
+            Self::DidSave { .. } => LspMethod::DidSave,
+            Self::DidClose { .. } => LspMethod::DidClose,
+            Self::WillSave { .. } => LspMethod::WillSave,
+            Self::WillSaveWaitUntil { .. } => LspMethod::WillSaveWaitUntil,
+            Self::DidChangeConfiguration { .. } => LspMethod::DidChangeConfiguration,
+            Self::DidChangeWatchedFiles { .. } => LspMethod::DidChangeWatchedFiles,
+            Self::DidChangeWorkspaceFolders { .. } => LspMethod::DidChangeWorkspaceFolders,
+            Self::Completion { .. } => LspMethod::Completion,
+            Self::ResolveCompletionItem { .. } => LspMethod::ResolveCompletionItem,
+            Self::Hover { .. } => LspMethod::Hover,
+            Self::SignatureHelp { .. } => LspMethod::SignatureHelp,
+            Self::GotoDeclaration { .. } => LspMethod::GotoDeclaration,
+            Self::GotoDefinition { .. } => LspMethod::GotoDefinition,
+            Self::GotoTypeDefinition { .. } => LspMethod::GotoTypeDefinition,
+            Self::GotoImplementation { .. } => LspMethod::GotoImplementation,
+            Self::References { .. } => LspMethod::References,
+            Self::DocumentHighlight { .. } => LspMethod::DocumentHighlight,
+            Self::DocumentSymbol { .. } => LspMethod::DocumentSymbol,
+            Self::WorkspaceSymbol { .. } => LspMethod::WorkspaceSymbol,
+            Self::WorkspaceSymbolResolve { .. } => LspMethod::WorkspaceSymbolResolve,
+            Self::FoldingRange { .. } => LspMethod::FoldingRange,
+            Self::SelectionRange { .. } => LspMethod::SelectionRange,
+            Self::CodeAction { .. } => LspMethod::CodeAction,
+            Self::CodeActionResolve { .. } => LspMethod::CodeActionResolve,
+            Self::Formatting { .. } => LspMethod::Formatting,
+            Self::RangeFormatting { .. } => LspMethod::RangeFormatting,
+            Self::OnTypeFormatting { .. } => LspMethod::OnTypeFormatting,
+            Self::ExecuteCommand { .. } => LspMethod::ExecuteCommand,
+            Self::InlayHint { .. } => LspMethod::InlayHint,
+            Self::InlayHintResolve { .. } => LspMethod::InlayHintResolve,
+            Self::DocumentLink { .. } => LspMethod::DocumentLink,
+            Self::DocumentLinkResolve { .. } => LspMethod::DocumentLinkResolve,
+            Self::DocumentColor { .. } => LspMethod::DocumentColor,
+            Self::ColorPresentation { .. } => LspMethod::ColorPresentation,
+            Self::LinkedEditingRange { .. } => LspMethod::LinkedEditingRange,
+            Self::Moniker { .. } => LspMethod::Moniker,
+            Self::PrepareRename { .. } => LspMethod::PrepareRename,
+            Self::Rename { .. } => LspMethod::Rename,
+            Self::PrepareCallHierarchy { .. } => LspMethod::PrepareCallHierarchy,
+            Self::CallHierarchyIncomingCalls { .. } => LspMethod::CallHierarchyIncomingCalls,
+            Self::CallHierarchyOutgoingCalls { .. } => LspMethod::CallHierarchyOutgoingCalls,
+            Self::PrepareTypeHierarchy { .. } => LspMethod::PrepareTypeHierarchy,
+            Self::TypeHierarchySupertypes { .. } => LspMethod::TypeHierarchySupertypes,
+            Self::TypeHierarchySubtypes { .. } => LspMethod::TypeHierarchySubtypes,
+            Self::SemanticTokensFull { .. } => LspMethod::SemanticTokensFull,
+            Self::SemanticTokensFullDelta { .. } => LspMethod::SemanticTokensFullDelta,
+            Self::SemanticTokensRange { .. } => LspMethod::SemanticTokensRange,
+            Self::DocumentDiagnostic { .. } => LspMethod::DocumentDiagnostic,
+            Self::WorkspaceDiagnostic { .. } => LspMethod::WorkspaceDiagnostic,
+            Self::WorkDoneProgressCancel { .. } => LspMethod::WorkDoneProgressCancel,
+            Self::RespondConfiguration { .. }
+            | Self::RespondApplyEdit { .. }
+            | Self::RespondShowMessageRequest { .. }
+            | Self::RespondShowDocument { .. }
+            | Self::RespondWorkDoneProgressCreate { .. }
+            | Self::RespondRegisterCapability { .. }
+            | Self::RespondUnregisterCapability { .. }
+            | Self::RespondWorkspaceFolders { .. } => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -425,33 +501,41 @@ pub enum WorkspaceSymbolResponseItem {
     Information(SymbolInformation),
 }
 
-/// Outbound LSP message queued for [`crate::LspPlugin`] dispatch.
+/// Outbound LSP traffic item queued for [`crate::LspPlugin`] dispatch.
 #[derive(Message, Clone, Debug)]
 pub struct LspRequest {
-    /// Entity carrying the [`crate::LspClient`] that should handle this
-    /// request.
-    pub entity: Entity,
-    /// If set and the target entity has [`crate::LspRequestOrigins`],
-    /// responses for this request will target `origin` instead of `entity`.
+    /// Entity carrying the [`crate::LspClient`] that should handle this item.
+    pub client: Entity,
+    /// If set and `client` carries [`crate::LspRequestOrigins`], responses for
+    /// this request target `origin` instead of `client`.
     pub origin: Option<Entity>,
-    pub msg: LspMessage,
+    pub payload: LspOutbound,
 }
 
 impl LspRequest {
-    /// Builds an [`LspRequest`] routed through `service_ref` when present,
-    /// setting `origin` to `requester` so replies target the caller.
-    pub fn routed(entity: Entity, service_ref: Option<&LspServiceRef>, msg: LspMessage) -> Self {
-        match service_ref {
-            Some(s) => Self {
-                entity: s.0,
-                origin: Some(entity),
-                msg,
+    /// Targets `client` directly (responses trigger on `client`).
+    pub fn direct(client: Entity, payload: LspOutbound) -> Self {
+        Self {
+            client,
+            origin: None,
+            payload,
+        }
+    }
+
+    /// Routes through `document_of` when present, setting `origin` to
+    /// `requester` so replies target the caller.
+    pub fn routed(
+        requester: Entity,
+        document_of: Option<&LspDocumentOf>,
+        payload: LspOutbound,
+    ) -> Self {
+        match document_of {
+            Some(link) => Self {
+                client: link.0,
+                origin: Some(requester),
+                payload,
             },
-            None => Self {
-                entity,
-                origin: None,
-                msg,
-            },
+            None => Self::direct(requester, payload),
         }
     }
 }

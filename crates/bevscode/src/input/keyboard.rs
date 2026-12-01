@@ -51,8 +51,8 @@ type KeyboardLspQuery<'w, 's> = Query<
     's,
     (
         Option<&'static mut bevy_lsp::LspDocument>,
-        Option<&'static bevy_lsp::LspServiceRef>,
-        Option<&'static bevy_lsp::ServerCapabilities>,
+        Option<&'static bevy_lsp::LspDocumentOf>,
+        Option<&'static bevy_lsp::LspServerCapabilities>,
         Option<&'static mut crate::lsp_ui::completion::LspCompletionPopup>,
         Option<&'static mut crate::lsp_ui::state::LspRenamePopup>,
         Option<&'static mut crate::lsp_ui::state::CompletionLifecycle>,
@@ -98,7 +98,7 @@ pub fn on_focused_keyboard(
     #[cfg(feature = "lsp")]
     if let Some((
         ref lsp_document,
-        ref service_ref,
+        ref document_of,
         ref capabilities,
         _,
         Some(ref mut rename_state),
@@ -108,42 +108,58 @@ pub fn on_focused_keyboard(
         _,
     )) = lsp_state
     {
-        if rename_state.visible {
+        if rename_state.is_visible() {
             match &event.logical_key {
                 Key::Character(text) => {
-                    for c in text.chars() {
-                        if !c.is_control() {
-                            rename_state.new_name.push(c);
+                    if let Some(new_name) = rename_state.new_name_mut() {
+                        for c in text.chars() {
+                            if !c.is_control() {
+                                new_name.push(c);
+                            }
                         }
                     }
                 }
-                Key::Space => rename_state.new_name.push(' '),
+                Key::Space => {
+                    if let Some(new_name) = rename_state.new_name_mut() {
+                        new_name.push(' ');
+                    }
+                }
                 Key::Backspace => {
-                    rename_state.new_name.pop();
+                    if let Some(new_name) = rename_state.new_name_mut() {
+                        new_name.pop();
+                    }
                 }
                 Key::Enter => {
                     if rename_state.can_submit() {
-                        if let (Some(position), Some(doc), Some(caps)) = (
-                            rename_state.position,
+                        if let (
+                            crate::lsp_ui::state::LspRenamePopup::Editing {
+                                position,
+                                new_name,
+                                ..
+                            },
+                            Some(doc),
+                            Some(caps),
+                        ) = (
+                            &**rename_state,
                             lsp_document.as_deref(),
                             capabilities.as_deref(),
                         ) {
                             crate::lsp_ui::systems::execute_rename(
                                 entity,
-                                service_ref.as_deref(),
+                                document_of.as_deref(),
                                 caps,
                                 &doc.uri,
-                                position,
-                                rename_state.new_name.clone(),
+                                *position,
+                                new_name.clone(),
                                 &mut lsp_requests,
                             );
                         }
                     }
-                    rename_state.reset();
+                    rename_state.dismiss();
                     rename_lifecycle.dismiss();
                 }
                 Key::Escape => {
-                    rename_state.reset();
+                    rename_state.dismiss();
                     rename_lifecycle.dismiss();
                 }
                 _ => {}
@@ -181,7 +197,7 @@ pub fn on_focused_keyboard(
                     lsp_state.as_mut().and_then(
                         |(
                             lsp_document,
-                            service_ref,
+                            document_of,
                             capabilities,
                             completion_state,
                             _,
@@ -193,7 +209,7 @@ pub fn on_focused_keyboard(
                             Some(InsertCharLspCtx {
                                 lsp,
                                 entity,
-                                service_ref: service_ref.as_deref(),
+                                document_of: document_of.as_deref(),
                                 capabilities: capabilities.as_deref()?,
                                 completion_state: completion_state.as_deref_mut()?,
                                 completion_lifecycle: completion_lifecycle.as_deref_mut()?,
@@ -240,8 +256,8 @@ struct InsertCharCtx<'a> {
 struct InsertCharLspCtx<'a, 'w> {
     lsp: &'a LspConfig,
     entity: Entity,
-    service_ref: Option<&'a bevy_lsp::LspServiceRef>,
-    capabilities: &'a bevy_lsp::ServerCapabilities,
+    document_of: Option<&'a bevy_lsp::LspDocumentOf>,
+    capabilities: &'a bevy_lsp::LspServerCapabilities,
     completion_state: &'a mut crate::lsp_ui::completion::LspCompletionPopup,
     completion_lifecycle: &'a mut crate::lsp_ui::state::CompletionLifecycle,
     lsp_document: Option<&'a mut bevy_lsp::LspDocument>,
@@ -367,7 +383,7 @@ fn insert_typed_char(
     if let Some(InsertCharLspCtx {
         lsp,
         entity,
-        service_ref,
+        document_of,
         capabilities,
         completion_state,
         completion_lifecycle,
@@ -406,7 +422,7 @@ fn insert_typed_char(
 
             let server_triggers = capabilities.completion_triggers();
             let triggers: &[String] = if !server_triggers.is_empty() {
-                &server_triggers
+                server_triggers
             } else {
                 &lsp.completion.trigger_characters
             };
@@ -435,7 +451,8 @@ fn insert_typed_char(
                 completion_lifecycle.dismiss();
                 request_completion(
                     entity,
-                    *service_ref,
+                    *document_of,
+                    Some(*capabilities),
                     cursor,
                     buffer.rope(),
                     completion_state,
@@ -453,7 +470,8 @@ fn insert_typed_char(
                         completion_state.start_char_index = word_start;
                         request_completion(
                             entity,
-                            *service_ref,
+                            *document_of,
+                            Some(*capabilities),
                             cursor,
                             buffer.rope(),
                             completion_state,

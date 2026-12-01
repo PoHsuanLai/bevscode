@@ -56,8 +56,13 @@ impl_dismissible_popup!(
     LspCompletionPopup,
     LspSignatureHelpPopup,
     LspCodeActionsPopup,
-    LspRenamePopup,
 );
+
+impl DismissiblePopup for LspRenamePopup {
+    fn dismiss(&mut self) {
+        LspRenamePopup::dismiss(self);
+    }
+}
 
 /// Ticks a popup's dismiss-grace timer and calls [`DismissiblePopup::dismiss`]
 /// when the grace period expires while the pointer is outside the popup.

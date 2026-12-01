@@ -3,7 +3,7 @@
 //! Renders the current rename text plus a thin caret bar at
 //! `cursor_position`. Actual character input is funneled through
 //! [`crate::lsp_ui::interceptors`], which updates [`LspRenamePopup`]
-//! and the sync layer re-emits a fresh [`RenameInputData`].
+//! and the sync layer re-emits a fresh [`RenamePopupData`].
 //!
 //! This is a tempera-styled visual on top of bevscode's existing input
 //! capture path, not a `tempera::text_input` widget — that widget owns
@@ -16,7 +16,7 @@
 
 use bevy::prelude::*;
 
-use crate::lsp_ui::components::RenameInputData;
+use crate::lsp_ui::components::RenamePopupData;
 use crate::lsp_ui::state::RenameLifecycle;
 use crate::ui_kit::PopupChrome;
 
@@ -25,7 +25,7 @@ use super::chrome::{apply_chrome, attach_popup_observers, clear_children, PopupT
 
 pub fn update_rename_input(
     mut commands: Commands,
-    mut popups: super::chrome::PopupUpdateQuery<RenameInputData>,
+    mut popups: super::chrome::PopupUpdateQuery<RenamePopupData>,
     mut lifecycles: Query<&mut RenameLifecycle>,
     anchor: PopupAnchor,
     chrome: PopupChrome,

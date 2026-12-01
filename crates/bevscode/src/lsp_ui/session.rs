@@ -1,50 +1,34 @@
-//! LSP session wiring — connects a [`CodeEditor`] to a `LanguageService`
-//! entity via [`bevy_lsp::LspServiceRef`].
-
-use std::sync::atomic::{AtomicU64, Ordering};
+//! LSP session wiring — connects a [`CodeEditor`] to an [`bevy_lsp::LspClient`]
+//! entity via [`bevy_lsp::LspDocumentOf`].
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::types::CodeEditor;
 
-static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Returns a monotonic, non-zero LSP request ID.
-pub(crate) fn next_lsp_request_id() -> u64 {
-    NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
-}
-
-/// Read-only check of whether the service's [`bevy_lsp::LspClient`] is
+/// Read-only check of whether the attached [`bevy_lsp::LspClient`] is
 /// ready (connected and initialized).
 #[derive(SystemParam)]
 pub struct LspReady<'w, 's> {
-    refs: Query<'w, 's, &'static bevy_lsp::LspServiceRef, With<CodeEditor>>,
+    refs: Query<'w, 's, &'static bevy_lsp::LspDocumentOf, With<CodeEditor>>,
     clients: Query<'w, 's, &'static bevy_lsp::LspClient>,
 }
 
 impl LspReady<'_, '_> {
     pub fn is_ready(&self, editor: Entity) -> bool {
-        let Ok(service_ref) = self.refs.get(editor) else {
+        let Ok(doc_of) = self.refs.get(editor) else {
             return false;
         };
-        self.clients.get(service_ref.0).is_ok_and(|c| c.is_ready())
+        self.clients.get(doc_of.0).is_ok_and(|c| c.is_ready())
     }
 
-    pub fn service_entity(&self, editor: Entity) -> Option<Entity> {
+    pub fn client_entity(&self, editor: Entity) -> Option<Entity> {
         self.refs.get(editor).ok().map(|r| r.0)
     }
 }
 
-/// Spawn a `LanguageService` entity that owns the LSP transport.
-///
-/// Starts the language server process, spawns an entity with
-/// [`LspClient`](bevy_lsp::LspClient) (which automatically requires
-/// [`ServerCapabilities`](bevy_lsp::ServerCapabilities) and
-/// [`LspRequestOrigins`](bevy_lsp::LspRequestOrigins)), then queues an
-/// `Initialize` request. Returns the service entity.
-///
-/// Wire editors to this service with [`attach_lsp`].
+/// Spawn a language-server client entity owning the LSP transport and queue an
+/// `Initialize` request. Wire editors to this entity with [`attach_lsp`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_language_service(
     commands: &mut Commands,
@@ -53,100 +37,96 @@ pub fn spawn_language_service(
     args: &[&str],
     root_uri: lsp_types::Url,
     capabilities: lsp_types::ClientCapabilities,
-) -> std::io::Result<Entity> {
+) -> Entity {
     let mut client = bevy_lsp::LspClient::new();
     client.start(command, args);
 
-    let service = commands.spawn(client).id();
+    let client_entity = commands.spawn(client).id();
 
-    lsp_requests.write(bevy_lsp::LspRequest {
-        entity: service,
-        origin: None,
-        msg: bevy_lsp::LspMessage::Initialize {
+    lsp_requests.write(bevy_lsp::LspRequest::direct(
+        client_entity,
+        bevy_lsp::LspOutbound::Initialize {
             root_uri,
             capabilities: Box::new(capabilities),
         },
-    });
+    ));
 
-    Ok(service)
+    client_entity
 }
 
-/// Wire a [`CodeEditor`] entity to a `LanguageService`. Inserts
+/// Wire a [`CodeEditor`] entity to an LSP client entity. Inserts
 /// [`LspDocument`](bevy_lsp::LspDocument) and
-/// [`LspServiceRef`](bevy_lsp::LspServiceRef), then sends a
+/// [`LspDocumentOf`](bevy_lsp::LspDocumentOf), then sends a
 /// `textDocument/didOpen` notification.
-///
-/// The `init_lsp_components_on_service_ref` observer inserts any missing
-/// LSP UI state components on the editor entity.
 pub fn attach_lsp(
     commands: &mut Commands,
     lsp_requests: &mut MessageWriter<bevy_lsp::LspRequest>,
     editor: Entity,
-    service: Entity,
+    client_entity: Entity,
     uri: lsp_types::Url,
-    language_id: &str,
+    language_id: impl Into<bevy_lsp::LspLanguageId>,
     text: String,
 ) {
+    let language_id: bevy_lsp::LspLanguageId = language_id.into();
     commands.entity(editor).insert((
-        bevy_lsp::LspDocument::new(uri.clone(), language_id),
-        bevy_lsp::LspServiceRef(service),
+        bevy_lsp::LspDocument::new(uri.clone(), language_id.clone()),
+        bevy_lsp::LspDocumentOf(client_entity),
     ));
 
-    lsp_requests.write(bevy_lsp::LspRequest {
-        entity: service,
-        origin: None,
-        msg: bevy_lsp::LspMessage::DidOpen {
+    lsp_requests.write(bevy_lsp::LspRequest::direct(
+        client_entity,
+        bevy_lsp::LspOutbound::DidOpen {
             uri,
-            language_id: language_id.to_string(),
-            version: 1,
+            language_id,
+            version: bevy_lsp::LspDocumentVersion::INITIAL,
             text,
         },
-    });
+    ));
 }
 
-type ChangedServiceCapsQuery<'w, 's> = Query<
+type ChangedClientCapsQuery<'w, 's> = Query<
     'w,
     's,
     (
-        &'static bevy_lsp::ServerCapabilities,
+        &'static bevy_lsp::LspServerCapabilities,
         &'static bevy_lsp::LspAttachedDocuments,
     ),
-    Changed<bevy_lsp::ServerCapabilities>,
+    Changed<bevy_lsp::LspServerCapabilities>,
 >;
-type AddedLspServiceRefQuery<'w, 's> = Query<
+type AddedLspDocumentOfQuery<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static bevy_lsp::LspServiceRef),
-    (With<CodeEditor>, Added<bevy_lsp::LspServiceRef>),
+    (Entity, &'static bevy_lsp::LspDocumentOf),
+    (With<CodeEditor>, Added<bevy_lsp::LspDocumentOf>),
 >;
 
-/// Syncs [`bevy_lsp::ServerCapabilities`] from a service entity to its
-/// attached editors when capabilities change or when a new service ref attaches.
+/// Syncs [`bevy_lsp::LspServerCapabilities`] from a client entity to its
+/// attached editors when capabilities change or when a new link attaches.
 pub(crate) fn sync_capabilities_from_service(
     mut commands: Commands,
-    changed_services: ChangedServiceCapsQuery,
-    new_refs: AddedLspServiceRefQuery,
-    all_services: Query<&bevy_lsp::ServerCapabilities>,
+    changed_clients: ChangedClientCapsQuery,
+    new_refs: AddedLspDocumentOfQuery,
+    all_clients: Query<&bevy_lsp::LspServerCapabilities>,
     editors: Query<(), With<CodeEditor>>,
 ) {
-    for (caps, attached) in &changed_services {
+    for (caps, attached) in &changed_clients {
         for editor in attached.iter() {
             if editors.get(editor).is_ok() {
                 commands.entity(editor).insert(caps.clone());
             }
         }
     }
-    for (editor, service_ref) in &new_refs {
-        if let Ok(caps) = all_services.get(service_ref.0) {
+    for (editor, doc_of) in &new_refs {
+        if let Ok(caps) = all_clients.get(doc_of.0) {
             commands.entity(editor).insert(caps.clone());
         }
     }
 }
 
-/// Inserts all missing LSP UI state components when
-/// [`bevy_lsp::LspServiceRef`] is added to a [`CodeEditor`].
-pub(crate) fn init_lsp_components_on_service_ref(
-    trigger: On<Add, bevy_lsp::LspServiceRef>,
+/// Inserts missing LSP UI state components when [`bevy_lsp::LspDocumentOf`] is
+/// added to a [`CodeEditor`].
+pub(crate) fn init_lsp_components_on_document_of(
+    trigger: On<Add, bevy_lsp::LspDocumentOf>,
     mut commands: Commands,
     editors: Query<(), With<CodeEditor>>,
 ) {

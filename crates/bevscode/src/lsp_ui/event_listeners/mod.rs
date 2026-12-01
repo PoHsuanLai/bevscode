@@ -2,7 +2,7 @@
 //!
 //! These systems read editor events, manage request debouncing and
 //! completion/tabstop lifecycles, and emit [`bevy_lsp::LspRequest`] messages
-//! routed through [`bevy_lsp::LspServiceRef`].
+//! routed through [`bevy_lsp::LspDocumentOf`].
 
 pub mod completion_apply;
 pub mod edits;

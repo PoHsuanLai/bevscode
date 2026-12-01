@@ -8,6 +8,7 @@ use bevy_tasks::AsyncComputeTaskPool;
 use futures::FutureExt;
 
 use super::{BoxedFuture, LspTransport, TransportHandle};
+use crate::error::{LspTransportError, StdioStream};
 
 pub struct StdioTransport {
     command: String,
@@ -29,7 +30,8 @@ impl StdioTransport {
 impl LspTransport for StdioTransport {
     type Reader = async_process::ChildStdout;
     type Writer = async_process::ChildStdin;
-    type Connect = BoxedFuture<std::io::Result<(Self::Reader, Self::Writer, TransportHandle)>>;
+    type Connect =
+        BoxedFuture<Result<(Self::Reader, Self::Writer, TransportHandle), LspTransportError>>;
 
     fn connect(self) -> Self::Connect {
         async move {
@@ -45,15 +47,18 @@ impl LspTransport for StdioTransport {
                 .kill_on_drop(true)
                 .spawn()?;
 
-            let stdin = child.stdin.take().ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "child stdin missing")
-            })?;
-            let stdout = child.stdout.take().ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "child stdout missing")
-            })?;
-            let stderr = child.stderr.take().ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "child stderr missing")
-            })?;
+            let stdin = child
+                .stdin
+                .take()
+                .ok_or(LspTransportError::MissingStdioStream(StdioStream::Stdin))?;
+            let stdout = child
+                .stdout
+                .take()
+                .ok_or(LspTransportError::MissingStdioStream(StdioStream::Stdout))?;
+            let stderr = child
+                .stderr
+                .take()
+                .ok_or(LspTransportError::MissingStdioStream(StdioStream::Stderr))?;
 
             let pool = AsyncComputeTaskPool::get();
 

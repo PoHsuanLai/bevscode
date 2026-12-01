@@ -19,7 +19,7 @@ pub mod syntax_highlighting;
 pub mod ui_elements;
 
 #[cfg(feature = "lsp")]
-pub use self::lsp::LspPlugin;
+pub use self::lsp::EditorLspPlugin;
 
 pub use self::brackets::BracketPlugin;
 pub use self::cursor::CursorPlugin;
@@ -276,7 +276,7 @@ impl PluginGroup for CodeEditorPlugins {
         let group = group.add(EditorDispatchPlugin);
         #[cfg(feature = "lsp")]
         let group = group
-            .add(LspPlugin)
+            .add(EditorLspPlugin)
             .add(crate::lsp_ui_tempera::LspUiTemperaPlugin);
         group
     }

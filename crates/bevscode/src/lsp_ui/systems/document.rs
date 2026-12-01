@@ -1,4 +1,4 @@
-//! Document sync: flush debounced `didChange` batches.
+//! Document sync: flush debounced `didChange` batches across all attached editors.
 
 use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
@@ -6,14 +6,10 @@ use bevy_instanced_text_editor::RopeBuffer;
 
 use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
-use bevy::input_focus::InputFocus;
 
-use super::super::state::LspDidChangeBatcher;
+use super::super::state::{DidChangeBatch, LspDidChangeBatcher};
 use bevy_lsp::LspDocument;
 
-/// Editor state read/mutated by [`sync_lsp_document`]: the buffer to sync,
-/// the optional mutable document the change batch is pushed onto, and the
-/// mutable debounce batcher.
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub struct LspDocumentSyncRow {
@@ -22,46 +18,45 @@ pub struct LspDocumentSyncRow {
     batcher: &'static mut LspDidChangeBatcher,
 }
 
-/// Flush the [`LspDidChangeBatcher`] when its debounce timer expires.
-pub fn sync_lsp_document(
-    time: Res<Time>,
-    mut query: Query<LspDocumentSyncRow, With<CodeEditor>>,
-    input_focus: Res<InputFocus>,
-) {
-    let Some(focused) = input_focus.get() else {
-        return;
-    };
-    let Ok(row) = query.get_mut(focused) else {
-        return;
-    };
-    let LspDocumentSyncRowItem {
+/// Flush expired [`LspDidChangeBatcher`] batches for all editors so unfocused
+/// editors do not strand pending edits.
+pub fn sync_lsp_document(time: Res<Time>, mut query: Query<LspDocumentSyncRow, With<CodeEditor>>) {
+    let dt = time.delta();
+    for LspDocumentSyncRowItem {
         buffer,
         lsp_document,
         mut batcher,
-    } = row;
-    if batcher.pending.is_empty() && !batcher.force_full_doc {
-        return;
-    }
-    let Some(mut lsp_document) = lsp_document else {
-        batcher.pending.clear();
-        batcher.force_full_doc = false;
-        return;
-    };
+    } in &mut query
+    {
+        if batcher.is_clean() {
+            continue;
+        }
+        let Some(mut lsp_document) = lsp_document else {
+            batcher.clear();
+            continue;
+        };
 
-    batcher.timer.tick(time.delta());
-    if !batcher.timer.is_finished() {
-        return;
-    }
+        let expired = match &mut batcher.batch {
+            DidChangeBatch::Clean => false,
+            DidChangeBatch::Incremental { timer, .. } | DidChangeBatch::FullDocument { timer } => {
+                timer.tick(dt);
+                timer.is_finished()
+            }
+        };
+        if !expired {
+            continue;
+        }
 
-    if batcher.force_full_doc {
-        batcher.pending.clear();
-        lsp_document.push_full_sync(buffer.chunks().collect());
-    } else {
-        for change in std::mem::take(&mut batcher.pending) {
-            lsp_document.push_change(change);
+        match std::mem::take(&mut batcher.batch) {
+            DidChangeBatch::Clean => {}
+            DidChangeBatch::Incremental { pending, .. } => {
+                for change in pending {
+                    lsp_document.push_change(change);
+                }
+            }
+            DidChangeBatch::FullDocument { .. } => {
+                lsp_document.push_full_sync(buffer.chunks().collect());
+            }
         }
     }
-
-    batcher.force_full_doc = false;
-    batcher.timer.reset();
 }

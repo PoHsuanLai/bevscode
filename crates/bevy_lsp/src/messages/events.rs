@@ -1,7 +1,10 @@
-//! Inbound LSP `Message` streams and `EntityEvent` trigger types.
+//! Inbound LSP `Message` streams and targeted `EntityEvent` trigger types.
 
 use bevy_ecs::prelude::*;
 use lsp_types::*;
+
+use crate::error::{LspCrashReason, LspProtocolError};
+use crate::types::{LspDocumentVersion, LspInboundRequestId, LspMethod, LspRequestId};
 
 use super::outbound::{CodeActionOrCommand, WorkspaceSymbolResponseItem};
 
@@ -10,47 +13,48 @@ use super::outbound::{CodeActionOrCommand, WorkspaceSymbolResponseItem};
 /// Diagnostics published by the server for a document URI.
 #[derive(Message, Clone, Debug)]
 pub struct LspDiagnosticsUpdated {
+    /// Target attached document entity when matched by URI, or client entity fallback.
     pub entity: Entity,
     pub uri: Url,
-    pub version: Option<i32>,
+    pub version: Option<LspDocumentVersion>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Log message notification (`window/logMessage`).
 #[derive(Message, Clone, Debug)]
-pub struct LspLogMessage {
-    pub entity: Entity,
+pub struct LspLogReceived {
+    pub client: Entity,
     pub typ: MessageType,
     pub message: String,
 }
 
 /// User-visible message notification (`window/showMessage`).
 #[derive(Message, Clone, Debug)]
-pub struct LspShowMessage {
-    pub entity: Entity,
+pub struct LspShowMessageReceived {
+    pub client: Entity,
     pub typ: MessageType,
     pub message: String,
 }
 
 /// Work-done progress update (`$/progress`).
 #[derive(Message, Clone, Debug)]
-pub struct LspProgress {
-    pub entity: Entity,
+pub struct LspProgressUpdated {
+    pub client: Entity,
     pub token: ProgressToken,
     pub value: ProgressParamsValue,
 }
 
 /// Telemetry event (`telemetry/event`).
 #[derive(Message, Clone, Debug)]
-pub struct LspTelemetry {
-    pub entity: Entity,
+pub struct LspTelemetryReceived {
+    pub client: Entity,
     pub data: serde_json::Value,
 }
 
 /// Trace log notification (`$/logTrace`).
 #[derive(Message, Clone, Debug)]
-pub struct LspLogTrace {
-    pub entity: Entity,
+pub struct LspLogTraceReceived {
+    pub client: Entity,
     pub message: String,
     pub verbose: Option<String>,
 }
@@ -61,25 +65,26 @@ pub struct LspLogTrace {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspServerInitialized {
     pub entity: Entity,
-    pub capabilities: ServerCapabilities,
+    pub capabilities: Box<ServerCapabilities>,
 }
 
 /// Emitted when the LSP `initialize` request fails.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspServerInitFailed {
     pub entity: Entity,
-    pub message: String,
+    pub error: LspProtocolError,
 }
 
 /// Emitted when the language server transport disconnects unexpectedly.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspServerCrashed {
     pub entity: Entity,
+    pub reason: LspCrashReason,
 }
 
 /// Emitted when the server acknowledges an LSP `shutdown` request.
 #[derive(EntityEvent, Clone, Debug)]
-pub struct LspShutdownAck {
+pub struct LspServerShutdown {
     pub entity: Entity,
 }
 
@@ -113,7 +118,7 @@ pub struct LspDiagnosticsRefreshRequested {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspConfigurationRequested {
     pub entity: Entity,
-    pub request_id: u64,
+    pub request_id: LspInboundRequestId,
     pub items: Vec<ConfigurationItem>,
 }
 
@@ -121,16 +126,16 @@ pub struct LspConfigurationRequested {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspApplyEditRequested {
     pub entity: Entity,
-    pub request_id: u64,
+    pub request_id: LspInboundRequestId,
     pub label: Option<String>,
-    pub edit: WorkspaceEdit,
+    pub edit: Box<WorkspaceEdit>,
 }
 
 /// Server requested a modal message choice (`window/showMessageRequest`).
 #[derive(EntityEvent, Clone, Debug)]
-pub struct LspShowMessageRequestRequested {
+pub struct LspMessagePromptRequested {
     pub entity: Entity,
-    pub request_id: u64,
+    pub request_id: LspInboundRequestId,
     pub typ: MessageType,
     pub message: String,
     pub actions: Option<Vec<MessageActionItem>>,
@@ -140,7 +145,7 @@ pub struct LspShowMessageRequestRequested {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspShowDocumentRequested {
     pub entity: Entity,
-    pub request_id: u64,
+    pub request_id: LspInboundRequestId,
     pub uri: Url,
     pub external: Option<bool>,
     pub take_focus: Option<bool>,
@@ -151,7 +156,7 @@ pub struct LspShowDocumentRequested {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspWorkDoneProgressCreateRequested {
     pub entity: Entity,
-    pub request_id: u64,
+    pub request_id: LspInboundRequestId,
     pub token: ProgressToken,
 }
 
@@ -159,7 +164,7 @@ pub struct LspWorkDoneProgressCreateRequested {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspRegisterCapabilityRequested {
     pub entity: Entity,
-    pub request_id: u64,
+    pub request_id: LspInboundRequestId,
     pub registrations: Vec<Registration>,
 }
 
@@ -167,7 +172,7 @@ pub struct LspRegisterCapabilityRequested {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspUnregisterCapabilityRequested {
     pub entity: Entity,
-    pub request_id: u64,
+    pub request_id: LspInboundRequestId,
     pub unregistrations: Vec<Unregistration>,
 }
 
@@ -175,7 +180,44 @@ pub struct LspUnregisterCapabilityRequested {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspWorkspaceFoldersRequested {
     pub entity: Entity,
-    pub request_id: u64,
+    pub request_id: LspInboundRequestId,
+}
+
+// ── Shared Structured Response Payloads ──────────────────────────────────────
+
+/// Resolved hover payload returned by `textDocument/hover`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoverContent {
+    pub content: String,
+    pub kind: MarkupKind,
+    pub range: Option<Range>,
+}
+
+/// Symbol tree shapes returned by `textDocument/documentSymbol`.
+#[derive(Clone, Debug)]
+pub enum DocumentSymbols {
+    Empty,
+    Flat(Vec<SymbolInformation>),
+    Nested(Vec<DocumentSymbol>),
+}
+
+impl DocumentSymbols {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Flat(v) => v.is_empty(),
+            Self::Nested(v) => v.is_empty(),
+        }
+    }
+}
+
+/// Result of `textDocument/prepareRename`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrepareRenameOutcome {
+    CannotRename,
+    Range(Range),
+    RangeWithPlaceholder { range: Range, placeholder: String },
+    DefaultBehavior,
 }
 
 // ── Request Replies ──────────────────────────────────────────────────────────
@@ -184,34 +226,32 @@ pub struct LspWorkspaceFoldersRequested {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspCompletionResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub items: Vec<CompletionItem>,
     pub is_incomplete: bool,
 }
 
 /// Response to `completionItem/resolve`.
 #[derive(EntityEvent, Clone, Debug)]
-pub struct LspResolvedCompletionItem {
+pub struct LspCompletionItemResolveResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub item: CompletionItem,
+    pub id: LspRequestId,
+    pub item: Box<CompletionItem>,
 }
 
 /// Response to `textDocument/hover`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspHoverResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub content: String,
-    pub kind: MarkupKind,
-    pub range: Option<Range>,
+    pub id: LspRequestId,
+    pub hover: Option<HoverContent>,
 }
 
 /// Response to `textDocument/signatureHelp`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspSignatureHelpResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub signatures: Vec<SignatureInformation>,
     pub active_signature: Option<u32>,
     pub active_parameter: Option<u32>,
@@ -221,7 +261,7 @@ pub struct LspSignatureHelpResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspDeclarationResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub locations: Vec<Location>,
 }
 
@@ -229,7 +269,7 @@ pub struct LspDeclarationResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspDefinitionResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub locations: Vec<Location>,
 }
 
@@ -237,7 +277,7 @@ pub struct LspDefinitionResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspTypeDefinitionResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub locations: Vec<Location>,
 }
 
@@ -245,7 +285,7 @@ pub struct LspTypeDefinitionResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspImplementationResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub locations: Vec<Location>,
 }
 
@@ -253,7 +293,7 @@ pub struct LspImplementationResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspReferencesResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub locations: Vec<Location>,
 }
 
@@ -261,7 +301,7 @@ pub struct LspReferencesResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspDocumentHighlightsResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub highlights: Vec<DocumentHighlight>,
 }
 
@@ -269,32 +309,31 @@ pub struct LspDocumentHighlightsResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspDocumentSymbolsResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub flat: Vec<SymbolInformation>,
-    pub nested: Vec<DocumentSymbol>,
+    pub id: LspRequestId,
+    pub symbols: DocumentSymbols,
 }
 
 /// Response to `workspace/symbol`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspWorkspaceSymbolsResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub symbols: Vec<WorkspaceSymbolResponseItem>,
 }
 
 /// Response to `workspaceSymbol/resolve`.
 #[derive(EntityEvent, Clone, Debug)]
-pub struct LspResolvedWorkspaceSymbol {
+pub struct LspWorkspaceSymbolResolveResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub symbol: WorkspaceSymbol,
+    pub id: LspRequestId,
+    pub symbol: Box<WorkspaceSymbol>,
 }
 
 /// Response to `textDocument/foldingRange`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspFoldingRangesResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub ranges: Vec<FoldingRange>,
 }
 
@@ -302,7 +341,7 @@ pub struct LspFoldingRangesResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspSelectionRangesResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub ranges: Vec<SelectionRange>,
 }
 
@@ -310,23 +349,23 @@ pub struct LspSelectionRangesResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspCodeActionsResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub actions: Vec<CodeActionOrCommand>,
 }
 
 /// Response to `codeAction/resolve`.
 #[derive(EntityEvent, Clone, Debug)]
-pub struct LspResolvedCodeAction {
+pub struct LspCodeActionResolveResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub action: CodeAction,
+    pub id: LspRequestId,
+    pub action: Box<CodeAction>,
 }
 
 /// Response to `textDocument/formatting`.
 #[derive(EntityEvent, Clone, Debug)]
-pub struct LspFormatResponse {
+pub struct LspFormattingResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub edits: Vec<TextEdit>,
 }
 
@@ -334,7 +373,7 @@ pub struct LspFormatResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspRangeFormattingResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub edits: Vec<TextEdit>,
 }
 
@@ -342,15 +381,23 @@ pub struct LspRangeFormattingResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspOnTypeFormattingResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub edits: Vec<TextEdit>,
+}
+
+/// Response to `workspace/executeCommand`.
+#[derive(EntityEvent, Clone, Debug)]
+pub struct LspExecuteCommandResponse {
+    pub entity: Entity,
+    pub id: LspRequestId,
+    pub result: Option<serde_json::Value>,
 }
 
 /// Response to `textDocument/willSaveWaitUntil`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspWillSaveWaitUntilResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub edits: Vec<TextEdit>,
 }
 
@@ -358,39 +405,39 @@ pub struct LspWillSaveWaitUntilResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspInlayHintsResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub hints: Vec<InlayHint>,
 }
 
 /// Response to `inlayHint/resolve`.
 #[derive(EntityEvent, Clone, Debug)]
-pub struct LspResolvedInlayHint {
+pub struct LspInlayHintResolveResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub hint: InlayHint,
+    pub id: LspRequestId,
+    pub hint: Box<InlayHint>,
 }
 
 /// Response to `textDocument/documentLink`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspDocumentLinksResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub links: Vec<DocumentLink>,
 }
 
 /// Response to `documentLink/resolve`.
 #[derive(EntityEvent, Clone, Debug)]
-pub struct LspResolvedDocumentLink {
+pub struct LspDocumentLinkResolveResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub link: DocumentLink,
+    pub id: LspRequestId,
+    pub link: Box<DocumentLink>,
 }
 
 /// Response to `textDocument/documentColor`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspDocumentColorsResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub colors: Vec<ColorInformation>,
 }
 
@@ -398,7 +445,7 @@ pub struct LspDocumentColorsResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspColorPresentationsResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub presentations: Vec<ColorPresentation>,
 }
 
@@ -406,7 +453,7 @@ pub struct LspColorPresentationsResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspLinkedEditingRangesResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub ranges: Option<LinkedEditingRanges>,
 }
 
@@ -414,7 +461,7 @@ pub struct LspLinkedEditingRangesResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspMonikersResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub monikers: Vec<Moniker>,
 }
 
@@ -422,24 +469,23 @@ pub struct LspMonikersResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspPrepareRenameResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub range: Option<Range>,
-    pub placeholder: Option<String>,
+    pub id: LspRequestId,
+    pub outcome: PrepareRenameOutcome,
 }
 
 /// Response to `textDocument/rename`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspRenameResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub edit: Option<WorkspaceEdit>,
+    pub id: LspRequestId,
+    pub edit: Option<Box<WorkspaceEdit>>,
 }
 
 /// Response to `textDocument/prepareCallHierarchy`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspPrepareCallHierarchyResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub items: Vec<CallHierarchyItem>,
 }
 
@@ -447,7 +493,7 @@ pub struct LspPrepareCallHierarchyResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspCallHierarchyIncomingCallsResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub calls: Vec<CallHierarchyIncomingCall>,
 }
 
@@ -455,7 +501,7 @@ pub struct LspCallHierarchyIncomingCallsResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspCallHierarchyOutgoingCallsResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub calls: Vec<CallHierarchyOutgoingCall>,
 }
 
@@ -463,7 +509,7 @@ pub struct LspCallHierarchyOutgoingCallsResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspPrepareTypeHierarchyResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub items: Vec<TypeHierarchyItem>,
 }
 
@@ -471,7 +517,7 @@ pub struct LspPrepareTypeHierarchyResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspTypeHierarchySupertypesResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub items: Vec<TypeHierarchyItem>,
 }
 
@@ -479,7 +525,7 @@ pub struct LspTypeHierarchySupertypesResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspTypeHierarchySubtypesResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub items: Vec<TypeHierarchyItem>,
 }
 
@@ -487,7 +533,7 @@ pub struct LspTypeHierarchySubtypesResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspSemanticTokensResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub result: Option<SemanticTokensResult>,
 }
 
@@ -495,7 +541,7 @@ pub struct LspSemanticTokensResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspSemanticTokensDeltaResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub result: Option<SemanticTokensFullDeltaResult>,
 }
 
@@ -503,7 +549,7 @@ pub struct LspSemanticTokensDeltaResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspSemanticTokensRangeResponse {
     pub entity: Entity,
-    pub id: u64,
+    pub id: LspRequestId,
     pub result: Option<SemanticTokensRangeResult>,
 }
 
@@ -511,24 +557,23 @@ pub struct LspSemanticTokensRangeResponse {
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspDocumentDiagnosticResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub report: DocumentDiagnosticReportResult,
+    pub id: LspRequestId,
+    pub report: Box<DocumentDiagnosticReportResult>,
 }
 
 /// Response to `workspace/diagnostic`.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspWorkspaceDiagnosticResponse {
     pub entity: Entity,
-    pub id: u64,
-    pub report: WorkspaceDiagnosticReportResult,
+    pub id: LspRequestId,
+    pub report: Box<WorkspaceDiagnosticReportResult>,
 }
 
-/// Emitted when an outbound request fails with an error response or transport error.
+/// Emitted when an outbound request fails with a protocol or transport error.
 #[derive(EntityEvent, Clone, Debug)]
 pub struct LspRequestFailed {
     pub entity: Entity,
-    pub id: u64,
-    pub method: &'static str,
-    pub code: Option<i32>,
-    pub message: String,
+    pub id: LspRequestId,
+    pub method: LspMethod,
+    pub error: LspProtocolError,
 }

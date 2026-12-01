@@ -37,6 +37,8 @@ use lsp_types::{InitializeResult, ServerCapabilities};
 use serde_json::Value as JsonValue;
 use tower::ServiceBuilder;
 
+use crate::client::lock_unpoisoned;
+use crate::error::LspProtocolError;
 use crate::transport::{FakeTransport, FakeTransportEndpoints};
 
 type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -49,12 +51,16 @@ pub struct ReceivedNotification {
     pub params: JsonValue,
 }
 
+struct RunningFakeServer {
+    exit_tx: oneshot::Sender<()>,
+    _driver: Task<()>,
+}
+
 pub struct FakeLanguageServer {
     handlers: HandlerMap,
     server_socket: ClientSocket,
     received_notifications: async_channel::Receiver<ReceivedNotification>,
-    exit_tx: Option<oneshot::Sender<()>>,
-    driver: Option<Task<()>>,
+    running: Option<RunningFakeServer>,
 }
 
 impl FakeLanguageServer {
@@ -94,8 +100,10 @@ impl FakeLanguageServer {
                 handlers,
                 server_socket,
                 received_notifications: notif_rx,
-                exit_tx: Some(exit_tx),
-                driver: Some(driver),
+                running: Some(RunningFakeServer {
+                    exit_tx,
+                    _driver: driver,
+                }),
             },
         )
     }
@@ -123,11 +131,11 @@ impl FakeLanguageServer {
                 }
             })
         });
-        self.handlers.lock().unwrap().insert(R::METHOD, boxed);
+        lock_unpoisoned(&self.handlers).insert(R::METHOD, boxed);
     }
 
     pub fn remove_request_handler<R: Request>(&self) {
-        self.handlers.lock().unwrap().remove(R::METHOD);
+        lock_unpoisoned(&self.handlers).remove(R::METHOD);
     }
 
     pub fn notify<N: Notification>(&self, params: N::Params) {
@@ -139,7 +147,7 @@ impl FakeLanguageServer {
     pub fn send_request<R>(
         &self,
         params: R::Params,
-    ) -> async_channel::Receiver<Result<R::Result, String>>
+    ) -> async_channel::Receiver<Result<R::Result, LspProtocolError>>
     where
         R: Request,
         R::Params: Send + 'static,
@@ -149,7 +157,10 @@ impl FakeLanguageServer {
         let socket = self.server_socket.clone();
         AsyncComputeTaskPool::get()
             .spawn(async move {
-                let res = socket.request::<R>(params).await.map_err(|e| e.to_string());
+                let res = socket
+                    .request::<R>(params)
+                    .await
+                    .map_err(LspProtocolError::from);
                 let _ = tx.try_send(res);
             })
             .detach();
@@ -167,10 +178,9 @@ impl FakeLanguageServer {
     /// Triggers the transport exit signal and drops the server driver,
     /// causing the client to observe [`crate::LspServerCrashed`].
     pub fn simulate_exit(&mut self) {
-        if let Some(tx) = self.exit_tx.take() {
-            let _ = tx.send(());
+        if let Some(running) = self.running.take() {
+            let _ = running.exit_tx.send(());
         }
-        self.driver.take();
     }
 }
 
@@ -186,12 +196,12 @@ fn install_default_initialize(handlers: &HandlerMap, capabilities: ServerCapabil
             Ok(serde_json::to_value(result).expect("serialize InitializeResult"))
         })
     });
-    handlers.lock().unwrap().insert(Initialize::METHOD, h);
+    lock_unpoisoned(handlers).insert(Initialize::METHOD, h);
 }
 
 fn install_default_shutdown(handlers: &HandlerMap) {
     let h: HandlerFn = Box::new(|_params: JsonValue| Box::pin(async move { Ok(JsonValue::Null) }));
-    handlers.lock().unwrap().insert(Shutdown::METHOD, h);
+    lock_unpoisoned(handlers).insert(Shutdown::METHOD, h);
 }
 
 fn build_server_router(
@@ -201,9 +211,7 @@ fn build_server_router(
     let mut router: Router<()> = Router::new(());
 
     router.unhandled_request(move |_, req| {
-        let lookup = handlers
-            .lock()
-            .unwrap()
+        let lookup = lock_unpoisoned(&handlers)
             .get(req.method.as_str())
             .map(|h| h(req.params.clone()));
         async move {
@@ -231,7 +239,7 @@ fn build_server_router(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messages::{LspMessage, LspResponse};
+    use crate::messages::{LspOutbound, LspResponse};
     use crate::LspClient;
     use bevy_tasks::AsyncComputeTaskPool;
     use lsp_types::{ClientCapabilities, Url};
@@ -273,7 +281,7 @@ mod tests {
 
         let mut client = LspClient::new();
         client.start_with(transport);
-        client.send(LspMessage::Initialize {
+        client.send(LspOutbound::Initialize {
             root_uri: Url::parse("file:///tmp/test").unwrap(),
             capabilities: Box::new(ClientCapabilities::default()),
         });

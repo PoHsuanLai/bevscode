@@ -14,6 +14,7 @@ pub(crate) fn sync_lsp_glyph_markers(
     diagnostics: Query<&crate::lsp_ui::systems::DiagnosticMarker>,
     mut editors: Query<
         (
+            Entity,
             &crate::settings::DiagnosticColors,
             &mut GlyphMarkers,
             &mut GutterDecorations,
@@ -21,17 +22,24 @@ pub(crate) fn sync_lsp_glyph_markers(
         With<CodeEditor>,
     >,
 ) {
-    let mut per_line: std::collections::HashMap<usize, DiagnosticSeverity> = Default::default();
+    let mut per_editor: std::collections::HashMap<
+        Entity,
+        std::collections::HashMap<usize, DiagnosticSeverity>,
+    > = Default::default();
     for diag in diagnostics.iter() {
-        let entry = per_line.entry(diag.line).or_insert(diag.severity);
+        let per_line = per_editor.entry(diag.editor).or_default();
+        let line = diag.range.start.line as usize;
+        let entry = per_line.entry(line).or_insert(diag.severity);
         if severity_rank(diag.severity) > severity_rank(*entry) {
             *entry = diag.severity;
         }
     }
-    for (colors, mut markers, mut decorations) in editors.iter_mut() {
+    for (editor_entity, colors, mut markers, mut decorations) in editors.iter_mut() {
+        let empty = std::collections::HashMap::new();
+        let per_line = per_editor.get(&editor_entity).unwrap_or(&empty);
         let mut new_markers: Vec<GlyphMarker> = Vec::with_capacity(per_line.len());
         let mut new_bars: Vec<LineDecoration> = Vec::with_capacity(per_line.len());
-        for (&line, &severity) in &per_line {
+        for (&line, &severity) in per_line {
             let (kind, color) = match severity {
                 DiagnosticSeverity::ERROR => (GlyphKind::DiagnosticError, colors.error),
                 DiagnosticSeverity::WARNING => (GlyphKind::DiagnosticWarning, colors.warning),
@@ -75,13 +83,13 @@ fn severity_rank(severity: DiagnosticSeverity) -> u8 {
 mod tests {
     //! Headless tests for the LSP → gutter bridge. We drive the pipeline by
     //! writing an `LspDiagnosticsUpdated` event ourselves, then run two
-    //! `Update` ticks: tick 1 lets `on_lsp_diagnostics` spawn the
+    //! `Update` ticks: tick 1 lets `handle_lsp_diagnostics` spawn the
     //! `DiagnosticMarker` entities, tick 2 lets `sync_lsp_glyph_markers` read
     //! them and populate the editor's `GlyphMarkers` / `GutterDecorations`.
     //!
     //! No rust-analyzer, no window, no asset pipeline — pure ECS.
     use super::*;
-    use crate::lsp_ui::systems::{on_lsp_diagnostics, DiagnosticMarker};
+    use crate::lsp_ui::systems::{handle_lsp_diagnostics, DiagnosticMarker};
     use crate::settings::{Misc, RenderSettings, RenderValidationDecorations};
     use bevy::app::{App, Update};
     use bevy::ecs::entity::Entity;
@@ -91,7 +99,10 @@ mod tests {
     fn make_app() -> App {
         let mut app = App::new();
         app.add_message::<LspDiagnosticsUpdated>();
-        app.add_systems(Update, (on_lsp_diagnostics, sync_lsp_glyph_markers).chain());
+        app.add_systems(
+            Update,
+            (handle_lsp_diagnostics, sync_lsp_glyph_markers).chain(),
+        );
         app
     }
 
@@ -117,7 +128,7 @@ mod tests {
     }
 
     /// Spawn just the components both systems read from the editor entity.
-    /// `on_lsp_diagnostics` reads `(RenderSettings, Misc)`;
+    /// `handle_lsp_diagnostics` reads `(RenderSettings, Misc)`;
     /// `sync_lsp_glyph_markers` reads `(DiagnosticColors, &mut GlyphMarkers,
     /// &mut GutterDecorations)` filtered by `CodeEditor`.
     fn spawn_editor(app: &mut App) -> Entity {
@@ -199,7 +210,7 @@ mod tests {
         );
     }
 
-    /// `RenderValidationDecorations::Off` short-circuits in `on_lsp_diagnostics`:
+    /// `RenderValidationDecorations::Off` short-circuits in `handle_lsp_diagnostics`:
     /// the bridge should produce zero markers regardless of incoming diagnostics.
     #[test]
     fn render_validation_off_suppresses_markers() {
