@@ -101,12 +101,16 @@ impl LspHoverPopup {
     /// Clear popup-local state. The id-bump that invalidates in-flight
     /// LSP responses + clears the hot zone lives on [`HoverLifecycle`]
     /// — call its `.dismiss()` at the same site.
-    pub fn reset(&mut self) {
+    pub fn dismiss(&mut self) {
         self.visible = false;
         self.content.clear();
         self.kind = MarkupKind::PlainText;
         self.timer = None;
         self.range = None;
+    }
+
+    pub fn reset(&mut self) {
+        self.dismiss();
     }
 }
 
@@ -166,16 +170,12 @@ impl LspCodeActionsPopup {
         self.visible = false;
         self.actions.clear();
         self.selected_index = 0;
+        self.range = None;
     }
-}
 
-impl LspCodeActionsPopup {
     /// Reset state
     pub fn reset(&mut self) {
-        self.visible = false;
-        self.actions.clear();
-        self.selected_index = 0;
-        self.range = None;
+        self.dismiss();
     }
 }
 
@@ -313,6 +313,7 @@ impl LspDocumentHighlights {
         self.highlights.clear();
         self.visible = false;
         self.debounce_timer = None;
+        self.in_flight_position = None;
     }
 
     /// Clear highlights without resetting timer
@@ -342,14 +343,19 @@ pub struct LspRenamePopup {
 }
 
 impl LspRenamePopup {
-    /// Reset state
-    pub fn reset(&mut self) {
+    /// Clear popup-local state.
+    pub fn dismiss(&mut self) {
         self.visible = false;
         self.range = None;
         self.original_text.clear();
         self.new_name.clear();
         self.position = None;
         self.error = None;
+    }
+
+    /// Reset state
+    pub fn reset(&mut self) {
+        self.dismiss();
     }
 
     /// Start preparing rename at position. The "preparing" flag now

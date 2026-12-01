@@ -18,7 +18,7 @@ use crate::plugin::ScrollAnimator;
 use crate::ui_kit::{markdown_theme_from_chrome, PopupChrome};
 
 use super::anchor::{PopupAnchor, PopupPlacement};
-use super::chrome::{apply_chrome, attach_hover_observers, PopupTarget};
+use super::chrome::{apply_chrome, attach_popup_observers, PopupTarget};
 
 pub fn update_hover_popup(
     mut commands: Commands,
@@ -58,13 +58,13 @@ pub fn update_hover_popup(
         // tell "popup is currently up" without re-querying for the
         // marker component. Idempotent on every frame the hover stays
         // visible.
-        if let Ok(mut hover_lc) = lifecycles.get_mut(data.editor) {
-            if hover_lc.popup_entity != Some(entity) {
-                hover_lc.popup_entity = Some(entity);
+        if let Ok(mut hover_lifecycle) = lifecycles.get_mut(data.editor) {
+            if hover_lifecycle.popup_entity != Some(entity) {
+                hover_lifecycle.popup_entity = Some(entity);
             }
         }
         if !observers_attached {
-            attach_hover_observers(&mut commands, entity, data.editor);
+            attach_popup_observers::<HoverLifecycle>(&mut commands, entity, data.editor);
             // Reuse the editor's smooth-scroll animator on the popup.
             // The handler writes `target`; `drive_scroll_animator`
             // tweens `ScrollPosition` toward it with cubic-out easing.

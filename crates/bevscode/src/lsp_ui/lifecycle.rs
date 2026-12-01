@@ -85,6 +85,15 @@ impl PopupLifecycleData {
         true
     }
 
+    /// Marks the request `id` as failed. Dismisses only when `id` matches
+    /// the latest issued request (`request_id`) so older cancellations do
+    /// not hide a newer request.
+    pub fn fail_request(&mut self, id: u64) {
+        if id != 0 && id == self.request_id {
+            self.dismiss();
+        }
+    }
+
     /// Schedule dismissal after `ms` milliseconds. Cancelled by setting
     /// `dismiss_after = None` (e.g. when the pointer re-enters the
     /// popup or the hot zone).
@@ -115,7 +124,7 @@ impl PopupLifecycleData {
 /// like `lc.new_request()` / `lc.popup_entity = …` rather than
 /// `lc.0.new_request()`.
 ///
-/// The peer `*PopupBackref` chrome marker lives in
+/// The peer `PopupBackref<L>` chrome marker lives in
 /// `lsp_ui_tempera::chrome` — it's a renderer concern (it tags the
 /// rendered chrome entity), so a different renderer can mutate these
 /// lifecycles without inheriting tempera's chrome types.

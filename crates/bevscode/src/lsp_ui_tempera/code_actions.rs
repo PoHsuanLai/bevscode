@@ -12,7 +12,7 @@ use crate::lsp_ui::state::CodeActionsLifecycle;
 use crate::ui_kit::PopupChrome;
 
 use super::anchor::{PopupAnchor, PopupPlacement};
-use super::chrome::{apply_chrome, attach_code_actions_observers, clear_children, PopupTarget};
+use super::chrome::{apply_chrome, attach_popup_observers, clear_children, PopupTarget};
 
 pub fn update_code_actions_popup(
     mut commands: Commands,
@@ -47,7 +47,7 @@ pub fn update_code_actions_popup(
             }
         }
         if !observers_attached {
-            attach_code_actions_observers(&mut commands, entity, data.editor);
+            attach_popup_observers::<CodeActionsLifecycle>(&mut commands, entity, data.editor);
         }
 
         let row_count = data.actions.len().clamp(1, 10);
