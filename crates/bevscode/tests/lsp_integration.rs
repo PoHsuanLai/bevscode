@@ -356,7 +356,7 @@ fn non_lsp_editor_accepts_keyboard_input_with_lsp_plugin_loaded() {
 }
 
 #[test]
-fn attach_lsp_wires_service_routing_and_unique_request_ids() {
+fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
     use bevscode::lsp_ui::{attach_lsp, LspCompletionPopup, LspRenamePopup};
     use bevy_lsp::LspServerCapabilities as BevyLspCaps;
     use lsp_types::request::{Completion, PrepareRenameRequest};
@@ -686,4 +686,277 @@ fn diagnostics_are_scoped_per_editor_with_same_uri() {
     assert_eq!(markers.len(), 2);
     assert!(markers.contains(&(editor_a, "diag for a".into())));
     assert!(markers.contains(&(editor_b, "diag for b".into())));
+}
+
+fn rpc_error(message: &str) -> bevy_lsp::LspProtocolError {
+    bevy_lsp::LspProtocolError::Rpc {
+        code: bevy_lsp::JsonRpcErrorCode::new(-32603),
+        message: message.into(),
+        data: None,
+    }
+}
+
+fn editor_text(app: &App, editor: Entity) -> String {
+    app.world()
+        .get::<bevscode::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>>(editor)
+        .unwrap()
+        .rope()
+        .to_string()
+}
+
+/// Spawns a service plus an attached editor holding `text`, with the server's negotiated
+/// position encoding set to `encoding` (or the UTF-16 default when `None`).
+fn attach_editor_with_encoding(
+    app: &mut App,
+    text: &str,
+    encoding: Option<lsp_types::PositionEncodingKind>,
+) -> (Entity, Entity, Url) {
+    use bevy_lsp::{LspDocument, LspDocumentOf, LspServerCapabilities as Caps};
+
+    let service = app.world_mut().spawn(LspClient::new()).id();
+    if let Some(kind) = encoding {
+        app.world_mut()
+            .get_mut::<Caps>(service)
+            .unwrap()
+            .set(ServerCapabilities {
+                position_encoding: Some(kind),
+                ..Default::default()
+            });
+    }
+    let editor = spawn_focused_code_editor(app, text);
+    let uri = Url::parse("file:///tmp/lsp_integration/doc.rs").unwrap();
+    app.world_mut().entity_mut(editor).insert((
+        LspDocument::new(uri.clone(), "rust"),
+        LspDocumentOf(service),
+    ));
+    app.update();
+    (service, editor, uri)
+}
+
+#[test]
+fn goto_definition_and_edits_respect_negotiated_position_encoding() {
+    use bevy_lsp::{LspDefinitionResponse, LspFormattingResponse, PositionEncoding};
+    use lsp_types::{Location, Position, PositionEncodingKind, Range, TextEdit};
+
+    // In "let 😀 = 1;" the emoji is 4 UTF-8 bytes, 2 UTF-16 units and 1 UTF-32 unit.
+    // Columns: (goto target = the space after the emoji, start/end of the `1`).
+    let cases = [
+        (
+            PositionEncodingKind::UTF8,
+            PositionEncoding::Utf8,
+            8,
+            11,
+            12,
+        ),
+        (
+            PositionEncodingKind::UTF16,
+            PositionEncoding::Utf16,
+            6,
+            9,
+            10,
+        ),
+        (
+            PositionEncodingKind::UTF32,
+            PositionEncoding::Utf32,
+            5,
+            8,
+            9,
+        ),
+    ];
+    for (kind, expected, goto_col, start, end) in cases {
+        let mut app = make_editor_lsp_app();
+        let (_, editor, uri) =
+            attach_editor_with_encoding(&mut app, "let 😀 = 1;\nfoo();", Some(kind));
+        assert_eq!(
+            app.world()
+                .get::<bevy_lsp::LspServerCapabilities>(editor)
+                .unwrap()
+                .position_encoding(),
+            expected,
+            "editor must see the negotiated encoding"
+        );
+
+        app.world_mut().trigger(LspDefinitionResponse {
+            entity: editor,
+            id: LspRequestId::next(),
+            locations: vec![Location {
+                uri: uri.clone(),
+                range: Range::new(Position::new(0, goto_col), Position::new(0, goto_col)),
+            }],
+        });
+        assert_eq!(
+            app.world()
+                .get::<bevscode::types::CursorState>(editor)
+                .unwrap()
+                .cursor_pos,
+            5,
+            "goto-definition column under {expected:?}"
+        );
+
+        app.world_mut().trigger(LspFormattingResponse {
+            entity: editor,
+            id: LspRequestId::next(),
+            edits: vec![TextEdit {
+                range: Range::new(Position::new(0, start), Position::new(0, end)),
+                new_text: "42".into(),
+            }],
+        });
+        app.update();
+        assert_eq!(
+            editor_text(&app, editor),
+            "let 😀 = 42;\nfoo();",
+            "edit range under {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn out_of_range_edit_is_skipped_and_past_eol_column_clamps_before_newline() {
+    use bevy_lsp::LspFormattingResponse;
+    use lsp_types::{Position, Range, TextEdit};
+
+    let mut app = make_editor_lsp_app();
+    let (_, editor, _) = attach_editor_with_encoding(&mut app, "ab\ncd", None);
+
+    // Starts past the last line: must be ignored, not clamped onto the last line.
+    app.world_mut().trigger(LspFormattingResponse {
+        entity: editor,
+        id: LspRequestId::next(),
+        edits: vec![TextEdit {
+            range: Range::new(Position::new(99, 0), Position::new(99, 5)),
+            new_text: "X".into(),
+        }],
+    });
+    app.update();
+    assert_eq!(editor_text(&app, editor), "ab\ncd");
+
+    // Column past the end of line 0 means "end of line", i.e. before the newline.
+    app.world_mut().trigger(LspFormattingResponse {
+        entity: editor,
+        id: LspRequestId::next(),
+        edits: vec![TextEdit {
+            range: Range::new(Position::new(0, 99), Position::new(0, 99)),
+            new_text: "!".into(),
+        }],
+    });
+    app.update();
+    assert_eq!(editor_text(&app, editor), "ab!\ncd");
+}
+
+#[test]
+fn stale_hover_failure_does_not_dismiss_newer_request() {
+    use bevscode::lsp_ui::{HoverLifecycle, LspHoverPopup};
+    use bevy_lsp::{HoverContent, LspMethod, LspRequestFailed};
+
+    let mut app = make_editor_lsp_app();
+    let (_, editor, _) = attach_editor_with_encoding(&mut app, "fn main() {}", None);
+    let (stale, latest) = {
+        let mut entity = app.world_mut().entity_mut(editor);
+        let mut lifecycle = entity.get_mut::<HoverLifecycle>().unwrap();
+        (lifecycle.new_request(), lifecycle.new_request())
+    };
+    app.world_mut()
+        .entity_mut(editor)
+        .get_mut::<LspHoverPopup>()
+        .unwrap()
+        .show(
+            HoverContent {
+                content: "newer hover".into(),
+                kind: lsp_types::MarkupKind::PlainText,
+                range: None,
+            }
+            .into(),
+        );
+
+    let fail = |app: &mut App, id| {
+        app.world_mut().trigger(LspRequestFailed {
+            entity: editor,
+            id,
+            method: LspMethod::Hover,
+            error: rpc_error("hover failed"),
+        });
+    };
+    fail(&mut app, stale);
+    assert!(
+        app.world()
+            .get::<LspHoverPopup>(editor)
+            .unwrap()
+            .is_visible(),
+        "a failure for an older request must not hide the newer one"
+    );
+    fail(&mut app, latest);
+    assert!(!app
+        .world()
+        .get::<LspHoverPopup>(editor)
+        .unwrap()
+        .is_visible());
+}
+
+#[test]
+fn rename_failure_surfaces_even_with_unrelated_request_id() {
+    use bevscode::lsp_ui::LspRenamePopup;
+    use bevy_lsp::{LspMethod, LspRequestFailed};
+    use lsp_types::Position;
+
+    let mut app = make_editor_lsp_app();
+    let (_, editor, _) = attach_editor_with_encoding(&mut app, "fn main() {}", None);
+    app.world_mut()
+        .get_mut::<LspRenamePopup>(editor)
+        .unwrap()
+        .start_prepare(Position::new(0, 3));
+
+    app.world_mut().trigger(LspRequestFailed {
+        entity: editor,
+        id: LspRequestId::next(),
+        method: LspMethod::Rename,
+        error: rpc_error("invalid identifier"),
+    });
+    assert!(matches!(
+        app.world().get::<LspRenamePopup>(editor).unwrap(),
+        LspRenamePopup::Failed { .. }
+    ));
+}
+
+#[test]
+fn rename_applies_current_document_locally_and_forwards_only_other_files() {
+    use bevscode::lsp_ui::WorkspaceEditRequested;
+    use bevy::ecs::message::Messages;
+    use bevy_lsp::LspRenameResponse;
+    use lsp_types::{Position, Range, TextEdit, WorkspaceEdit};
+    use std::collections::HashMap;
+
+    let mut app = make_editor_lsp_app();
+    let (_, editor, uri) = attach_editor_with_encoding(&mut app, "let x = 1;", None);
+    let other = Url::parse("file:///tmp/lsp_integration/other.rs").unwrap();
+    let edit_at = |new_text: &str| TextEdit {
+        range: Range::new(Position::new(0, 4), Position::new(0, 5)),
+        new_text: new_text.into(),
+    };
+    let mut changes = HashMap::new();
+    changes.insert(uri.clone(), vec![edit_at("renamed")]);
+    changes.insert(other.clone(), vec![edit_at("renamed")]);
+
+    app.world_mut().trigger(LspRenameResponse {
+        entity: editor,
+        id: LspRequestId::next(),
+        edit: Some(Box::new(WorkspaceEdit {
+            changes: Some(changes),
+            ..Default::default()
+        })),
+    });
+    app.update();
+
+    assert_eq!(editor_text(&app, editor), "let renamed = 1;");
+    let forwarded: Vec<_> = app
+        .world_mut()
+        .resource_mut::<Messages<WorkspaceEditRequested>>()
+        .drain()
+        .collect();
+    assert_eq!(forwarded.len(), 1);
+    let changes = forwarded[0].edit.changes.as_ref().unwrap();
+    assert!(
+        !changes.contains_key(&uri),
+        "current doc was already applied locally"
+    );
+    assert!(changes.contains_key(&other));
 }

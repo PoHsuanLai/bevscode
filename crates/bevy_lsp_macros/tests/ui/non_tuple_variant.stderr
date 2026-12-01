@@ -1,0 +1,6 @@
+error: annotated LspDispatch variants must be single-element tuple variants like `Hover(LspHoverResponse)`
+ --> tests/ui/non_tuple_variant.rs:5:5
+  |
+5 | /     #[reply]
+6 | |     Named { id: u32 },
+  | |_____________________^

@@ -1,0 +1,5 @@
+error: LspDispatch can only be derived on enums
+ --> tests/ui/not_an_enum.rs:4:1
+  |
+4 | struct NotAnEnum;
+  | ^^^^^^^^^^^^^^^^^

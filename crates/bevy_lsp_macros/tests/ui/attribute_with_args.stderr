@@ -1,0 +1,5 @@
+error: expected bare attribute (`#[broadcast]`, `#[inbound]`, `#[reply]`, or `#[local]`)
+ --> tests/ui/attribute_with_args.rs:5:5
+  |
+5 |     #[reply(foo)]
+  |     ^^^^^^^^^^^^^

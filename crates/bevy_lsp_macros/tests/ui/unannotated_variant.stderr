@@ -1,0 +1,5 @@
+error: every LspDispatch variant needs `#[broadcast]`, `#[inbound]`, `#[reply]`, or `#[local]` (handled outside the derive)
+ --> tests/ui/unannotated_variant.rs:5:5
+  |
+5 |     Forgot(u32),
+  |     ^^^^^^^^^^^

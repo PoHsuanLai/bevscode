@@ -12,32 +12,30 @@ use super::events::*;
 #[derive(Debug, Clone, LspDispatch)]
 pub(crate) enum LspResponse {
     // ── Handled directly by `plugin::drain_lsp_responses` ────────────────────
+    #[local]
     Initialized {
         capabilities: Box<ServerCapabilities>,
     },
-    InitFailed {
-        error: LspProtocolError,
-    },
+    #[local]
+    InitFailed { error: LspProtocolError },
+    #[local]
     Diagnostics {
         uri: Url,
         version: Option<LspDocumentVersion>,
         diagnostics: Vec<Diagnostic>,
     },
-    LogMessage {
-        typ: MessageType,
-        message: String,
-    },
-    ShowMessage {
-        typ: MessageType,
-        message: String,
-    },
+    #[local]
+    LogMessage { typ: MessageType, message: String },
+    #[local]
+    ShowMessage { typ: MessageType, message: String },
+    #[local]
     Progress {
         token: ProgressToken,
         value: ProgressParamsValue,
     },
-    Telemetry {
-        data: serde_json::Value,
-    },
+    #[local]
+    Telemetry { data: serde_json::Value },
+    #[local]
     LogTrace {
         message: String,
         verbose: Option<String>,

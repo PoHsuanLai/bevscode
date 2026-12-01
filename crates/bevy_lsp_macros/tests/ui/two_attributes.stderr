@@ -1,0 +1,5 @@
+error: variant may only have one of `#[broadcast]`, `#[inbound]`, `#[reply]`, or `#[local]`
+ --> tests/ui/two_attributes.rs:6:5
+  |
+6 |     #[reply]
+  |     ^^^^^^^^
