@@ -50,6 +50,26 @@ pub(crate) enum InboundReplySlot {
     WorkspaceFolders(ReplySender<Option<Vec<WorkspaceFolder>>>),
 }
 
+impl InboundReplySlot {
+    /// Completes the pending server request with `err`.
+    fn reject(self, err: ResponseError) {
+        match self {
+            Self::Configuration(tx) => drop(tx.send(Err(err))),
+            Self::ApplyEdit(tx) => drop(tx.send(Err(err))),
+            Self::ShowMessage(tx) => drop(tx.send(Err(err))),
+            Self::ShowDocument(tx) => drop(tx.send(Err(err))),
+            Self::WorkDoneProgressCreate(tx) => drop(tx.send(Err(err))),
+            Self::RegisterCapability(tx) => drop(tx.send(Err(err))),
+            Self::UnregisterCapability(tx) => drop(tx.send(Err(err))),
+            Self::WorkspaceFolders(tx) => drop(tx.send(Err(err))),
+        }
+    }
+}
+
+/// Frames an inbound server request may wait for a host reply before it is
+/// answered with an error (about a minute at 60 fps).
+const INBOUND_REPLY_MAX_FRAMES: u32 = 3600;
+
 pub(crate) enum InboundReply {
     Configuration(Vec<serde_json::Value>),
     ApplyEdit(ApplyWorkspaceEditResponse),
@@ -63,12 +83,37 @@ pub(crate) enum InboundReply {
 
 #[derive(Default)]
 pub(crate) struct InboundReplySlots {
-    pending: Mutex<HashMap<LspInboundRequestId, InboundReplySlot>>,
+    pending: Mutex<HashMap<LspInboundRequestId, (InboundReplySlot, u32)>>,
 }
 
 impl InboundReplySlots {
+    /// Ages every pending slot by one frame and rejects those nobody replied to
+    /// (for example `workspace/configuration` with no observer), so the server's
+    /// request cannot hang forever.
+    pub(crate) fn reap_stale(&self) {
+        let mut expired = Vec::new();
+        {
+            let mut pending = lock_unpoisoned(&self.pending);
+            for (id, (_, age)) in pending.iter_mut() {
+                *age += 1;
+                if *age > INBOUND_REPLY_MAX_FRAMES {
+                    expired.push(*id);
+                }
+            }
+            for id in &expired {
+                if let Some((slot, _)) = pending.remove(id) {
+                    debug!("[LSP] inbound request {id} timed out with no reply");
+                    slot.reject(ResponseError::new(
+                        async_lsp::ErrorCode::REQUEST_FAILED,
+                        "no handler replied to this request",
+                    ));
+                }
+            }
+        }
+    }
+
     pub(crate) fn fulfill(&self, id: LspInboundRequestId, reply: InboundReply) {
-        let Some(slot) = lock_unpoisoned(&self.pending).remove(&id) else {
+        let Some((slot, _age)) = lock_unpoisoned(&self.pending).remove(&id) else {
             debug!("[LSP] respond for unknown inbound id {id}");
             return;
         };
@@ -102,38 +147,10 @@ impl InboundReplySlots {
             }
             (slot, _) => {
                 debug!("[LSP] mismatched reply kind for inbound id {id}");
-                let err = || {
-                    ResponseError::new(
-                        async_lsp::ErrorCode::INVALID_PARAMS,
-                        "mismatched reply kind for inbound LSP request",
-                    )
-                };
-                match slot {
-                    InboundReplySlot::Configuration(tx) => {
-                        let _ = tx.send(Err(err()));
-                    }
-                    InboundReplySlot::ApplyEdit(tx) => {
-                        let _ = tx.send(Err(err()));
-                    }
-                    InboundReplySlot::ShowMessage(tx) => {
-                        let _ = tx.send(Err(err()));
-                    }
-                    InboundReplySlot::ShowDocument(tx) => {
-                        let _ = tx.send(Err(err()));
-                    }
-                    InboundReplySlot::WorkDoneProgressCreate(tx) => {
-                        let _ = tx.send(Err(err()));
-                    }
-                    InboundReplySlot::RegisterCapability(tx) => {
-                        let _ = tx.send(Err(err()));
-                    }
-                    InboundReplySlot::UnregisterCapability(tx) => {
-                        let _ = tx.send(Err(err()));
-                    }
-                    InboundReplySlot::WorkspaceFolders(tx) => {
-                        let _ = tx.send(Err(err()));
-                    }
-                }
+                slot.reject(ResponseError::new(
+                    async_lsp::ErrorCode::INVALID_PARAMS,
+                    "mismatched reply kind for inbound LSP request",
+                ));
             }
         }
     }
@@ -412,8 +429,11 @@ fn inbound_request<R, W, F>(
     router.request::<R, _>(move |_, params| {
         let request_id = LspInboundRequestId::next_from(&next_id);
         let (resp_tx, resp_rx) = oneshot::channel();
-        lock_unpoisoned(&slots.pending).insert(request_id, wrap_slot(resp_tx));
-        let _ = tx.try_send(surface(request_id, params));
+        lock_unpoisoned(&slots.pending).insert(request_id, (wrap_slot(resp_tx), 0));
+        if tx.try_send(surface(request_id, params)).is_err() {
+            // Response channel closed (session torn down): nobody can reply, so don't leak the slot.
+            lock_unpoisoned(&slots.pending).remove(&request_id);
+        }
         async move {
             match resp_rx.await {
                 Ok(Ok(value)) => Ok(value),
@@ -425,4 +445,45 @@ fn inbound_request<R, W, F>(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+
+    use super::*;
+
+    fn id(n: u64) -> LspInboundRequestId {
+        LspInboundRequestId::new(NonZeroU64::new(n).unwrap())
+    }
+
+    #[test]
+    fn unanswered_inbound_request_is_rejected_after_frame_budget() {
+        let slots = InboundReplySlots::default();
+        let (tx, mut rx) = oneshot::channel();
+        lock_unpoisoned(&slots.pending).insert(id(1), (InboundReplySlot::Configuration(tx), 0));
+
+        for _ in 0..INBOUND_REPLY_MAX_FRAMES {
+            slots.reap_stale();
+        }
+        assert!(rx.try_recv().unwrap().is_none(), "still within budget");
+
+        slots.reap_stale();
+        let reply = rx.try_recv().unwrap().expect("reply sent on expiry");
+        let err = reply.expect_err("expired request must fail");
+        assert_eq!(err.code, async_lsp::ErrorCode::REQUEST_FAILED);
+        assert!(lock_unpoisoned(&slots.pending).is_empty());
+    }
+
+    #[test]
+    fn replied_inbound_request_is_not_reaped() {
+        let slots = InboundReplySlots::default();
+        let (tx, mut rx) = oneshot::channel();
+        lock_unpoisoned(&slots.pending).insert(id(2), (InboundReplySlot::Configuration(tx), 0));
+        slots.fulfill(id(2), InboundReply::Configuration(vec![]));
+        for _ in 0..=INBOUND_REPLY_MAX_FRAMES {
+            slots.reap_stale();
+        }
+        assert!(rx.try_recv().unwrap().unwrap().is_ok());
+    }
 }

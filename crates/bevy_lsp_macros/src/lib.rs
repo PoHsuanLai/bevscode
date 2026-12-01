@@ -5,6 +5,8 @@ use quote::quote;
 use syn::{parse_macro_input, Data, DeriveInput, Error, Fields, Result, Type};
 
 enum DispatchKind {
+    /// Handled directly by the plugin; the derive generates no dispatch for it.
+    Local,
     Broadcast,
     Inbound,
     Reply,
@@ -25,6 +27,8 @@ fn classify_variant(variant: &syn::Variant) -> Result<Option<DispatchKind>> {
             Some(DispatchKind::Inbound)
         } else if attr.path().is_ident("reply") {
             Some(DispatchKind::Reply)
+        } else if attr.path().is_ident("local") {
+            Some(DispatchKind::Local)
         } else {
             None
         };
@@ -33,13 +37,13 @@ fn classify_variant(variant: &syn::Variant) -> Result<Option<DispatchKind>> {
             if !matches!(attr.meta, syn::Meta::Path(_)) {
                 return Err(Error::new_spanned(
                     attr,
-                    "expected bare attribute (`#[broadcast]`, `#[inbound]`, or `#[reply]`)",
+                    "expected bare attribute (`#[broadcast]`, `#[inbound]`, `#[reply]`, or `#[local]`)",
                 ));
             }
             if found.is_some() {
                 return Err(Error::new_spanned(
                     attr,
-                    "variant may only have one of `#[broadcast]`, `#[inbound]`, or `#[reply]`",
+                    "variant may only have one of `#[broadcast]`, `#[inbound]`, `#[reply]`, or `#[local]`",
                 ));
             }
             found = Some(k);
@@ -71,8 +75,15 @@ fn expand_lsp_dispatch(input: &DeriveInput) -> Result<proc_macro2::TokenStream> 
     let mut dispatched = Vec::new();
     for variant in &data_enum.variants {
         let Some(kind) = classify_variant(variant)? else {
-            continue;
+            // An unannotated variant would otherwise fall into `_ => {}` and silently drop events.
+            return Err(Error::new_spanned(
+                variant,
+                "every LspDispatch variant needs `#[broadcast]`, `#[inbound]`, `#[reply]`, or `#[local]` (handled outside the derive)",
+            ));
         };
+        if matches!(kind, DispatchKind::Local) {
+            continue;
+        }
         let event_ty = extract_single_tuple_type(variant)?;
         dispatched.push(DispatchedVariant {
             ident: variant.ident.clone(),
@@ -177,7 +188,12 @@ fn expand_lsp_dispatch(input: &DeriveInput) -> Result<proc_macro2::TokenStream> 
 
 /// Derives `response_id`, `trigger_entity_event`, and `From<Event>` conversions
 /// for `LspResponse` variants annotated with `#[broadcast]`, `#[inbound]`, or `#[reply]`.
-#[proc_macro_derive(LspDispatch, attributes(broadcast, inbound, reply))]
+/// Variants the plugin handles itself must say so with `#[local]`; any other unannotated
+/// variant is a compile error.
+///
+/// Internal to `bevy_lsp`: the expansion refers to `::bevy_ecs`, `crate::routing` and
+/// `crate::types`, so it only works inside that crate.
+#[proc_macro_derive(LspDispatch, attributes(broadcast, inbound, reply, local))]
 pub fn derive_lsp_dispatch(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match expand_lsp_dispatch(&input) {

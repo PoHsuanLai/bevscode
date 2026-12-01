@@ -106,6 +106,7 @@ fn drain_lsp_responses(
     use crate::messages::LspResponse as R;
 
     for (client_entity, mut client, mut server_caps, attached, mut origins) in clients.iter_mut() {
+        client.reap_stale_inbound();
         while let Some(response) = client.try_recv() {
             trace!(
                 "[LSP] drain entity={client_entity} response_id={:?}",

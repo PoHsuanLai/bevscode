@@ -375,6 +375,11 @@ impl LspClient {
         .detach();
     }
 
+    /// Ages pending inbound server requests; call once per frame.
+    pub(crate) fn reap_stale_inbound(&self) {
+        self.inbound_slots.reap_stale();
+    }
+
     pub(crate) fn try_recv(&self) -> Option<LspResponse> {
         self.response_rx.try_recv().ok()
     }
