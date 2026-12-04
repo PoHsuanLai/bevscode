@@ -3,53 +3,53 @@
 //! `_display` variants walk display rows (soft-wrap aware) when given a
 //! [`DisplayLayout`]; they fall back to rope-only movement when `None`.
 
-use bevy_instanced_text::{DisplayLayout, ShapedLine};
-use bevy_instanced_text_interaction::CursorState;
+use bevy_instanced_text::CursorState;
+use bevy_instanced_text::{DisplayLayout, DisplayRow, LayoutRow, SourceByte};
 use ropey::Rope;
 
 pub fn move_cursor_up(cursor: &mut CursorState, rope: &Rope) {
-    if cursor.cursor_pos > 0 {
-        let line_idx = rope.char_to_line(cursor.cursor_pos);
+    if cursor.position.0 > 0 {
+        let line_idx = rope.char_to_line(cursor.position.0);
         if line_idx > 0 {
             let line_start = rope.line_to_char(line_idx);
-            let col_offset = cursor.cursor_pos - line_start;
+            let col_offset = cursor.position.0 - line_start;
             let prev_line_start = rope.line_to_char(line_idx - 1);
             let prev_line_len = rope.line(line_idx - 1).len_chars();
-            cursor.cursor_pos = prev_line_start + col_offset.min(prev_line_len.saturating_sub(1));
+            cursor.position.0 = prev_line_start + col_offset.min(prev_line_len.saturating_sub(1));
         }
     }
 }
 
 pub fn move_cursor_down(cursor: &mut CursorState, rope: &Rope) {
-    let line_idx = rope.char_to_line(cursor.cursor_pos);
+    let line_idx = rope.char_to_line(cursor.position.0);
     if line_idx + 1 < rope.len_lines() {
         let line_start = rope.line_to_char(line_idx);
-        let col_offset = cursor.cursor_pos - line_start;
+        let col_offset = cursor.position.0 - line_start;
         let next_line_start = rope.line_to_char(line_idx + 1);
         let next_line_len = rope.line(line_idx + 1).len_chars();
-        cursor.cursor_pos = next_line_start + col_offset.min(next_line_len.saturating_sub(1));
+        cursor.position.0 = next_line_start + col_offset.min(next_line_len.saturating_sub(1));
     }
 }
 
 pub fn move_cursor_line_start(cursor: &mut CursorState, rope: &Rope) {
-    let line_idx = rope.char_to_line(cursor.cursor_pos);
-    cursor.cursor_pos = rope.line_to_char(line_idx);
+    let line_idx = rope.char_to_line(cursor.position.0);
+    cursor.position.0 = rope.line_to_char(line_idx);
 }
 
 pub fn move_cursor_line_end(cursor: &mut CursorState, rope: &Rope) {
-    let line_idx = rope.char_to_line(cursor.cursor_pos);
+    let line_idx = rope.char_to_line(cursor.position.0);
     let line_start = rope.line_to_char(line_idx);
     let line_len = rope.line(line_idx).len_chars();
-    cursor.cursor_pos = line_start + line_len.saturating_sub(1);
+    cursor.position.0 = line_start + line_len.saturating_sub(1);
 }
 
 pub fn move_cursor(cursor: &mut CursorState, rope: &Rope, delta: isize) {
     if delta < 0 {
         let amount = (-delta) as usize;
-        cursor.cursor_pos = cursor.cursor_pos.saturating_sub(amount);
+        cursor.position.0 = cursor.position.0.saturating_sub(amount);
     } else {
         let amount = delta as usize;
-        cursor.cursor_pos = (cursor.cursor_pos + amount).min(rope.len_chars());
+        cursor.position.0 = (cursor.position.0 + amount).min(rope.len_chars());
     }
 }
 
@@ -160,11 +160,11 @@ pub fn find_word_boundary_right(rope: &Rope, pos: usize) -> usize {
 }
 
 pub fn move_cursor_word_left(cursor: &mut CursorState, rope: &Rope) {
-    cursor.cursor_pos = find_word_boundary_left(rope, cursor.cursor_pos);
+    cursor.position.0 = find_word_boundary_left(rope, cursor.position.0);
 }
 
 pub fn move_cursor_word_right(cursor: &mut CursorState, rope: &Rope) {
-    cursor.cursor_pos = find_word_boundary_right(rope, cursor.cursor_pos);
+    cursor.position.0 = find_word_boundary_right(rope, cursor.position.0);
 }
 
 pub fn move_cursor_up_display(
@@ -201,14 +201,14 @@ pub fn move_cursor_line_start_display(
         move_cursor_line_start(cursor, rope);
         return;
     };
-    let Some((row, _, _)) = cursor_to_display(cursor.cursor_pos, rope, layout) else {
+    let Some((row, _, _)) = cursor_to_display(cursor.position.0, rope, layout) else {
         move_cursor_line_start(cursor, rope);
         return;
     };
-    let buffer_row = rope.char_to_line(cursor.cursor_pos);
+    let buffer_row = rope.char_to_line(cursor.position.0);
     let line_start_char = rope.line_to_char(buffer_row);
     let line_start_byte = rope.line_to_byte(buffer_row);
-    cursor.cursor_pos =
+    cursor.position.0 =
         display_row_byte_to_char(rope, layout, row, 0, buffer_row).unwrap_or_else(|| {
             line_start_char
                 + rope.byte_to_char(line_start_byte + row_buffer_byte_offset(layout, row))
@@ -226,19 +226,19 @@ pub fn move_cursor_line_end_display(
         move_cursor_line_end(cursor, rope);
         return;
     };
-    let Some((row, _, line)) = cursor_to_display(cursor.cursor_pos, rope, layout) else {
+    let Some((row, _, line)) = cursor_to_display(cursor.position.0, rope, layout) else {
         move_cursor_line_end(cursor, rope);
         return;
     };
-    let buffer_row = line.buffer_row as usize;
+    let buffer_row = line.buffer_row.as_usize();
     let line_start_byte = rope.line_to_byte(buffer_row);
-    let row_end_byte_in_line = line.buffer_byte_offset + line.text.len();
+    let row_end_byte_in_line = line.buffer_byte_offset.0 + line.text.len();
     let abs_byte = (line_start_byte + row_end_byte_in_line).min(rope.len_bytes());
     let mut pos = rope.byte_to_char(abs_byte);
     let line_chars = rope.line(buffer_row).len_chars();
     let line_last = rope.line_to_char(buffer_row) + line_chars.saturating_sub(1);
     pos = pos.min(line_last);
-    cursor.cursor_pos = pos;
+    cursor.position.0 = pos;
     let _ = row; // silence unused warning when display_row not needed downstream
 }
 
@@ -262,30 +262,32 @@ fn move_cursor_display_rows(
     layout: &DisplayLayout,
     delta: isize,
 ) {
-    let Some((cur_row, cur_byte_in_row, _)) = cursor_to_display(cursor.cursor_pos, rope, layout)
+    let Some((cur_row, cur_byte_in_row, _)) = cursor_to_display(cursor.position.0, rope, layout)
     else {
         return;
     };
-    let cur_x = layout.x_at_byte(cur_row, cur_byte_in_row).unwrap_or(0.0);
+    let cur_x = layout
+        .x_at_byte(cur_row, SourceByte(cur_byte_in_row))
+        .unwrap_or(0.0);
     let target_row_i = cur_row as isize + delta;
     if target_row_i < 0 {
-        cursor.cursor_pos = 0;
+        cursor.position.0 = 0;
         return;
     }
     let target_row = target_row_i as u32;
-    let target_line = match layout.lines.iter().find(|l| l.display_row == target_row) {
+    let target_line = match layout.find_line(target_row) {
         Some(l) => l,
         None => return,
     };
     let target_byte_in_row = layout
         .byte_at_x(target_row, cur_x)
-        .unwrap_or(0)
+        .map_or(0, |b| b.0)
         .min(target_line.text.len());
-    let target_buffer_row = target_line.buffer_row as usize;
+    let target_buffer_row = target_line.buffer_row.as_usize();
     let buffer_line_start_byte = rope.line_to_byte(target_buffer_row);
-    let abs_byte = (buffer_line_start_byte + target_line.buffer_byte_offset + target_byte_in_row)
+    let abs_byte = (buffer_line_start_byte + target_line.buffer_byte_offset.0 + target_byte_in_row)
         .min(rope.len_bytes());
-    cursor.cursor_pos = rope.byte_to_char(abs_byte);
+    cursor.position.0 = rope.byte_to_char(abs_byte);
 }
 
 /// Returns `None` if the cursor's buffer row is off-viewport.
@@ -293,23 +295,21 @@ fn cursor_to_display<'a>(
     cursor_pos: usize,
     rope: &Rope,
     layout: &'a DisplayLayout,
-) -> Option<(u32, usize, &'a ShapedLine)> {
+) -> Option<(u32, usize, &'a LayoutRow)> {
     let buffer_row = rope.char_to_line(cursor_pos);
     let line_start_byte = rope.line_to_byte(buffer_row);
     let cursor_byte = rope.char_to_byte(cursor_pos);
     let byte_in_line = cursor_byte.saturating_sub(line_start_byte);
-    let (row, byte_in_row) = layout.buffer_to_display(buffer_row as u32, byte_in_line)?;
-    let line = layout.lines.iter().find(|l| l.display_row == row)?;
-    Some((row, byte_in_row, line))
+    let (row, byte_in_row) =
+        layout.buffer_to_display(buffer_row as u32, SourceByte(byte_in_line))?;
+    let line = layout.find_line(row)?;
+    Some((row.0, byte_in_row.0, line))
 }
 
 fn row_buffer_byte_offset(layout: &DisplayLayout, display_row: u32) -> usize {
     layout
-        .lines
-        .iter()
-        .find(|l| l.display_row == display_row)
-        .map(|l| l.buffer_byte_offset)
-        .unwrap_or(0)
+        .find_line(DisplayRow(display_row))
+        .map_or(0, |l| l.buffer_byte_offset.0)
 }
 
 fn display_row_byte_to_char(
@@ -319,10 +319,11 @@ fn display_row_byte_to_char(
     byte_in_row: usize,
     buffer_row_hint: usize,
 ) -> Option<usize> {
-    let line = layout.lines.iter().find(|l| l.display_row == display_row)?;
-    let buffer_row = line.buffer_row as usize;
+    let line = layout.find_line(display_row)?;
+    let buffer_row = line.buffer_row.as_usize();
     let line_start_byte = rope.line_to_byte(buffer_row);
-    let abs_byte = (line_start_byte + line.buffer_byte_offset + byte_in_row).min(rope.len_bytes());
+    let abs_byte =
+        (line_start_byte + line.buffer_byte_offset.0 + byte_in_row).min(rope.len_bytes());
     let _ = buffer_row_hint;
     Some(rope.byte_to_char(abs_byte))
 }
@@ -331,9 +332,9 @@ pub fn move_cursor_lines(cursor: &mut CursorState, rope: &Rope, lines: isize) {
     if lines == 0 {
         return;
     }
-    let line_idx = rope.char_to_line(cursor.cursor_pos);
+    let line_idx = rope.char_to_line(cursor.position.0);
     let line_start = rope.line_to_char(line_idx);
-    let col_offset = cursor.cursor_pos - line_start;
+    let col_offset = cursor.position.0 - line_start;
     let last_line = rope.len_lines().saturating_sub(1);
     let target = if lines < 0 {
         line_idx.saturating_sub((-lines) as usize)
@@ -342,5 +343,5 @@ pub fn move_cursor_lines(cursor: &mut CursorState, rope: &Rope, lines: isize) {
     };
     let target_start = rope.line_to_char(target);
     let target_len = rope.line(target).len_chars();
-    cursor.cursor_pos = target_start + col_offset.min(target_len.saturating_sub(1));
+    cursor.position.0 = target_start + col_offset.min(target_len.saturating_sub(1));
 }

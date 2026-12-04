@@ -70,6 +70,8 @@ fn make_app() -> App {
     // own input, not leafwing — bevscode still needs a focus notion regardless
     // of who binds the keys.
     app.add_plugins(bevy::input::InputPlugin);
+    app.add_plugins(bevy::asset::AssetPlugin::default());
+    crate::test_support::add_text_plugins(&mut app);
     app.add_plugins(bevy::input_focus::InputFocusPlugin);
     app.insert_resource(RequestedAction(None));
     #[cfg(feature = "lsp")]

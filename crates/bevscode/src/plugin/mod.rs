@@ -24,7 +24,7 @@ pub use self::lsp::EditorLspPlugin;
 pub use self::brackets::BracketPlugin;
 pub use self::cursor::CursorPlugin;
 #[cfg(feature = "lsp")]
-pub use self::diagnostic_underlines::DiagnosticUnderlineRects;
+pub use self::diagnostic_underlines::{DiagnosticUnderlineRects, DocumentHighlightRects};
 pub use self::editor_ui::{AutoResizeViewport, EditorUiPlugin};
 pub use self::folding::FoldingPlugin;
 pub use self::gutter_decorations::{
@@ -182,8 +182,8 @@ impl Plugin for CodeEditorPlugin {
         app.configure_sets(
             PostUpdate,
             RenderingSet
-                .after(bevy_instanced_text::LayoutProduceSet)
-                .before(bevy_instanced_text::TextViewRenderSet),
+                .after(bevy_instanced_text::TextLayoutSystems)
+                .before(bevy_instanced_text::TextViewRenderSystems),
         );
 
         app.add_message::<SaveRequested>();
@@ -254,9 +254,9 @@ pub struct CodeEditorPlugins;
 impl PluginGroup for CodeEditorPlugins {
     fn build(self) -> PluginGroupBuilder {
         let group = PluginGroupBuilder::start::<Self>()
-            .add(bevy_instanced_text::gpu::GlyphAtlasPlugin)
-            .add(bevy_instanced_text::gpu::InstancedTextRenderPlugin)
-            .add(bevy_instanced_text::view::plugin::InstancedTextPlugin)
+            .add(bevy_instanced_text::GlyphAtlasPlugin)
+            .add(bevy_instanced_text::InstancedTextRenderPlugin)
+            .add(bevy_instanced_text::InstancedTextPlugin)
             .add(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer())
             .add(CodeEditorPlugin)
             .add(CursorPlugin)

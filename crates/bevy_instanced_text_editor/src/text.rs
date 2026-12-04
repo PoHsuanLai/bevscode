@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::ops::{Deref, DerefMut, Range};
 
 use bevy::prelude::*;
-use bevy_instanced_text::TextContent;
+use bevy_instanced_text::{EditableContent, TextContent};
 use ropey::Rope;
 
 #[derive(Component, Clone, Default)]
@@ -72,10 +72,24 @@ impl TextContent for RopeBuffer {
         self.0.char_to_line(clamped)
     }
 
-    fn slice_chars(&self, range: Range<usize>) -> Cow<'_, str> {
+    fn slice_chars(&self, range: Range<usize>) -> String {
         let total = self.0.len_chars();
         let start = range.start.min(total);
         let end = range.end.min(total).max(start);
-        Cow::Owned(self.0.slice(start..end).to_string())
+        self.0.slice(start..end).to_string()
+    }
+}
+
+impl EditableContent for RopeBuffer {
+    fn replace_chars(&mut self, range: Range<usize>, text: &str) {
+        let total = self.0.len_chars();
+        let start = range.start.min(total);
+        let end = range.end.min(total).max(start);
+        if start < end {
+            self.0.remove(start..end);
+        }
+        if !text.is_empty() {
+            self.0.insert(start, text);
+        }
     }
 }

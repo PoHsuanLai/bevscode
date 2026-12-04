@@ -1,5 +1,6 @@
 //! Editor UI plugin for rendering editor visual elements
 
+use crate::text_view::CellPx;
 use bevy::prelude::*;
 use bevy_instanced_text::{MonoCellWidth, TextOverlays, TextUnderlays};
 
@@ -21,7 +22,7 @@ use super::{
     update_indent_guides, update_rulers, update_selection_highlight, update_whitespace_markers,
     EditorSetupSet,
 };
-use bevy_instanced_text::gpu::GlyphAtlas;
+use bevy_instanced_text::GlyphAtlas;
 
 type RopeText = bevy_instanced_text::InstancedText<bevy_instanced_text_editor::RopeBuffer>;
 
@@ -66,6 +67,7 @@ type OverlayChangedFilterLsp = (
         Changed<GlyphMarginRects>,
         Changed<LineDecorationRects>,
         Changed<super::diagnostic_underlines::DiagnosticUnderlineRects>,
+        Changed<super::diagnostic_underlines::DocumentHighlightRects>,
     )>,
 );
 
@@ -149,6 +151,7 @@ impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup_editor_ui.after(EditorSetupSet));
         if app.is_plugin_added::<bevy::image::ImagePlugin>() {
+            // tempera's widgets load SVG icons through bevy_resvg.
             if !app.is_plugin_added::<bevy_resvg::plugin::SvgPlugin>() {
                 app.add_plugins(bevy_resvg::plugin::SvgPlugin);
             }
@@ -192,15 +195,10 @@ impl Plugin for EditorUiPlugin {
                 sync_gutter_text_font.after(resolve_gutter_layout),
                 sync_gutter_text_view.after(sync_gutter_text_font),
             )
-                .before(bevy_instanced_text::LayoutProduceSet),
+                .before(bevy_instanced_text::TextLayoutSystems),
         );
 
-        app.add_systems(
-            PostUpdate,
-            update_font_metrics
-                .run_if(bevy_instanced_text::gpu::atlas_ready)
-                .in_set(super::RenderingSet),
-        );
+        app.add_systems(PostUpdate, update_font_metrics.in_set(super::RenderingSet));
 
         app.add_systems(
             PostUpdate,
@@ -237,7 +235,7 @@ impl Plugin for EditorUiPlugin {
             PostUpdate,
             merge_overlay_components
                 .after(super::RenderingSet)
-                .before(bevy_instanced_text::TextViewRenderSet),
+                .before(bevy_instanced_text::TextViewRenderSystems),
         );
     }
 }
@@ -298,14 +296,18 @@ fn merge_overlay_components(
         (
             OverlaySourcesView,
             &super::diagnostic_underlines::DiagnosticUnderlineRects,
+            Option<&super::diagnostic_underlines::DocumentHighlightRects>,
             &mut TextUnderlays,
             &mut TextOverlays,
         ),
         OverlayChangedFilterLsp,
     >,
 ) {
-    for (src, diag_underlines, mut underlays, mut overlays) in &mut query {
+    for (src, diag_underlines, highlights, mut underlays, mut overlays) in &mut query {
         assemble_overlays(&src, &mut underlays, &mut overlays);
+        if let Some(highlights) = highlights {
+            underlays.0.extend_from_slice(&highlights.0);
+        }
         overlays.0.extend_from_slice(&diag_underlines.0);
     }
 }
@@ -380,8 +382,8 @@ fn sync_background_from_theme(mut commands: Commands, editors: ThemedEditorQuery
 /// Defaults `scroll_beyond_last_line` to `false` -- in a scrollbar-less
 /// embed the Monaco default (`true`) scrolls into nothing.
 fn disable_scroll_beyond_last_line(
-    trigger: On<bevy::ecs::lifecycle::Insert, CodeEditor>,
-    mut editors: Query<&mut bevy_instanced_text_editor::ScrollConfig>,
+    trigger: On<bevy::ecs::lifecycle::Insert<CodeEditor>>,
+    mut editors: Query<&mut crate::settings::ScrollConfig>,
 ) {
     let Ok(mut cfg) = editors.get_mut(trigger.event().entity) else {
         return;
@@ -392,7 +394,7 @@ fn disable_scroll_beyond_last_line(
 }
 
 fn sync_indent_config_on_change(
-    trigger: On<bevy::ecs::lifecycle::Insert, crate::settings::Indentation>,
+    trigger: On<bevy::ecs::lifecycle::Insert<crate::settings::Indentation>>,
     mut editors: Query<
         (
             &crate::settings::Indentation,
@@ -427,8 +429,9 @@ struct DetectIndentationDone;
 
 fn detect_indentation_on_buffer_insert(
     trigger: On<
-        bevy::ecs::lifecycle::Insert,
-        bevy_instanced_text::InstancedText<bevy_instanced_text_editor::RopeBuffer>,
+        bevy::ecs::lifecycle::Insert<
+            bevy_instanced_text::InstancedText<bevy_instanced_text_editor::RopeBuffer>,
+        >,
     >,
     commands: Commands,
     editors: IndentationDetectQuery,
@@ -574,7 +577,7 @@ fn resolve_gutter_layout(mut editors: GutterLayoutQuery) {
         let line_count = buffer.len_lines().max(1) as u32;
         let digit_count = digit_count_for(line_count);
         let min_chars = digit_count.max(ui.line_numbers_min_chars).max(1) as f32;
-        let line_height_px = bevy_instanced_text::resolve_line_height(*line_height, font.font_size);
+        let line_height_px = crate::text_view::line_height_px(*line_height, font.font_size);
 
         // 1) Widths — each band independent, then a chevron-bearing
         //    decorations band combining the chevron sub-column and the
@@ -587,7 +590,7 @@ fn resolve_gutter_layout(mut editors: GutterLayoutQuery) {
             0.0
         };
         let numbers_w = if show_numbers {
-            mono.px * min_chars
+            mono.px() * min_chars
         } else {
             0.0
         };
@@ -645,7 +648,7 @@ fn resolve_gutter_layout(mut editors: GutterLayoutQuery) {
             bar,
         };
         // PartialEq is exact, but every input is rounded or clamped
-        // before arriving here (font-size px, mono.px which is itself
+        // before arriving here (font-size px, mono.px() which is itself
         // measured + dirty-thresholded). Avoids the change-detection
         // flicker of the old per-field epsilon comparison.
         if *cfg != next {
@@ -731,29 +734,41 @@ fn update_separator_on_resize(
     }
 }
 
+/// Measure the font's digit advance into `MonoCellWidth::Px`.
 fn update_font_metrics(
-    mut editors: Query<(&TextFont, &mut MonoCellWidth), With<CodeEditor>>,
+    mut editors: Query<
+        (
+            &TextFont,
+            &mut MonoCellWidth,
+            Option<&bevy::ui::ComputedUiRenderTargetInfo>,
+        ),
+        With<CodeEditor>,
+    >,
     mut atlas: ResMut<GlyphAtlas>,
-    fonts: Res<Assets<bevy::text::Font>>,
-    mut images: ResMut<Assets<Image>>,
+    mut text: bevy_instanced_text::BevyTextParams,
 ) {
-    for (font, mut mono) in editors.iter_mut() {
-        // `TextFont.font` is a `FontSource` in Bevy 0.19; the glyph atlas
-        // only handles concrete font handles, so skip non-handle sources.
-        let bevy::text::FontSource::Handle(font_handle) = &font.font else {
-            continue;
-        };
-        atlas.ensure_font(font_handle, &fonts);
-        let font_size = bevy_instanced_text::font_size_px(font.font_size);
+    for (font, mut mono, target) in editors.iter_mut() {
+        let viewport = target.map_or(bevy_instanced_text::FALLBACK_VIEWPORT, |t| t.logical_size());
+        let font_size =
+            bevy_instanced_text::font_size_px_with(font.font_size, viewport, *text.rem_size);
         let width = atlas
-            .shape_line("0", font_size, Some(font_handle), &fonts, &mut images)
+            .shape_line_with_source(
+                "0",
+                font_size,
+                &font.font,
+                bevy_instanced_text::FontStyleFlags::default(),
+                &bevy_instanced_text::ShapeSettings::default(),
+                &mut text.borrow_env(),
+            )
             .width;
-        if width > 0.0 && (mono.px - width).abs() > 0.01 {
+        let measured = matches!(*mono, MonoCellWidth::Px(px) if (px - width).abs() <= 0.01);
+        if width > 0.0 && !measured {
             info!(
                 "Updating char_width from {:.3} to {:.3} (measured)",
-                mono.px, width
+                mono.px(),
+                width
             );
-            mono.px = width;
+            *mono = MonoCellWidth::Px(width);
         }
     }
 }

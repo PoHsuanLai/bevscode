@@ -53,7 +53,7 @@ pub fn lsp_followup(
     // the popup based on whether the cursor is still past the popup's
     // anchor position.
     if completion_state.visible {
-        if cursor.cursor_pos > completion_state.start_char_index {
+        if cursor.position.0 > completion_state.start_char_index {
             crate::input::actions::update_completion_filter(
                 cursor,
                 buffer.rope(),

@@ -286,6 +286,13 @@ fn make_editor_lsp_app() -> App {
     app.add_plugins(bevy::input::InputPlugin);
     app.add_plugins(bevy::input_focus::InputFocusPlugin);
     app.add_message::<bevy::window::WindowEvent>();
+    // The text stack the engine's layout needs.
+    app.add_plugins((
+        bevy::asset::AssetPlugin::default(),
+        bevy::image::ImagePlugin::default(),
+        bevy::text::TextPlugin,
+        bevy_instanced_text::GlyphAtlasPlugin,
+    ));
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());
     app.add_plugins(bevscode::plugin::CodeEditorPlugin);
     app.add_plugins(bevscode::plugin::EditorLspPlugin);
@@ -440,7 +447,7 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
     }
     assert!(
         app.world().get::<LspCompletionPopup>(editor).is_some(),
-        "On<Add, LspDocumentOf> observer must insert LSP UI state components"
+        "On<Add<LspDocumentOf>> observer must insert LSP UI state components"
     );
     assert!(
         app.world()
@@ -607,7 +614,8 @@ fn utf16_emoji_edit_and_goto_definition_land_at_exact_rope_char() {
         app.world()
             .get::<bevscode::types::CursorState>(editor)
             .unwrap()
-            .cursor_pos,
+            .position
+            .0,
         5
     );
 
@@ -788,7 +796,8 @@ fn goto_definition_and_edits_respect_negotiated_position_encoding() {
             app.world()
                 .get::<bevscode::types::CursorState>(editor)
                 .unwrap()
-                .cursor_pos,
+                .position
+                .0,
             5,
             "goto-definition column under {expected:?}"
         );

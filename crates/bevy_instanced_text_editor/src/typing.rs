@@ -11,7 +11,7 @@ use bevy_instanced_text::InstancedText;
 
 use crate::text_state::{EditHistoryState, TextEditor};
 use crate::widget::text_input::insert_char;
-use bevy_instanced_text_interaction::{CursorState, SelectionState};
+use bevy_instanced_text::{CursorState, SelectionState};
 
 fn modifier_held(keyboard: &ButtonInput<KeyCode>) -> bool {
     keyboard.pressed(KeyCode::ControlLeft)

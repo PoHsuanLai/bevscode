@@ -22,12 +22,13 @@ bevy = { workspace = true, features = [
     "bevy_ui",
     "bevy_window",
     "bevy_winit",
+    "x11",
     "bevy_log",
     "multi_threaded",
 ] }
 bevy_camera = { workspace = true }
 
-bevy_instanced_text = { workspace = true }
+bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 bevy_instanced_text_editor = { path = "../crates/bevy_instanced_text_editor" }
 bevscode = { path = "../crates/bevscode" }
 bevsterm = { path = "../crates/bevsterm" }

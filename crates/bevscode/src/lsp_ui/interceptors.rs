@@ -170,7 +170,7 @@ fn apply_selected(
     }
     actions::apply_completion(
         focused,
-        cursor.cursor_pos,
+        cursor.position.0,
         completion_state,
         completion_lifecycle,
         replace_writer,

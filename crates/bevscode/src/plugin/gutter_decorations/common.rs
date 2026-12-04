@@ -45,15 +45,14 @@ impl RowGeometry {
         padding: &Padding,
         layout: &DisplayLayout,
     ) -> Option<Self> {
-        let default_line_height =
-            bevy_instanced_text::resolve_line_height(*line_height, font.font_size);
+        let default_line_height = crate::text_view::line_height_px(*line_height, font.font_size);
         if default_line_height <= 0.0 {
             return None;
         }
         let shaped = layout
             .lines
             .iter()
-            .find(|l| l.buffer_row as usize == buffer_line)?;
+            .find(|l| l.buffer_row.as_usize() == buffer_line)?;
         let line_height_px = shaped.line_height.unwrap_or(default_line_height);
         // `y_top` in the renderer's frame is `text_area_top - scroll +
         // display_row * line_height`. We want a value in
@@ -120,7 +119,7 @@ pub fn buffer_line_at_y(
             return None;
         }
         if local_y < line.y_top + row_h {
-            return Some(line.buffer_row as usize);
+            return Some(line.buffer_row.as_usize());
         }
     }
     None

@@ -32,7 +32,7 @@ pub fn handle_toggle_fold(
     let Ok((cursor, buffer, mut fold_state)) = q.get_mut(entity) else {
         return;
     };
-    let line = buffer.char_to_line(cursor.cursor_pos);
+    let line = buffer.char_to_line(cursor.position.0);
     fold_state.toggle_fold_at_line(line);
 }
 
@@ -57,7 +57,7 @@ pub fn handle_fold(
     let Ok((cursor, buffer, mut fold_state)) = q.get_mut(entity) else {
         return;
     };
-    let line = buffer.char_to_line(cursor.cursor_pos);
+    let line = buffer.char_to_line(cursor.position.0);
     fold_state.fold_at_line(line);
 }
 
@@ -82,7 +82,7 @@ pub fn handle_unfold(
     let Ok((cursor, buffer, mut fold_state)) = q.get_mut(entity) else {
         return;
     };
-    let line = buffer.char_to_line(cursor.cursor_pos);
+    let line = buffer.char_to_line(cursor.position.0);
     fold_state.unfold_at_line(line);
 }
 

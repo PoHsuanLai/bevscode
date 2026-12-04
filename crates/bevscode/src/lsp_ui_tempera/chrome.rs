@@ -11,7 +11,7 @@ use std::marker::PhantomData;
 use std::ops::DerefMut;
 
 use bevy::ecs::component::Mutable;
-use bevy::picking::events::{Out, Over};
+use bevy::picking::events::{PointerOut, PointerOver};
 use bevy::prelude::*;
 
 use crate::lsp_ui::lifecycle::PopupLifecycleData;
@@ -20,15 +20,15 @@ use crate::ui_kit::PopupChrome;
 
 use super::anchor::{PopupAnchor, PopupPlacement, PopupRect};
 
-/// Marker inserted on a popup chrome entity once its `Pointer<Over>` /
-/// `Pointer<Out>` observers have been attached, so renderers can re-spawn
+/// Marker inserted on a popup chrome entity once its `PointerOver` /
+/// `PointerOut` observers have been attached, so renderers can re-spawn
 /// the chrome data Component every frame without re-attaching observers
 /// (which would multiply per-frame and never deregister).
 #[derive(Component, Debug)]
 pub struct PopupObserversAttached;
 
 /// Reverse handle inserted on a popup chrome entity so the chrome's
-/// `Pointer<Over>` / `Pointer<Out>` observers can locate the editor whose
+/// `PointerOver` / `PointerOut` observers can locate the editor whose
 /// lifecycle `L` to mutate.
 #[derive(Component, Debug)]
 pub struct PopupBackref<L> {
@@ -134,7 +134,7 @@ pub fn clear_children(commands: &mut Commands, children: Option<&Children>) {
     }
 }
 
-/// Attach `Pointer<Over>` / `Pointer<Out>` observers to a popup chrome entity
+/// Attach `PointerOver` / `PointerOut` observers to a popup chrome entity
 /// for the lifecycle component `L`.
 ///
 /// Idempotent via [`PopupObserversAttached`] — the first call inserts
@@ -154,7 +154,7 @@ where
             PopupBackref::<L>::from_editor(editor),
         ))
         .observe(
-            |trigger: On<Pointer<Over>>,
+            |trigger: On<PointerOver>,
              backrefs: Query<&PopupBackref<L>>,
              mut lifecycles: Query<&mut L>| {
                 let Ok(backref) = backrefs.get(trigger.entity) else {
@@ -167,7 +167,7 @@ where
             },
         )
         .observe(
-            |trigger: On<Pointer<Out>>,
+            |trigger: On<PointerOut>,
              backrefs: Query<&PopupBackref<L>>,
              mut lifecycles: Query<&mut L>| {
                 let Ok(backref) = backrefs.get(trigger.entity) else {

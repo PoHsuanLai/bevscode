@@ -1,12 +1,14 @@
 use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;
-use bevy_instanced_text::view::text_access::LayoutProduceSet;
+use bevy_instanced_text::widgets::InstancedTextWidgetsPlugin;
+use bevy_instanced_text::TextLayoutSystems;
 
 use crate::drain::drain_pty_events;
 use crate::messages::*;
 use crate::text::{
-    BevyTerminal, TerminalBlockState, TerminalColorPalette, TerminalConfig, TerminalGridSnapshot,
-    TerminalInputMode, TerminalScrollFollow, TerminalScrollback, TerminalShellInfo,
+    BevyTerminal, TerminalBlockState, TerminalColorPalette, TerminalConfig,
+    TerminalDefaultBackground, TerminalGridSnapshot, TerminalInputMode, TerminalScrollFollow,
+    TerminalScrollback, TerminalShellInfo,
 };
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -33,9 +35,11 @@ impl Plugin for TerminalPlugin {
         if !app.is_plugin_added::<bevy::input_focus::InputDispatchPlugin>() {
             app.add_plugins(bevy::input_focus::InputDispatchPlugin);
         }
-        app.add_plugins(
-            bevy_instanced_text_interaction::InstancedTextInteractionPlugin::<String>::default(),
-        );
+        // Pointer selection, wheel scroll, copy, focus and a11y. Read-only:
+        // keystrokes go to the PTY, not into the text.
+        if !app.is_plugin_added::<InstancedTextWidgetsPlugin<String>>() {
+            app.add_plugins(InstancedTextWidgetsPlugin::<String>::default());
+        }
 
         app.register_type::<BevyTerminal>()
             .register_type::<TerminalConfig>()
@@ -44,6 +48,7 @@ impl Plugin for TerminalPlugin {
             .register_type::<TerminalInputMode>()
             .register_type::<TerminalBlockState>()
             .register_type::<TerminalColorPalette>()
+            .register_type::<TerminalDefaultBackground>()
             .register_type::<TerminalScrollback>()
             .register_type::<TerminalScrollFollow>()
             .register_type::<crate::text::ScrollFollowState>()
@@ -90,11 +95,11 @@ impl Plugin for TerminalPlugin {
             .add_message::<TerminalFocus>()
             .add_message::<TerminalClear>();
 
-        app.register_type::<bevy_instanced_text_interaction::CursorSettings>();
-        app.register_type::<bevy_instanced_text_interaction::CursorStyle>();
+        app.register_type::<bevy_instanced_text::CursorSettings>();
+        app.register_type::<bevy_instanced_text::CursorStyle>();
         app.register_type::<bevy_instanced_text::TextColor>();
-        app.register_type::<bevy_instanced_text_interaction::TextCursorColor>();
-        app.register_type::<bevy_instanced_text_interaction::TextSelectionColor>();
+        app.register_type::<bevy_instanced_text::TextCursorColor>();
+        app.register_type::<bevy_instanced_text::TextSelectionColor>();
 
         app.configure_sets(
             Update,
@@ -105,7 +110,7 @@ impl Plugin for TerminalPlugin {
             )
                 .chain(),
         );
-        app.configure_sets(Update, LayoutProduceSet.after(TerminalSnapshotSet));
+        app.configure_sets(Update, TextLayoutSystems.after(TerminalSnapshotSet));
 
         app.add_systems(Update, drain_pty_events.in_set(TerminalPtyDrainSet));
         app.add_systems(
@@ -116,6 +121,7 @@ impl Plugin for TerminalPlugin {
             Update,
             (
                 crate::clipboard::handle_copy_selection,
+                crate::clipboard::resolve_pending_paste,
                 crate::clipboard::handle_paste,
                 crate::clipboard::handle_write_bytes,
                 crate::clipboard::handle_run_command,
@@ -147,7 +153,6 @@ impl Plugin for TerminalPlugin {
         );
 
         app.register_type::<crate::cursor::TerminalCursorCell>();
-        app.register_type::<bevy_instanced_text_interaction::BlinkPhase>();
         app.add_systems(
             Update,
             (
@@ -170,13 +175,9 @@ pub struct TerminalPlugins;
 impl PluginGroup for TerminalPlugins {
     fn build(self) -> PluginGroupBuilder {
         let mut group = PluginGroupBuilder::start::<Self>()
-            .add(bevy_instanced_text::gpu::GlyphAtlasPlugin)
-            .add(bevy_instanced_text::gpu::InstancedTextRenderPlugin)
-            .add(bevy_instanced_text::view::plugin::InstancedTextPlugin)
-            .add(
-                bevy_instanced_text_interaction::InstancedTextInteractionPlugin::<String>::default(
-                ),
-            )
+            .add(bevy_instanced_text::GlyphAtlasPlugin)
+            .add(bevy_instanced_text::InstancedTextRenderPlugin)
+            .add(bevy_instanced_text::InstancedTextPlugin)
             .add(TerminalPlugin);
         #[cfg(feature = "pty")]
         {

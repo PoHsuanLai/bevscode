@@ -1,10 +1,14 @@
 //! Tests for the editor's syntax → layout → render pipeline.
 //!
-//! The tests bisect the pipeline into three layers and walk them in order:
+//! The tests bisect the pipeline into the two layers bevscode feeds and walk
+//! them in order:
 //! 1. `LineStyles.by_line[row]` — what tree-sitter said.
-//! 2. `DisplayLayout.lines[i].runs[j].fg` — what `produce_layouts` baked.
-//! 3. `GlyphBatchComponent.instances[k].color` — what `update_text_views`
-//!    sent to the GPU.
+//! 2. `DisplayLayout.lines[i].runs[j].style.fg` — what `produce_layouts` baked.
+//!
+//! Turning a `DisplayLayout` into GPU glyph batches is `bevy_instanced_text`'s
+//! render plugin; `render_sync_emits_keyword_colored_glyph_quads` checks the
+//! hand-off, and `gpu_readback_renders_colored_pixels` (ignored, needs a GPU)
+//! the whole path end to end.
 //!
 //! When a test fails, the failure message identifies *which* layer dropped
 //! or corrupted the color, not just "colors are wrong."
@@ -18,52 +22,23 @@ use crate::settings::{
 };
 use crate::types::events::TextEdited;
 use crate::types::{BracketMatchState, CodeEditor, CursorState, FoldState, SelectionState};
-use bevy::asset::{AssetId, Assets, Handle};
+use bevy::asset::{Assets, Handle};
 use bevy::ecs::message::Messages;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::image::Image;
 use bevy::math::{Affine2, Vec2};
 use bevy::prelude::*;
-use bevy::text::{Font, DEFAULT_FONT_DATA};
 use bevy::time::TimePlugin;
 use bevy::ui::ui_transform::UiGlobalTransform;
 use bevy::ui::{ComputedNode, ScrollPosition};
-use bevy_instanced_text::gpu::{GlyphAtlas, GlyphAtlasPlugin};
-use bevy_instanced_text::view::measurement::LayoutTuning;
-use bevy_instanced_text::view::plugin::update_text_views;
-use bevy_instanced_text::view::render::{GlyphBatchComponent, GlyphInstance};
-use bevy_instanced_text::view::text_access::produce_layouts;
+use bevy_instanced_text::view::layout_produce::produce_layouts;
 use bevy_instanced_text::{
-    DisplayLayout, InstancedText, LineStyles, MonoCellWidth, TextBounds, TextOverlays,
-    TextUnderlays, TextViewBatchEntity,
+    BufferLine, DisplayLayout, InstancedText, LayoutTuning, LineStyles, MonoCellWidth,
+    TextOverlays, TextUnderlays, TextWrap,
 };
-use bevy_instanced_text_editor::{BlinkPhase, EditDelta, EditPoint, RopeBuffer};
+use bevy_instanced_text_editor::{EditDelta, EditPoint, RopeBuffer};
 use bevy_tree_sitter::{SyntaxTree, TreeSitterGrammar, TreeSitterPlugin};
 use std::time::{Duration, Instant};
-
-/// Merge every glyph batch a `TextView` produced into one
-/// `GlyphBatchComponent`.
-///
-/// In Bevy 0.19 `bevy_instanced_text` splits a view across multiple batch
-/// entities (one per render tier), so `TextViewBatchEntity` now holds a
-/// `Vec<Entity>`. These tests only inspect the flat glyph-instance stream, so
-/// we concatenate all batches' instances (preserving order) behind the
-/// historical single-`GlyphBatchComponent` view. Returns `None` if the view
-/// has no batch entities or none carry a `GlyphBatchComponent` yet.
-fn merged_glyph_batch(world: &World, entity: Entity) -> Option<GlyphBatchComponent> {
-    let batch_entities = world.get::<TextViewBatchEntity>(entity)?;
-    let mut merged: Option<GlyphBatchComponent> = None;
-    for &be in &batch_entities.0 {
-        let Some(batch) = world.get::<GlyphBatchComponent>(be) else {
-            continue;
-        };
-        match &mut merged {
-            Some(acc) => acc.instances.extend(batch.instances.iter().cloned()),
-            None => merged = Some(batch.clone()),
-        }
-    }
-    merged
-}
 
 /// Build a headless test app with the minimum plugins for syntax / layout.
 fn make_test_app() -> App {
@@ -71,19 +46,7 @@ fn make_test_app() -> App {
     app.add_plugins(MinimalPlugins.build().disable::<TimePlugin>());
     app.add_plugins(TimePlugin);
     app.add_plugins(bevy::asset::AssetPlugin::default());
-    app.init_resource::<Assets<Font>>();
-    // Bevy 0.19's shaping pipeline (via `GlyphAtlas::shape_line`) refuses to
-    // produce glyphs unless the resolved `Font` asset is actually loaded —
-    // it bails to an empty shape otherwise. `TextFont::from_font_size` uses
-    // the default font handle, so load the embedded default font at the
-    // default `AssetId` here. (On 0.18 shaping tolerated a missing asset.)
-    {
-        let font = Font::from_bytes(DEFAULT_FONT_DATA.to_vec());
-        app.world_mut()
-            .resource_mut::<Assets<Font>>()
-            .insert(AssetId::default(), font)
-            .unwrap();
-    }
+    crate::test_support::add_text_plugins(&mut app);
     app.configure_sets(
         Update,
         (
@@ -113,27 +76,26 @@ fn spawn_test_editor(app: &mut App, text: &str) -> Entity {
     let font_bundle = (
         TextFont::from_font_size(14.0),
         bevy::text::LineHeight::Px(21.0),
-        MonoCellWidth { px: 8.0 },
+        MonoCellWidth::Px(8.0),
         bevy_instanced_text::MonoFontFaces::default(),
-        bevy::text::TextLayout::default(),
+        bevy::text::TextLayout::no_wrap(),
     );
     let scroll_bundle = (ScrollPosition::default(),);
-    let color_bundle = (
-        bevy::text::TextColor::default(),
-        bevy::text::TextBackgroundColor::default(),
-    );
+    // No `TextBackgroundColor`: a production editor has none, and the
+    // engine would paint its (black) default behind every run.
+    let color_bundle = (bevy::text::TextColor::default(),);
     let layout_bundle = (
         InstancedText::<RopeBuffer>::new(RopeBuffer::new(text)),
         bevy_instanced_text::ContentMetrics::default(),
         computed,
         // Bevy 0.19 moved the UI stack index off `ComputedNode` into its own
-        // `ComputedStackIndex` component, which `update_text_views` now
+        // `ComputedStackIndex` component, which the render batch sync
         // requires on every text view.
         bevy::ui::ComputedStackIndex::default(),
         DisplayLayout::default(),
         TextUnderlays::default(),
         TextOverlays::default(),
-        TextBounds::default(),
+        TextWrap::default(),
         LayoutTuning::default(),
         UiGlobalTransform::from(Affine2::from_translation(Vec2::new(400.0, 300.0))),
         bevy::camera::visibility::InheritedVisibility::VISIBLE,
@@ -174,24 +136,6 @@ fn spawn_test_editor(app: &mut App, text: &str) -> Entity {
     entity
 }
 
-/// Install `GlyphAtlas` + a usable default font into the test app. Needed
-/// by every test that drives `produce_layouts` or `update_text_views`.
-fn install_atlas_and_font(app: &mut App) {
-    let world = app.world_mut();
-    world.init_resource::<Assets<Image>>();
-    world.init_resource::<Assets<Font>>();
-    let atlas = {
-        let mut images = world.resource_mut::<Assets<Image>>();
-        GlyphAtlas::new(&mut images)
-    };
-    world.insert_resource(atlas);
-    let font = Font::from_bytes(DEFAULT_FONT_DATA.to_vec());
-    world
-        .resource_mut::<Assets<Font>>()
-        .insert(AssetId::default(), font)
-        .unwrap();
-}
-
 /// Drive `app.update()` until `pred` returns true, or `timeout` elapses.
 /// Returns the number of ticks consumed (0 if `pred` was already true).
 fn run_until<F>(app: &mut App, entity: Entity, timeout: Duration, mut pred: F) -> usize
@@ -224,135 +168,21 @@ fn await_initial_parse(app: &mut App, entity: Entity) -> usize {
     })
 }
 
-/// One-shot drive of `produce_layouts` + `update_text_views`, then an
-/// `app.update()` to flush the `Commands` that spawn the batch entity.
-/// Used after seeding state for tests that don't run a full PostUpdate
-/// schedule.
-fn drive_layout_and_render_once(app: &mut App) {
+/// One-shot drive of `produce_layouts`, then an `app.update()` to flush
+/// its `Commands`.
+fn drive_layout_once(app: &mut App) {
     app.world_mut()
         .run_system_once(produce_layouts::<RopeBuffer>)
         .unwrap();
-    app.world_mut().run_system_once(update_text_views).unwrap();
     app.update();
 }
 
-fn to_linear_rgba(c: bevy::color::Color) -> [f32; 4] {
-    let l = c.to_linear();
-    [l.red, l.green, l.blue, l.alpha]
-}
-
-fn color_eq(a: [f32; 4], b: [f32; 4]) -> bool {
-    const EPS: f32 = 0.001;
-    (a[0] - b[0]).abs() < EPS
-        && (a[1] - b[1]).abs() < EPS
-        && (a[2] - b[2]).abs() < EPS
-        && (a[3] - b[3]).abs() < EPS
-}
-
-/// Group `GlyphInstance`s into y-clusters (rows) and map each cluster to
-/// the `DisplayLayout` `display_row` it represents.
-///
-/// Glyph instances on the same row share a y-coordinate (within sub-pixel
-/// jitter). We sort by y descending, walk linearly, and start a new cluster
-/// whenever the gap exceeds `line_height / 2`. The K-th cluster (largest y
-/// first) maps to the K-th non-empty `display_row` in `DisplayLayout`,
-/// because both are emitted in increasing display-row order.
-fn cluster_instances_to_display_rows<'a>(
-    instances: &'a [GlyphInstance],
-    layout: &DisplayLayout,
-    line_height: f32,
-) -> Vec<(u32, Vec<&'a GlyphInstance>)> {
-    // Sort ascending Y so cluster N maps to display row N (+Y down).
-    let mut sorted: Vec<&_> = instances.iter().collect();
-    sorted.sort_by(|a, b| a.position.y.partial_cmp(&b.position.y).unwrap());
-
-    let gap_threshold = line_height * 0.5;
-    let mut clusters: Vec<Vec<&_>> = Vec::new();
-    let mut current: Vec<&_> = Vec::new();
-    let mut last_y: Option<f32> = None;
-    for inst in sorted {
-        let new_cluster = match last_y {
-            None => false,
-            Some(prev) => (prev - inst.position.y).abs() > gap_threshold,
-        };
-        if new_cluster && !current.is_empty() {
-            clusters.push(std::mem::take(&mut current));
-        }
-        last_y = Some(inst.position.y);
-        current.push(inst);
-    }
-    if !current.is_empty() {
-        clusters.push(current);
-    }
-
-    let mut non_empty_rows: Vec<u32> = layout
-        .lines
-        .iter()
-        .filter(|l| !l.runs.is_empty() && !l.is_wrap_continuation)
-        .map(|l| l.display_row)
-        .collect();
-    non_empty_rows.sort();
-
-    clusters
-        .into_iter()
-        .zip(non_empty_rows)
-        .map(|(c, r)| (r, c))
-        .collect()
-}
-
-/// Diagnostic dump for failing layer assertions. Prints the full
-/// `DisplayLayout` and the top-N glyph instances sorted by y.
-fn dump_layout_and_batch(layout: &DisplayLayout, batch: &GlyphBatchComponent, kw_linear: [f32; 4]) {
-    eprintln!(
-        "\n=== DIAGNOSTIC DUMP ===\n\
-         line_height = {}\n\
-         keyword color (linear): {:?}\n\
-         \n\
-         DisplayLayout has {} lines:",
-        layout.line_height,
-        kw_linear,
-        layout.lines.len(),
-    );
-    for l in layout.lines.iter() {
-        eprintln!(
-            "  display_row={} buffer_row={} wrap_cont={} y_top={} text={:?}\n    runs: {:?}",
-            l.display_row,
-            l.buffer_row,
-            l.is_wrap_continuation,
-            l.y_top,
-            l.text,
-            l.runs
-                .iter()
-                .map(|r| (r.byte_range.clone(), r.fg))
-                .collect::<Vec<_>>(),
-        );
-    }
-    let mut sorted: Vec<_> = batch.instances.iter().collect();
-    sorted.sort_by(|a, b| a.position.y.partial_cmp(&b.position.y).unwrap());
-    eprintln!(
-        "\nGlyphBatch has {} instances (sorted by y asc, top 40):",
-        batch.instances.len(),
-    );
-    for inst in sorted.iter().take(40) {
-        let is_kw = color_eq(inst.color, kw_linear);
-        eprintln!(
-            "  y={:8.2}  x={:8.2}  color={:?}  {}",
-            inst.position.y,
-            inst.position.x,
-            inst.color,
-            if is_kw { "<-- KEYWORD COLOR" } else { "" }
-        );
-    }
-    eprintln!("=== END DIAGNOSTIC DUMP ===\n");
-}
-
-/// Walk all three pipeline layers and assert the keyword color flows
+/// Walk both pipeline layers and assert the keyword color flows
 /// correctly. Caller specifies which `buffer_row` should contain the `fn`
 /// run (Layer 1's text == `"fn"`). Used by the initial + post-edit tests.
 fn assert_pipeline_consistent_for_keyword(
     line_styles: &LineStyles,
     display_layout: &DisplayLayout,
-    batch: &GlyphBatchComponent,
     expected_fn_buffer_row: u32,
     label: &str,
 ) {
@@ -362,7 +192,7 @@ fn assert_pipeline_consistent_for_keyword(
     //   with a non-default fg color (the keyword color).
     let row_styled = line_styles
         .by_line
-        .get(&expected_fn_buffer_row)
+        .get(&BufferLine(expected_fn_buffer_row))
         .cloned()
         .unwrap_or_default();
     let kw_styled = row_styled
@@ -376,11 +206,11 @@ fn assert_pipeline_consistent_for_keyword(
                 expected_fn_buffer_row,
                 row_styled
                     .iter()
-                    .map(|r| (r.text.clone(), r.format.fg))
+                    .map(|r| (r.text.clone(), r.style.fg))
                     .collect::<Vec<_>>()
             );
         });
-    let kw_color = kw_styled.format.fg;
+    let kw_color = kw_styled.style.fg;
     assert_ne!(
         kw_color, default_fg,
         "{}: LAYER 1: `fn` on buffer_row={} is the default foreground color — \
@@ -393,7 +223,7 @@ fn assert_pipeline_consistent_for_keyword(
     let line = display_layout
         .lines
         .iter()
-        .find(|l| l.buffer_row == expected_fn_buffer_row && !l.is_wrap_continuation)
+        .find(|l| l.buffer_row.0 == expected_fn_buffer_row && !l.is_wrap_continuation)
         .unwrap_or_else(|| {
             panic!(
                 "{}: LAYER 2: no DisplayLayout line with buffer_row={}. Got: {:?}",
@@ -402,14 +232,14 @@ fn assert_pipeline_consistent_for_keyword(
                 display_layout
                     .lines
                     .iter()
-                    .map(|l| (l.buffer_row, l.display_row, l.text.clone()))
+                    .map(|l| (l.buffer_row.0, l.display_row.0, l.text.clone()))
                     .collect::<Vec<_>>()
             );
         });
     let kw_run = line
         .runs
         .iter()
-        .find(|r| r.byte_range.start == 0 && r.byte_range.end == 2)
+        .find(|r| r.byte_range.start.0 == 0 && r.byte_range.end.0 == 2)
         .unwrap_or_else(|| {
             panic!(
                 "{}: LAYER 2: line for buffer_row={} has no run covering bytes 0..2. \
@@ -418,75 +248,15 @@ fn assert_pipeline_consistent_for_keyword(
                 expected_fn_buffer_row,
                 line.runs
                     .iter()
-                    .map(|r| (r.byte_range.clone(), r.fg))
+                    .map(|r| (r.byte_range.clone(), r.style.fg))
                     .collect::<Vec<_>>()
             );
         });
     assert_eq!(
-        kw_run.fg, kw_color,
+        kw_run.style.fg, kw_color,
         "{}: LAYER 1→2 DIVERGENCE: LineStyles said `fn` is {:?}, but \
          DisplayLayout has it as {:?}",
-        label, kw_color, kw_run.fg,
-    );
-
-    // ── Layer 3: GlyphBatch has the keyword color on the display_row that
-    //   DisplayLayout placed `fn` on, AND no stale keyword color on any
-    //   display_row DisplayLayout says is empty.
-    let kw_linear = to_linear_rgba(kw_color);
-    let cluster_rows = cluster_instances_to_display_rows(
-        &batch.instances,
-        display_layout,
-        display_layout.line_height,
-    );
-    let kw_rows: std::collections::HashSet<u32> = cluster_rows
-        .iter()
-        .filter(|(_, is)| is.iter().any(|i| color_eq(i.color, kw_linear)))
-        .map(|(r, _)| *r)
-        .collect();
-    let expected_fn_display_row = line.display_row;
-    let empty_rows: std::collections::HashSet<u32> = display_layout
-        .lines
-        .iter()
-        .filter(|l| l.runs.is_empty() && !l.is_wrap_continuation)
-        .map(|l| l.display_row)
-        .collect();
-    let stale_rows: Vec<u32> = kw_rows
-        .iter()
-        .filter(|r| empty_rows.contains(r))
-        .copied()
-        .collect();
-
-    if !kw_rows.contains(&expected_fn_display_row) || !stale_rows.is_empty() {
-        dump_layout_and_batch(display_layout, batch, kw_linear);
-        eprintln!(
-            "Cluster→display_row mapping: {:?}\nkw_rows: {:?}\n\
-             expected_fn_display_row: {}\nempty_rows: {:?}\nstale_rows: {:?}",
-            cluster_rows
-                .iter()
-                .map(|(r, i)| (*r, i.len()))
-                .collect::<Vec<_>>(),
-            kw_rows,
-            expected_fn_display_row,
-            empty_rows,
-            stale_rows,
-        );
-    }
-    assert!(
-        kw_rows.contains(&expected_fn_display_row),
-        "{}: LAYER 3: GlyphBatch has no keyword-colored instance on \
-         display_row={} (where DisplayLayout placed `fn`). Keyword color \
-         found on rows: {:?}.",
-        label,
-        expected_fn_display_row,
-        kw_rows,
-    );
-    assert!(
-        stale_rows.is_empty(),
-        "{}: LAYER 3 STALE: keyword color {:?} appears on display row(s) \
-         {:?} which DisplayLayout says are EMPTY. Stale-glyph bug.",
-        label,
-        kw_color,
-        stale_rows,
+        label, kw_color, kw_run.style.fg,
     );
 }
 
@@ -554,18 +324,17 @@ fn many_lines_all_get_highlighted() {
         source.push_str(&format!("fn f{}() {{ let x = {}; }}\n", i, i));
     }
     let mut app = make_test_app();
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, &source);
 
     await_initial_parse(&mut app, entity);
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
 
     let world = app.world();
     let line_styles = world.get::<LineStyles>(entity).unwrap();
     let rows_with_fn: Vec<u32> = line_styles
         .by_line
         .iter()
-        .filter_map(|(row, runs)| runs.iter().any(|r| r.text == "fn").then_some(*row))
+        .filter_map(|(row, runs)| runs.iter().any(|r| r.text == "fn").then_some(row.0))
         .collect();
     assert!(
         rows_with_fn.len() > 1,
@@ -583,22 +352,18 @@ fn many_lines_all_get_highlighted() {
 fn pipeline_consistency_initial() {
     let source = "fn main() {\n    let x = 42;\n}\n";
     let mut app = make_test_app();
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, source);
 
     await_initial_parse(&mut app, entity);
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
 
     let world = app.world();
     let line_styles = world.get::<LineStyles>(entity).unwrap().clone();
     let display_layout = world.get::<DisplayLayout>(entity).unwrap().clone();
-    let batch = merged_glyph_batch(world, entity)
-        .expect("update_text_views must spawn a batch entity with glyphs");
 
     assert_pipeline_consistent_for_keyword(
         &line_styles,
         &display_layout,
-        &batch,
         /*expected_fn_buffer_row=*/ 0,
         "initial",
     );
@@ -614,11 +379,10 @@ fn pipeline_consistency_initial() {
 fn pipeline_consistency_after_newline_insert() {
     let source = "fn main() {\n    let x = 42;\n}\n";
     let mut app = make_test_app();
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, source);
 
     await_initial_parse(&mut app, entity);
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
 
     // EDIT: insert `\n` at byte 0 → `fn` moves from buffer_row=0 to row 1.
     let new_source = "\nfn main() {\n    let x = 42;\n}\n";
@@ -627,7 +391,7 @@ fn pipeline_consistency_after_newline_insert() {
             .world_mut()
             .get_mut::<InstancedText<RopeBuffer>>(entity)
             .unwrap();
-        buf.0 = RopeBuffer(ropey::Rope::from_str(new_source));
+        **buf = RopeBuffer(ropey::Rope::from_str(new_source));
     }
     app.world_mut()
         .resource_mut::<Messages<TextEdited>>()
@@ -656,36 +420,38 @@ fn pipeline_consistency_after_newline_insert() {
     // Wait for `fn` to appear on row 1 in LineStyles (async reparse).
     run_until(&mut app, entity, Duration::from_secs(5), |w, e| {
         w.get::<LineStyles>(e)
-            .and_then(|s| s.by_line.get(&1u32).cloned())
+            .and_then(|s| s.by_line.get(&BufferLine(1)).cloned())
             .map(|runs| runs.iter().any(|r| r.text == "fn"))
             .unwrap_or(false)
     });
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
 
     let world = app.world();
     let line_styles = world.get::<LineStyles>(entity).unwrap().clone();
     let display_layout = world.get::<DisplayLayout>(entity).unwrap().clone();
-    let batch = merged_glyph_batch(world, entity).unwrap();
 
     // `fn` moved to buffer_row=1.
     assert_pipeline_consistent_for_keyword(
         &line_styles,
         &display_layout,
-        &batch,
         /*expected_fn_buffer_row=*/ 1,
         "after newline insert",
     );
 
     // Index-shift regression: row 2 must hold the shifted-down `let` line,
     // not stale pre-edit row 2 content (`}`).
-    let row2_styled = line_styles.by_line.get(&2u32).cloned().unwrap_or_default();
+    let row2_styled = line_styles
+        .by_line
+        .get(&BufferLine(2))
+        .cloned()
+        .unwrap_or_default();
     assert!(
         row2_styled.iter().any(|r| r.text == "let"),
         "INDEX-SHIFT REGRESSION: row 2 should hold `    let x = 42;` \
          (shifted down from pre-edit row 1). Got: {:?}",
         row2_styled
             .iter()
-            .map(|r| (r.text.clone(), r.format.fg))
+            .map(|r| (r.text.clone(), r.style.fg))
             .collect::<Vec<_>>()
     );
 }
@@ -698,17 +464,16 @@ fn pipeline_consistency_after_newline_insert() {
 fn pipeline_consistency_after_backspace_join() {
     let source = "\nfn main() {\n    let x = 42;\n}\n";
     let mut app = make_test_app();
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, source);
 
     // Wait for the initial parse to place `fn` on row 1.
     run_until(&mut app, entity, Duration::from_secs(5), |w, e| {
         w.get::<LineStyles>(e)
-            .and_then(|s| s.by_line.get(&1u32).cloned())
+            .and_then(|s| s.by_line.get(&BufferLine(1)).cloned())
             .map(|runs| runs.iter().any(|r| r.text == "fn"))
             .unwrap_or(false)
     });
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
 
     // EDIT: delete the leading `\n` (backspace-join row 1 into row 0).
     let new_source = "fn main() {\n    let x = 42;\n}\n";
@@ -717,7 +482,7 @@ fn pipeline_consistency_after_backspace_join() {
             .world_mut()
             .get_mut::<InstancedText<RopeBuffer>>(entity)
             .unwrap();
-        buf.0 = RopeBuffer(ropey::Rope::from_str(new_source));
+        **buf = RopeBuffer(ropey::Rope::from_str(new_source));
     }
     app.world_mut()
         .resource_mut::<Messages<TextEdited>>()
@@ -745,35 +510,37 @@ fn pipeline_consistency_after_backspace_join() {
 
     run_until(&mut app, entity, Duration::from_secs(5), |w, e| {
         w.get::<LineStyles>(e)
-            .and_then(|s| s.by_line.get(&0u32).cloned())
+            .and_then(|s| s.by_line.get(&BufferLine(0)).cloned())
             .map(|runs| runs.iter().any(|r| r.text == "fn"))
             .unwrap_or(false)
     });
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
 
     let world = app.world();
     let line_styles = world.get::<LineStyles>(entity).unwrap().clone();
     let display_layout = world.get::<DisplayLayout>(entity).unwrap().clone();
-    let batch = merged_glyph_batch(world, entity).unwrap();
 
     assert_pipeline_consistent_for_keyword(
         &line_styles,
         &display_layout,
-        &batch,
         /*expected_fn_buffer_row=*/ 0,
         "after backspace join",
     );
 
     // The bug-regression check: row 1 must hold the new `let` line, not the
     // stale `fn main() {` runs that were under by_line[1] pre-edit.
-    let row1_styled = line_styles.by_line.get(&1u32).cloned().unwrap_or_default();
+    let row1_styled = line_styles
+        .by_line
+        .get(&BufferLine(1))
+        .cloned()
+        .unwrap_or_default();
     assert!(
         !row1_styled.iter().any(|r| r.text == "fn"),
         "INDEX-SHIFT REGRESSION: row 1 still has stale `fn` runs after \
          backspace-join: {:?}",
         row1_styled
             .iter()
-            .map(|r| (r.text.clone(), r.format.fg))
+            .map(|r| (r.text.clone(), r.style.fg))
             .collect::<Vec<_>>()
     );
 }
@@ -795,13 +562,12 @@ fn pipeline_consistency_after_repeated_line_deletion() {
     // Start with 8 lines; we'll backspace 7 newlines one per frame.
     let source = "fn main() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n    let d = 4;\n    let e = 5;\n}\n";
     let mut app = make_test_app();
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, source);
 
     // Wait for initial parse to color `fn` on row 0.
     run_until(&mut app, entity, Duration::from_secs(5), |w, e| {
         w.get::<LineStyles>(e)
-            .and_then(|s| s.by_line.get(&0u32).cloned())
+            .and_then(|s| s.by_line.get(&BufferLine(0)).cloned())
             .map(|runs| runs.iter().any(|r| r.text == "fn"))
             .unwrap_or(false)
     });
@@ -821,7 +587,7 @@ fn pipeline_consistency_after_repeated_line_deletion() {
                 .world_mut()
                 .get_mut::<InstancedText<RopeBuffer>>(entity)
                 .unwrap();
-            buf.0 = RopeBuffer(ropey::Rope::from_str(to_rope));
+            **buf = RopeBuffer(ropey::Rope::from_str(to_rope));
         }
         let newline_byte = from_rope
             .split('\n')
@@ -866,7 +632,11 @@ fn pipeline_consistency_after_repeated_line_deletion() {
         let ls = app.world().get::<LineStyles>(entity).unwrap().clone();
         // No row at or beyond expected_total_lines should have styled runs.
         for row in expected_total_lines as u32..expected_total_lines as u32 + 4 {
-            let stale = ls.by_line.get(&row).cloned().unwrap_or_default();
+            let stale = ls
+                .by_line
+                .get(&BufferLine(row))
+                .cloned()
+                .unwrap_or_default();
             assert!(
                 stale.is_empty(),
                 "STALE (frame after edit {content_version}): row {row} has runs \
@@ -927,41 +697,49 @@ fn pipeline_consistency_after_repeated_line_deletion() {
         simulate_backspace_join(&mut app, from, to, *row, *ver, *total);
     }
 
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
 
     let world = app.world();
     let line_styles = world.get::<LineStyles>(entity).unwrap().clone();
 
     // After all deletions only row 0 remains. It must still contain `fn` colored.
-    let row0 = line_styles.by_line.get(&0u32).cloned().unwrap_or_default();
+    let row0 = line_styles
+        .by_line
+        .get(&BufferLine(0))
+        .cloned()
+        .unwrap_or_default();
     assert!(
         row0.iter().any(|r| r.text == "fn"),
         "REGRESSION: row 0 lost `fn` color after repeated line-deleting backspaces. \
          Got runs: {:?}",
         row0.iter()
-            .map(|r| (r.text.clone(), r.format.fg))
+            .map(|r| (r.text.clone(), r.style.fg))
             .collect::<Vec<_>>()
     );
 
     // No rows beyond 0 should have any styled content (buffer only has 1 line).
     for row in 1u32..4u32 {
-        let stale = line_styles.by_line.get(&row).cloned().unwrap_or_default();
+        let stale = line_styles
+            .by_line
+            .get(&BufferLine(row))
+            .cloned()
+            .unwrap_or_default();
         assert!(
             stale.is_empty(),
             "STALE RUNS: row {} has leftover styled runs after deletion: {:?}",
             row,
             stale
                 .iter()
-                .map(|r| (r.text.clone(), r.format.fg))
+                .map(|r| (r.text.clone(), r.style.fg))
                 .collect::<Vec<_>>()
         );
     }
 }
 
 /// Drives the full PostUpdate schedule as it runs in production:
-/// `produce_layouts` → overlay producers → `update_text_views`. Verifies that bevscode's overlay systems
-/// (selection, cursor-line highlight, cursor caret, bracket highlight)
-/// don't interfere with the color path in the GPU batch.
+/// `produce_layouts` → overlay producers. Verifies that bevscode's overlay
+/// systems (selection, cursor-line highlight, cursor caret, bracket
+/// highlight) run alongside the color path without breaking it.
 ///
 /// If a future refactor reorders these systems and breaks the color path,
 /// this is the test that fires.
@@ -975,30 +753,25 @@ fn full_postupdate_schedule_with_real_overlays() {
     use crate::settings::{CursorLine, CursorSettings};
 
     let mut app = make_test_app();
-    install_atlas_and_font(&mut app);
     app.world_mut().init_resource::<InputFocus>();
-    app.add_plugins(GlyphAtlasPlugin);
     app.add_systems(
         PostUpdate,
         (
-            produce_layouts::<RopeBuffer>.run_if(bevy_instanced_text::gpu::atlas_ready),
+            produce_layouts::<RopeBuffer>,
             (
                 update_selection_highlight,
                 update_cursor_line_highlight,
                 push_cursor_overlays,
                 update_bracket_highlight,
             ),
-            update_text_views.run_if(bevy_instanced_text::gpu::atlas_ready),
         )
             .chain(),
     );
 
     let entity = spawn_test_editor(&mut app, "fn main() {}\n");
-    app.world_mut().entity_mut(entity).insert((
-        BlinkPhase::default(),
-        CursorSettings::default(),
-        CursorLine::default(),
-    ));
+    app.world_mut()
+        .entity_mut(entity)
+        .insert((CursorSettings::default(), CursorLine::default()));
 
     let computed = ComputedNode {
         size: Vec2::new(800.0, 600.0),
@@ -1015,8 +788,7 @@ fn full_postupdate_schedule_with_real_overlays() {
 
     let timeout = Duration::from_secs(5);
     let start = Instant::now();
-    let default_fg_linear = to_linear_rgba(EditorTheme::default().foreground);
-    let mut last_instances = 0usize;
+    let default_fg = EditorTheme::default().foreground;
     loop {
         app.update();
         std::thread::sleep(Duration::from_millis(2));
@@ -1024,23 +796,20 @@ fn full_postupdate_schedule_with_real_overlays() {
             break;
         }
         let world = app.world();
-        let Some(batch) = merged_glyph_batch(world, entity) else {
-            continue;
-        };
-        last_instances = batch.instances.len();
-        if !batch.instances.is_empty()
-            && batch
-                .instances
+        let colored = world.get::<DisplayLayout>(entity).is_some_and(|layout| {
+            layout
+                .lines
                 .iter()
-                .any(|i| !color_eq(i.color, default_fg_linear))
-        {
+                .flat_map(|l| &l.runs)
+                .any(|r| r.style.fg != default_fg)
+        });
+        if colored {
             return;
         }
     }
     panic!(
-        "after {:?} the GPU batch had no colored instances (last seen len={}). \
+        "after {timeout:?} the layout had no syntax-colored run. \
          Overlay producers may be interfering with the color path.",
-        timeout, last_instances,
     );
 }
 
@@ -1075,13 +844,12 @@ fn gpu_readback_renders_colored_pixels() {
                 exit_condition: ExitCondition::DontExit,
                 ..default()
             })
-            .disable::<WinitPlugin>()
-            .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
+            .disable::<WinitPlugin>(),
     );
     app.add_plugins(ScheduleRunnerPlugin::run_once());
-    app.add_plugins(bevy_instanced_text::gpu::GlyphAtlasPlugin);
-    app.add_plugins(bevy_instanced_text::gpu::InstancedTextRenderPlugin);
-    app.add_plugins(bevy_instanced_text::view::plugin::InstancedTextPlugin);
+    app.add_plugins(bevy_instanced_text::GlyphAtlasPlugin);
+    app.add_plugins(bevy_instanced_text::InstancedTextRenderPlugin);
+    app.add_plugins(bevy_instanced_text::InstancedTextPlugin);
     app.add_plugins(TreeSitterPlugin);
     app.add_plugins(SyntaxPlugin);
     app.add_plugins(DisplayMapPlugin);
@@ -1106,14 +874,7 @@ fn gpu_readback_renders_colored_pixels() {
     app.finish();
     app.cleanup();
 
-    {
-        let world = app.world_mut();
-        let font = Font::from_bytes(DEFAULT_FONT_DATA.to_vec());
-        world
-            .resource_mut::<Assets<Font>>()
-            .insert(AssetId::default(), font)
-            .unwrap();
-    }
+    // `TextPlugin` (in `DefaultPlugins`) already loads the default font.
     let target_handle: Handle<Image> = {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         // `TextureFormat::bevy_default()` was deprecated in Bevy 0.19; use the
@@ -1230,7 +991,6 @@ fn newline_before_folded_region_does_not_hide_a_visible_line() {
         .join("\n");
 
     let mut app = make_test_app();
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, &source);
 
     // Seed a folded region. `produce_hidden_lines` listens on
@@ -1251,7 +1011,7 @@ fn newline_before_folded_region_does_not_hide_a_visible_line() {
         .unwrap();
     {
         let hidden = app.world().get::<HiddenLines>(entity).unwrap();
-        let mut got: Vec<usize> = hidden.0.iter().copied().collect();
+        let mut got: Vec<usize> = hidden.0.iter().map(|l| l.as_usize()).collect();
         got.sort();
         assert_eq!(
             got,
@@ -1269,7 +1029,7 @@ fn newline_before_folded_region_does_not_hide_a_visible_line() {
             .world_mut()
             .get_mut::<InstancedText<RopeBuffer>>(entity)
             .unwrap();
-        buf.0 = RopeBuffer(ropey::Rope::from_str(&new_source));
+        **buf = RopeBuffer(ropey::Rope::from_str(&new_source));
     }
     // Emit the TextEdited event the production edit path would emit. This is
     // what downstream consumers (LSP, syntax, fold-detection) react to.
@@ -1316,7 +1076,7 @@ fn newline_before_folded_region_does_not_hide_a_visible_line() {
             .to_string()
     };
     let hidden = app.world().get::<HiddenLines>(entity).unwrap();
-    let mut got: Vec<usize> = hidden.0.iter().copied().collect();
+    let mut got: Vec<usize> = hidden.0.iter().map(|l| l.as_usize()).collect();
     got.sort();
 
     // What we *want*: the fold's content (originally lines 5,6,7) now lives at
@@ -1359,7 +1119,6 @@ fn newline_before_folded_region_full_schedule() {
         Update,
         shift_fold_regions_on_edit.in_set(crate::plugin::ApplyStateSet),
     );
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, &source);
 
     {
@@ -1377,7 +1136,7 @@ fn newline_before_folded_region_full_schedule() {
     app.update();
     {
         let hidden = app.world().get::<HiddenLines>(entity).unwrap();
-        let mut got: Vec<usize> = hidden.0.iter().copied().collect();
+        let mut got: Vec<usize> = hidden.0.iter().map(|l| l.as_usize()).collect();
         got.sort();
         assert_eq!(got, vec![5, 6, 7], "post-seed: rows 5..=7 hidden");
     }
@@ -1390,7 +1149,7 @@ fn newline_before_folded_region_full_schedule() {
             .world_mut()
             .get_mut::<InstancedText<RopeBuffer>>(entity)
             .unwrap();
-        buf.0 = RopeBuffer(ropey::Rope::from_str(&new_source));
+        **buf = RopeBuffer(ropey::Rope::from_str(&new_source));
     }
     app.world_mut()
         .resource_mut::<Messages<TextEdited>>()
@@ -1427,7 +1186,7 @@ fn newline_before_folded_region_full_schedule() {
             .to_string()
     };
     let hidden = app.world().get::<HiddenLines>(entity).unwrap();
-    let mut got: Vec<usize> = hidden.0.iter().copied().collect();
+    let mut got: Vec<usize> = hidden.0.iter().map(|l| l.as_usize()).collect();
     got.sort();
     let now_hidden_content: Vec<String> = got.iter().map(|&i| line_at(i)).collect();
     assert_eq!(
@@ -1454,7 +1213,6 @@ fn backspace_before_folded_region_keeps_same_content_hidden() {
         .join("\n");
 
     let mut app = make_test_app();
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, &source);
 
     {
@@ -1478,7 +1236,7 @@ fn backspace_before_folded_region_keeps_same_content_hidden() {
             .world_mut()
             .get_mut::<InstancedText<RopeBuffer>>(entity)
             .unwrap();
-        buf.0 = RopeBuffer(ropey::Rope::from_str(&new_source));
+        **buf = RopeBuffer(ropey::Rope::from_str(&new_source));
     }
     app.world_mut()
         .resource_mut::<Messages<TextEdited>>()
@@ -1522,7 +1280,7 @@ fn backspace_before_folded_region_keeps_same_content_hidden() {
             .to_string()
     };
     let hidden = app.world().get::<HiddenLines>(entity).unwrap();
-    let mut got: Vec<usize> = hidden.0.iter().copied().collect();
+    let mut got: Vec<usize> = hidden.0.iter().map(|l| l.as_usize()).collect();
     got.sort();
     let now_hidden_content: Vec<String> = got.iter().map(|&i| line_at(i)).collect();
     let originally_hidden_content: Vec<String> =
@@ -1568,7 +1326,6 @@ fn insert_newline_above_fn_main_full_pipeline() {
 
     let mut app = make_test_app();
     app.add_plugins(FoldingPlugin);
-    install_atlas_and_font(&mut app);
     let entity = spawn_test_editor(&mut app, &source);
 
     // Wait for initial parse and at least one fold-detection cycle.
@@ -1579,7 +1336,7 @@ fn insert_newline_above_fn_main_full_pipeline() {
     });
 
     // Drive layout pass once so DisplayLayout reflects pre-edit state too.
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
     let pre_fold = app.world().get::<FoldState>(entity).unwrap().clone();
     let pre_fn_main_fold = pre_fold
         .regions
@@ -1607,7 +1364,7 @@ fn insert_newline_above_fn_main_full_pipeline() {
             .get_mut::<InstancedText<RopeBuffer>>(entity)
             .unwrap();
         let row_17_char = buf.rope().byte_to_char(row_17_byte);
-        buf.0 .0.insert(row_17_char, "\n");
+        buf.0.insert(row_17_char, "\n");
     }
     app.world_mut()
         .resource_mut::<Messages<TextEdited>>()
@@ -1636,7 +1393,7 @@ fn insert_newline_above_fn_main_full_pipeline() {
     // One tick: shift_fold_regions_on_edit + produce_line_styles consume the event.
     app.update();
     // Drive layout against new state.
-    drive_layout_and_render_once(&mut app);
+    drive_layout_once(&mut app);
 
     // Assert: rope is correct.
     let post_rope_lines: Vec<String> = {
@@ -1685,11 +1442,11 @@ fn insert_newline_above_fn_main_full_pipeline() {
 
     // Assert: DisplayLayout has a line for buffer_row=19 with `fn main` text.
     let layout = app.world().get::<DisplayLayout>(entity).unwrap();
-    let row_19_line = layout.lines.iter().find(|l| l.buffer_row == 19);
+    let row_19_line = layout.lines.iter().find(|l| l.buffer_row.0 == 19);
     let layout_dump: Vec<(u32, u32, String)> = layout
         .lines
         .iter()
-        .map(|l| (l.display_row, l.buffer_row, l.text.clone()))
+        .map(|l| (l.display_row.0, l.buffer_row.0, l.text.clone()))
         .collect();
     assert!(
         row_19_line.is_some(),
@@ -1699,5 +1456,59 @@ fn insert_newline_above_fn_main_full_pipeline() {
     assert!(
         layout_text_19.starts_with("fn main"),
         "DisplayLayout.lines[buffer_row=19].text = {layout_text_19:?}. Lines: {layout_dump:?}",
+    );
+}
+
+/// The color a `TextQuadInstance` carries: sRGB red, green, blue and linear
+/// alpha as unorm8. The type is `repr(C)` Pod with the color at bytes
+/// 24..28 (after `position`, `size` and the unorm16 `uv`).
+fn quad_color(quad: &bevy_instanced_text::render::TextQuadInstance) -> [u8; 4] {
+    let bytes = bytemuck::bytes_of(quad);
+    [bytes[24], bytes[25], bytes[26], bytes[27]]
+}
+
+/// Runs the engine's render-side batch sync on a highlighted editor and
+/// checks the keyword color reaches the glyph quads. Guards the
+/// `LineStyles` → GPU hand-off: a span style the engine reads differently
+/// (e.g. a zero `font_scale`) drops every glyph while layers 1–2 still look
+/// right.
+#[test]
+fn render_sync_emits_keyword_colored_glyph_quads() {
+    use bevy_instanced_text::render::{GlyphBatch, TextViewBatches};
+
+    let mut app = make_test_app();
+    app.add_plugins(bevy_instanced_text::InstancedTextRenderPlugin);
+    let entity = spawn_test_editor(&mut app, "fn main() {}\n");
+    await_initial_parse(&mut app, entity);
+    drive_layout_once(&mut app);
+    app.update();
+
+    let world = app.world();
+    let kw = world.get::<LineStyles>(entity).unwrap().by_line[&BufferLine(0)]
+        .iter()
+        .find(|r| r.text == "fn")
+        .expect("`fn` is highlighted")
+        .style
+        .fg
+        .to_srgba();
+    let unorm8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let kw = [unorm8(kw.red), unorm8(kw.green), unorm8(kw.blue)];
+
+    let batches = world
+        .get::<TextViewBatches>(entity)
+        .expect("the render sync spawns batches for the editor");
+    let quads: Vec<_> = batches
+        .entities()
+        .iter()
+        .filter_map(|&e| world.get::<GlyphBatch>(e))
+        .flat_map(|b| b.instances.iter().copied())
+        .collect();
+    assert!(
+        quads.iter().any(|q| {
+            let c = quad_color(q);
+            c[..3].iter().zip(kw).all(|(a, b)| a.abs_diff(b) <= 1)
+        }),
+        "no glyph quad carries the keyword color {kw:?} ({} quads)",
+        quads.len(),
     );
 }

@@ -12,8 +12,8 @@ use crate::text_state::TextEditor;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
+use bevy_instanced_text::{CursorState, SelectionState};
 use bevy_instanced_text::{DisplayLayout, InstancedText, MonoCellWidth};
-use bevy_instanced_text_interaction::{CursorState, SelectionState};
 
 type EditorView<'w, 's> = Query<
     'w,
@@ -189,7 +189,7 @@ pub fn handle_move_cursor_document_start(
     let Ok((mut sel, mut cursor, _buffer, _layout)) = q.get_mut(entity) else {
         return;
     };
-    cursor.cursor_pos = 0;
+    cursor.position.0 = 0;
     sel.apply_primary_cursor(&cursor);
 }
 
@@ -207,7 +207,7 @@ pub fn handle_move_cursor_document_end(
     let Ok((mut sel, mut cursor, buffer, _layout)) = q.get_mut(entity) else {
         return;
     };
-    cursor.cursor_pos = buffer.len_chars();
+    cursor.position.0 = buffer.len_chars();
     sel.apply_primary_cursor(&cursor);
 }
 
@@ -228,6 +228,21 @@ type PagingView<'w, 's> = Query<
 >;
 
 /// Visible lines minus one overlap line for context.
+/// The laid-out row height, or the font's when the view has no layout yet.
+fn row_height(layout: Option<&DisplayLayout>, lh: bevy::text::LineHeight, font: &TextFont) -> f32 {
+    layout.map_or_else(
+        || {
+            bevy_instanced_text::resolve_line_height_with(
+                lh,
+                font.font_size,
+                bevy_instanced_text::FALLBACK_VIEWPORT,
+                bevy::text::RemSize::default(),
+            )
+        },
+        |layout| layout.line_height,
+    )
+}
+
 fn page_lines(computed: &ComputedNode, line_height: f32) -> isize {
     if line_height <= 0.0 {
         return 1;
@@ -256,10 +271,7 @@ pub fn handle_move_cursor_page_up(
         &mut cursor,
         buffer.rope(),
         layout,
-        -page_lines(
-            computed,
-            bevy_instanced_text::resolve_line_height(*lh, font.font_size),
-        ),
+        -page_lines(computed, row_height(layout, *lh, font)),
     );
     sel.apply_primary_cursor(&cursor);
 }
@@ -283,10 +295,7 @@ pub fn handle_move_cursor_page_down(
         &mut cursor,
         buffer.rope(),
         layout,
-        page_lines(
-            computed,
-            bevy_instanced_text::resolve_line_height(*lh, font.font_size),
-        ),
+        page_lines(computed, row_height(layout, *lh, font)),
     );
     sel.apply_primary_cursor(&cursor);
 }

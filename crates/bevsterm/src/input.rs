@@ -11,16 +11,23 @@ use bevy::prelude::*;
 use crate::backend;
 use crate::messages::{TerminalCopySelection, TerminalKeyInput, TerminalPaste};
 use crate::text::TerminalSession;
-use bevy_instanced_text_interaction::ClipboardResource;
+use bevy_instanced_text::Clipboard;
+
+/// The messages a terminal keystroke can turn into.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct TerminalInputWriters<'w> {
+    copy: MessageWriter<'w, TerminalCopySelection>,
+    paste: MessageWriter<'w, TerminalPaste>,
+    key: MessageWriter<'w, TerminalKeyInput>,
+}
 
 pub fn on_focused_terminal_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
     sessions: Query<(), With<TerminalSession>>,
     keyboard: Res<ButtonInput<KeyCode>>,
-    clipboard: Res<ClipboardResource>,
-    mut copy_w: MessageWriter<TerminalCopySelection>,
-    mut paste_w: MessageWriter<TerminalPaste>,
-    mut key_w: MessageWriter<TerminalKeyInput>,
+    mut commands: Commands,
+    mut clipboard: ResMut<Clipboard>,
+    mut writers: TerminalInputWriters,
 ) {
     let entity = trigger.event().focused_entity;
     if sessions.get(entity).is_err() {
@@ -41,12 +48,21 @@ pub fn on_focused_terminal_keyboard(
     let paste_combo = (cmd && event.key_code == KeyCode::KeyV)
         || (ctrl && shift && event.key_code == KeyCode::KeyV);
     if copy_combo {
-        copy_w.write(TerminalCopySelection { entity });
+        writers.copy.write(TerminalCopySelection { entity });
         return;
     }
     if paste_combo {
-        if let Some(text) = clipboard.get_text() {
-            paste_w.write(TerminalPaste { entity, text });
+        let mut read = clipboard.fetch_text();
+        match read.poll_result() {
+            Some(Ok(text)) => {
+                writers.paste.write(TerminalPaste { entity, text });
+            }
+            Some(Err(err)) => warn!("terminal paste failed: {err}"),
+            None => {
+                commands
+                    .entity(entity)
+                    .insert(crate::clipboard::PendingTerminalPaste(read));
+            }
         }
         return;
     }
@@ -60,7 +76,7 @@ pub fn on_focused_terminal_keyboard(
         return;
     };
 
-    key_w.write(TerminalKeyInput {
+    writers.key.write(TerminalKeyInput {
         entity,
         key: wezterm_key,
         mods,

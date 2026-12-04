@@ -1,3 +1,4 @@
+use crate::text_view::CellPx;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
@@ -91,14 +92,14 @@ pub fn sync_signature_help_popup(
         return;
     }
 
-    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.cursor_pos));
+    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.position.0));
 
-    let font_size = bevy_instanced_text::font_size_px(font.font_size) * 0.9;
+    let font_size = crate::text_view::font_size_px(font.font_size) * 0.9;
     let padding = 8.0;
 
     let sig_label = &signature.label;
     let box_width =
-        (sig_label.chars().count() as f32 * mono.px * 0.9 + padding * 2.0).clamp(100.0, 600.0);
+        (sig_label.chars().count() as f32 * mono.px() * 0.9 + padding * 2.0).clamp(100.0, 600.0);
     let box_height = font_size * 1.4 + padding * 2.0;
 
     let parameter_ranges = signature

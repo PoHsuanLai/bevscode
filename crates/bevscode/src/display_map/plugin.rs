@@ -2,7 +2,7 @@
 //! the engine's per-frame layout system via plain-data Components.
 //!
 //! The engine's `produce_layouts` (in `bevy_instanced_text::view::layout_builder`)
-//! reads `HiddenLines` / `LineStyles` / `TextBounds` Components off each
+//! reads `HiddenLines` / `LineStyles` / `TextWrap` Components off each
 //! `TextView` entity and drives layout production itself. This plugin owns:
 //!
 //! - A startup system that inserts default `HiddenLines` / `LineStyles`
@@ -10,26 +10,30 @@
 //! - Three producer systems (`produce_hidden_lines`, `produce_line_styles`,
 //!   `sync_layout_wrap`) that recompute each Component when the editor's
 //!   domain state changes. They run in [`LayoutSyncSet`], scheduled
-//!   `.before(LayoutProduceSet)`.
+//!   `.before(TextLayoutSystems)`.
 
 use crate::types::events::TextEdited;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy_instanced_text::{
-    visible_buffer_range, FormattedSpan, HiddenLines, InstancedText, LayoutProduceSet, LineStyles,
-    MonoCellWidth, TextBounds,
+    visible_buffer_range, BufferLine, FormattedSpan, HiddenLines, InstancedText, LineStyles,
+    MonoCellWidth, TextLayoutSystems, TextWrap,
 };
 use bevy_instanced_text_editor::RopeBuffer;
 use std::collections::{HashMap, HashSet};
 
+/// Per-buffer-line map in the collection type [`LineStyles`] stores.
+type LineMap<V> = bevy::platform::collections::HashMap<BufferLine, V>;
+
 use super::styling::segs_to_runs;
 use crate::plugin::syntax_highlighting::EditorSyntaxState;
 use crate::settings::{EditorTheme, Indentation, SyntaxColors, Wrapping};
+use crate::text_view::CellPx;
 use crate::types::CodeEditor;
 use crate::types::FoldState;
 
 /// System set for sync systems that update the engine's data Components
-/// from editor-domain inputs. Scheduled `.before(LayoutProduceSet)` so the
+/// from editor-domain inputs. Scheduled `.before(TextLayoutSystems)` so the
 /// engine's layout system observes this frame's changes.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LayoutSyncSet;
@@ -42,15 +46,18 @@ impl Plugin for DisplayMapPlugin {
             Update,
             LayoutSyncSet
                 .after(crate::plugin::ApplyStateSet)
-                .before(LayoutProduceSet),
+                .before(TextLayoutSystems),
         );
         app.configure_sets(
             PostUpdate,
             LayoutSyncSet
                 .after(bevy::ui::UiSystems::Layout)
-                .before(LayoutProduceSet),
+                .before(TextLayoutSystems),
         );
-        app.configure_sets(Update, LayoutProduceSet.in_set(crate::plugin::RenderingSet));
+        app.configure_sets(
+            Update,
+            TextLayoutSystems.in_set(crate::plugin::RenderingSet),
+        );
 
         app.add_systems(
             Startup,
@@ -94,23 +101,23 @@ pub(crate) fn insert_styling_components(
 type ProduceHiddenLinesQuery<'w, 's> = Query<
     'w,
     's,
-    (&'static FoldState, &'static mut HiddenLines),
+    (Entity, &'static FoldState, &'static HiddenLines),
     (With<CodeEditor>, Changed<FoldState>),
 >;
 
-pub(crate) fn produce_hidden_lines(mut editors: ProduceHiddenLinesQuery) {
-    for (fold_state, mut hidden) in editors.iter_mut() {
-        let mut set = HashSet::new();
+pub(crate) fn produce_hidden_lines(mut commands: Commands, editors: ProduceHiddenLinesQuery) {
+    for (entity, fold_state, hidden) in editors.iter() {
+        let mut set = bevy::platform::collections::HashSet::new();
         for region in &fold_state.regions {
             if !region.is_folded {
                 continue;
             }
             for line in (region.start_line + 1)..=region.end_line {
-                set.insert(line);
+                set.insert(BufferLine(line as u32));
             }
         }
         if *hidden.0 != set {
-            *hidden = HiddenLines::new(set);
+            commands.entity(entity).insert(HiddenLines::new(set));
         }
     }
 }
@@ -129,11 +136,11 @@ type ProduceLineStylesEditors<'w, 's> = Query<
     (
         Entity,
         crate::settings::EditorRenderView,
-        Option<&'static TextBounds>,
+        Option<&'static TextWrap>,
         Option<&'static HiddenLines>,
         &'static mut EditorSyntaxState,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
-        &'static mut LineStyles,
+        &'static LineStyles,
         &'static EditorTheme,
         &'static SyntaxColors,
         &'static crate::settings::RenderSettings,
@@ -173,6 +180,7 @@ type DirtyLinesMap = HashMap<
 >;
 
 pub(crate) fn produce_line_styles(
+    mut commands: Commands,
     mut editors: ProduceLineStylesEditors,
     content_changed: Query<Entity, (With<CodeEditor>, Changed<InstancedText<RopeBuffer>>)>,
     full_rebuild_changed: FullRebuildChangedQuery,
@@ -237,7 +245,7 @@ pub(crate) fn produce_line_styles(
         hidden,
         mut syntax,
         syntax_tree,
-        mut line_styles,
+        line_styles,
         theme,
         syntax_theme,
         render,
@@ -254,16 +262,20 @@ pub(crate) fn produce_line_styles(
         let wrap = wrap.copied().unwrap_or_default();
         let visible = visible_buffer_range(
             &**rv.buffer,
-            rv.scroll.y,
-            m.viewport_height,
-            m.text_area_top,
-            m.line_height,
-            m.char_width,
+            bevy_instanced_text::ViewportScroll {
+                scroll_y: rv.scroll.y,
+                viewport_height: m.viewport_height,
+                text_area_top: m.text_area_top,
+                line_height: m.line_height,
+                char_width: m.char_width,
+            },
             wrap,
             hidden,
         );
         if visible.start >= visible.end {
-            *line_styles = LineStyles::new(HashMap::new());
+            commands
+                .entity(entity)
+                .insert(LineStyles::new(LineMap::default()));
             syntax.covered = 0..0;
             dirty_lines.remove(&entity);
             continue;
@@ -298,8 +310,8 @@ pub(crate) fn produce_line_styles(
 
         let is_incremental = dirty_range.is_some();
         let mut shifted_keys = false;
-        let mut by_line: HashMap<u32, Vec<FormattedSpan>> = if !is_incremental {
-            HashMap::new()
+        let mut by_line: LineMap<Vec<FormattedSpan>> = if !is_incremental {
+            LineMap::default()
         } else {
             let mut map = (*line_styles.by_line).clone();
             for delta in &pending_deltas {
@@ -324,8 +336,8 @@ pub(crate) fn produce_line_styles(
                 break;
             }
             if let Some(h) = hidden {
-                if !h.is_visible(buffer_line) {
-                    by_line.remove(&(buffer_line as u32));
+                if !h.is_visible(buffer_line as u32) {
+                    by_line.remove(&BufferLine(buffer_line as u32));
                     continue;
                 }
             }
@@ -357,7 +369,7 @@ pub(crate) fn produce_line_styles(
 
         if let Some(h) = hidden {
             for &(li, _) in &batch {
-                if !h.is_visible(li) && by_line.remove(&(li as u32)).is_some() {
+                if !h.is_visible(li as u32) && by_line.remove(&BufferLine(li as u32)).is_some() {
                     map_changed = true;
                 }
             }
@@ -384,11 +396,11 @@ pub(crate) fn produce_line_styles(
             for (i, (buffer_line, _)) in batch.iter().enumerate() {
                 let segs = per_line_segs.get(i).cloned().unwrap_or_default();
                 if segs.iter().all(|s| s.text.trim().is_empty()) {
-                    if by_line.remove(&(*buffer_line as u32)).is_some() {
+                    if by_line.remove(&BufferLine(*buffer_line as u32)).is_some() {
                         map_changed = true;
                     }
                 } else {
-                    by_line.insert(*buffer_line as u32, segs_to_runs(&segs));
+                    by_line.insert(BufferLine(*buffer_line as u32), segs_to_runs(&segs));
                     map_changed = true;
                 }
             }
@@ -396,7 +408,7 @@ pub(crate) fn produce_line_styles(
 
         let covered_changed = syntax.covered != new_covered;
         if map_changed || covered_changed || shifted_keys || !is_incremental {
-            *line_styles = LineStyles::new(by_line);
+            commands.entity(entity).insert(LineStyles::new(by_line));
             syntax.covered = new_covered;
         }
         dirty_lines.remove(&entity);
@@ -408,22 +420,22 @@ pub(crate) fn produce_line_styles(
 /// row through [`bevy_instanced_text_editor::shift_line`] so the line-shift
 /// semantics stay in one place.
 pub(crate) fn shift_by_line<V>(
-    map: &mut HashMap<u32, V>,
+    map: &mut LineMap<V>,
     delta: &bevy_instanced_text_editor::EditDelta,
 ) {
     use bevy_instanced_text_editor::{shift_line, LineShift};
-    let mut to_remove: Vec<u32> = Vec::new();
-    let mut to_insert: Vec<(u32, V)> = Vec::new();
-    let keys: Vec<u32> = map.keys().copied().collect();
+    let mut to_remove: Vec<BufferLine> = Vec::new();
+    let mut to_insert: Vec<(BufferLine, V)> = Vec::new();
+    let keys: Vec<BufferLine> = map.keys().copied().collect();
     for key in keys {
-        match shift_line(key, delta) {
+        match shift_line(key.0, delta) {
             LineShift::Unchanged => {}
             LineShift::Deleted => {
                 to_remove.push(key);
             }
             LineShift::Moved(new_key) => {
                 if let Some(val) = map.remove(&key) {
-                    to_insert.push((new_key, val));
+                    to_insert.push((BufferLine(new_key), val));
                 }
             }
         }
@@ -436,21 +448,25 @@ pub(crate) fn shift_by_line<V>(
     }
 }
 
-/// Refresh `TextBounds` from `Wrapping` + `Indentation`.
-pub(crate) fn sync_layout_wrap(
-    mut editors: Query<
-        (
-            &ComputedNode,
-            &MonoCellWidth,
-            &mut TextBounds,
-            &Wrapping,
-            &Indentation,
-        ),
-        With<CodeEditor>,
-    >,
-) {
-    for (computed, mono, mut wrap, wrapping, indentation) in editors.iter_mut() {
-        let char_width = mono.px;
+type SyncLayoutWrapQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static ComputedNode,
+        &'static MonoCellWidth,
+        &'static mut TextWrap,
+        &'static mut TextLayout,
+        &'static Wrapping,
+        &'static Indentation,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Refresh `TextWrap` and the `TextLayout` line breaking from `Wrapping` +
+/// `Indentation`.
+pub(crate) fn sync_layout_wrap(mut editors: SyncLayoutWrapQuery) {
+    for (computed, mono, mut wrap, mut layout, wrapping, indentation) in editors.iter_mut() {
+        let char_width = mono.px();
         let wrap_enabled = !matches!(wrapping.word_wrap, crate::settings::WordWrapMode::Off);
         let width: Option<f32> = if wrap_enabled {
             let inv = computed.inverse_scale_factor();
@@ -477,9 +493,18 @@ pub(crate) fn sync_layout_wrap(
         } else {
             0.0
         };
-        let next = TextBounds { width, indent_px };
-        if wrap.width != next.width || wrap.indent_px != next.indent_px {
+        let next = TextWrap { width, indent_px };
+        if *wrap != next {
             *wrap = next;
+        }
+        // Soft wrap off maps onto Bevy's no-wrap line breaking.
+        let linebreak = if wrap_enabled {
+            LineBreak::WordBoundary
+        } else {
+            LineBreak::NoWrap
+        };
+        if layout.linebreak != linebreak {
+            layout.linebreak = linebreak;
         }
     }
 }
@@ -487,11 +512,13 @@ pub(crate) fn sync_layout_wrap(
 #[cfg(test)]
 mod shift_tests {
     use super::shift_by_line;
+    use bevy_instanced_text::BufferLine;
     use bevy_instanced_text_editor::{EditDelta, EditPoint};
-    use std::collections::HashMap;
 
-    fn map_from(pairs: &[(u32, &'static str)]) -> HashMap<u32, &'static str> {
-        pairs.iter().copied().collect()
+    type LineMap<V> = super::LineMap<V>;
+
+    fn map_from(pairs: &[(u32, &'static str)]) -> LineMap<&'static str> {
+        pairs.iter().map(|&(k, v)| (BufferLine(k), v)).collect()
     }
 
     fn delta(start_row: u32, old_end_row: u32, new_end_row: u32) -> EditDelta {
@@ -521,11 +548,14 @@ mod shift_tests {
         let mut map = map_from(&[(0, "line0"), (1, "line1"), (2, "line2")]);
         shift_by_line(&mut map, &delta(1, 2, 1));
         assert_eq!(
-            map.get(&0).copied(),
+            map.get(&BufferLine(0)).copied(),
             Some("line0"),
             "row 0 must be preserved"
         );
-        assert!(!map.contains_key(&2), "row 2 must be dropped after merge");
+        assert!(
+            !map.contains_key(&BufferLine(2)),
+            "row 2 must be dropped after merge"
+        );
     }
 
     /// Same shape, but deeper in the buffer.
@@ -533,10 +563,10 @@ mod shift_tests {
     fn delete_newline_far_from_start_only_shifts_trailing_rows() {
         let mut map = map_from(&[(0, "a"), (1, "b"), (2, "c"), (3, "d"), (4, "e")]);
         shift_by_line(&mut map, &delta(2, 3, 2));
-        assert_eq!(map.get(&0).copied(), Some("a"));
-        assert_eq!(map.get(&1).copied(), Some("b"));
-        assert!(!map.contains_key(&4));
-        assert_eq!(map.get(&3).copied(), Some("e"));
+        assert_eq!(map.get(&BufferLine(0)).copied(), Some("a"));
+        assert_eq!(map.get(&BufferLine(1)).copied(), Some("b"));
+        assert!(!map.contains_key(&BufferLine(4)));
+        assert_eq!(map.get(&BufferLine(3)).copied(), Some("e"));
     }
 
     /// Deleting 2 consecutive newlines (e.g. selecting `\n\n` and pressing
@@ -545,10 +575,10 @@ mod shift_tests {
     fn multi_line_delete_drops_correct_rows() {
         let mut map = map_from(&[(0, "a"), (1, "b"), (2, "c"), (3, "d"), (4, "e")]);
         shift_by_line(&mut map, &delta(1, 3, 1));
-        assert_eq!(map.get(&0).copied(), Some("a"));
-        assert!(!map.contains_key(&3));
-        assert!(!map.contains_key(&4));
-        assert_eq!(map.get(&2).copied(), Some("e"));
+        assert_eq!(map.get(&BufferLine(0)).copied(), Some("a"));
+        assert!(!map.contains_key(&BufferLine(3)));
+        assert!(!map.contains_key(&BufferLine(4)));
+        assert_eq!(map.get(&BufferLine(2)).copied(), Some("e"));
     }
 
     /// Enter at end of row 0 splits it into rows 0 and 1; existing rows shift up.
@@ -556,9 +586,9 @@ mod shift_tests {
     fn insert_newline_shifts_trailing_rows_up() {
         let mut map = map_from(&[(0, "first"), (1, "second"), (2, "third")]);
         shift_by_line(&mut map, &delta(0, 0, 1));
-        assert_eq!(map.get(&0).copied(), Some("first"));
-        assert_eq!(map.get(&2).copied(), Some("second"));
-        assert_eq!(map.get(&3).copied(), Some("third"));
+        assert_eq!(map.get(&BufferLine(0)).copied(), Some("first"));
+        assert_eq!(map.get(&BufferLine(2)).copied(), Some("second"));
+        assert_eq!(map.get(&BufferLine(3)).copied(), Some("third"));
     }
 
     /// Same-row edit (typing a character) is a no-op for line keys.

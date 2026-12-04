@@ -8,7 +8,6 @@ use std::thread::JoinHandle;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
-use bevy_instanced_text::MonoCellWidth;
 use parking_lot::Mutex;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 
@@ -36,9 +35,7 @@ pub struct TerminalEventLoopRegistry {
 pub(crate) struct PendingSessionRow {
     entity: Entity,
     computed: &'static ComputedNode,
-    font: &'static TextFont,
-    line_height: &'static bevy::text::LineHeight,
-    mono: &'static MonoCellWidth,
+    cell: crate::metrics::CellMetrics,
     config: Option<&'static TerminalConfig>,
     scrollback: Option<&'static TerminalScrollback>,
     integration: Option<&'static ShellIntegrationComponent>,
@@ -52,7 +49,9 @@ pub(crate) fn open_pending_sessions(
     mut registry: ResMut<TerminalEventLoopRegistry>,
     mut ready_w: MessageWriter<TerminalReady>,
     mut failed_w: MessageWriter<TerminalSpawnFailed>,
+    rem_size: Option<Res<bevy::text::RemSize>>,
 ) {
+    let rem = crate::metrics::rem(&rem_size);
     let scale = windows
         .single()
         .map(|w| w.scale_factor() as u32)
@@ -60,18 +59,14 @@ pub(crate) fn open_pending_sessions(
         .max(1);
 
     for row in &pending {
-        let (entity, computed, font, lh, mono, config, scrollback, integration) = (
+        let (entity, computed, config, scrollback, integration) = (
             row.entity,
             row.computed,
-            row.font,
-            row.line_height,
-            row.mono,
             row.config,
             row.scrollback,
             row.integration,
         );
-        let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
-        let char_width = mono.px;
+        let (char_width, line_height) = row.cell.resolve(rem);
         let Some((cols, rows)) = cells_from_viewport(computed, char_width, line_height) else {
             continue;
         };
@@ -237,7 +232,7 @@ fn default_shell() -> String {
 }
 
 pub fn on_terminal_removed(
-    trigger: On<Remove, BevyTerminal>,
+    trigger: On<Remove<BevyTerminal>>,
     mut registry: ResMut<TerminalEventLoopRegistry>,
 ) {
     let entity = trigger.entity;

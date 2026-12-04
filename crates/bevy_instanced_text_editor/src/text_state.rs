@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use ropey::Rope;
 
 use crate::history::EditHistory;
-use bevy_instanced_text_interaction::text_edit::AnchorSet;
+use bevy_instanced_text::AnchorSet;
 
 /// Opt-in marker: clone the rope before each edit for LSP incremental sync.
 /// Ropey clones are O(log n) due to structural sharing.
@@ -109,14 +109,9 @@ impl Default for IndentConfig {
 #[reflect(Component, Default)]
 #[require(
     bevy_instanced_text::InstancedText<crate::text::RopeBuffer>,
-    bevy_instanced_text_interaction::CursorState,
-    bevy_instanced_text_interaction::SelectionState,
+    bevy_instanced_text::SelectableText,
+    bevy_instanced_text::CursorState,
     EditHistoryState,
     IndentConfig,
-    bevy_instanced_text_interaction::TextViewDragState,
-    bevy_instanced_text_interaction::ScrollConfig,
-    bevy_instanced_text_interaction::CursorSettings,
-    bevy_instanced_text_interaction::BlinkPhase,
-    bevy_instanced_text_interaction::InteractionSettings,
 )]
 pub struct TextEditor;

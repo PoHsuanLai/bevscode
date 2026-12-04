@@ -7,7 +7,7 @@ use crate::text_state::{EditHistoryState, IndentConfig, TextEditor};
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::{ContentMetrics, InstancedText};
-use bevy_instanced_text_interaction::{CursorState, SelectionState};
+use bevy_instanced_text::{CursorState, SelectionState};
 
 type EditorBufQuery<'w, 's> = Query<
     'w,
@@ -56,8 +56,8 @@ pub fn delete_selection(
     let Some((start, end)) = sel.primary_range() else {
         return;
     };
-    let outcome = hist.replace_range(buffer, start, end, "", EditKind::Other, true);
-    cursor.cursor_pos = outcome.new_cursor_pos;
+    let outcome = hist.replace_range(buffer, start.0, end.0, "", EditKind::Other, true);
+    cursor.position.0 = outcome.new_cursor_pos;
     sel.apply_primary_cursor(cursor);
 }
 
@@ -96,7 +96,7 @@ pub fn handle_insert_tab(
     let indent = indent_q.get(entity).copied().unwrap_or_default();
     if indent.use_spaces {
         let count = if indent.use_tab_stops && indent.tab_width > 0 {
-            let pos = cursor.cursor_pos;
+            let pos = cursor.position.0;
             let line = buffer.char_to_line(pos);
             let col = pos - buffer.line_to_char(line);
             indent.tab_width - (col % indent.tab_width)
@@ -133,7 +133,7 @@ pub fn handle_delete_backward(
     }
 
     let indent = indent_q.get(entity).copied().unwrap_or_default();
-    let pos = cursor.cursor_pos;
+    let pos = cursor.position.0;
     if pos == 0 {
         return;
     }
@@ -188,7 +188,7 @@ pub fn handle_delete_backward(
             crate::history::EditKind::DeleteBackward,
             true,
         );
-        cursor.cursor_pos = outcome.new_cursor_pos;
+        cursor.position.0 = outcome.new_cursor_pos;
         sel.apply_primary_cursor(&cursor);
         return;
     }
@@ -202,7 +202,7 @@ pub fn handle_delete_backward(
             crate::history::EditKind::DeleteBackward,
             true,
         );
-        cursor.cursor_pos = outcome.new_cursor_pos;
+        cursor.position.0 = outcome.new_cursor_pos;
         sel.apply_primary_cursor(&cursor);
     } else {
         hist.delete_backward(&mut sel, &mut cursor, &mut buffer);
@@ -317,19 +317,19 @@ pub fn delete_word_backward(
     buffer: &mut InstancedText<RopeBuffer>,
 ) {
     let word_start =
-        crate::cursor_movement::find_word_boundary_left(buffer.rope(), cursor.cursor_pos);
-    if word_start >= cursor.cursor_pos {
+        crate::cursor_movement::find_word_boundary_left(buffer.rope(), cursor.position.0);
+    if word_start >= cursor.position.0 {
         return;
     }
     let outcome = hist.replace_range(
         buffer,
         word_start,
-        cursor.cursor_pos,
+        cursor.position.0,
         "",
         EditKind::DeleteBackward,
         true,
     );
-    cursor.cursor_pos = outcome.new_cursor_pos;
+    cursor.position.0 = outcome.new_cursor_pos;
     sel.apply_primary_cursor(cursor);
 }
 
@@ -340,13 +340,13 @@ pub fn delete_word_forward(
     buffer: &mut InstancedText<RopeBuffer>,
 ) {
     let word_end =
-        crate::cursor_movement::find_word_boundary_right(buffer.rope(), cursor.cursor_pos);
-    if word_end <= cursor.cursor_pos {
+        crate::cursor_movement::find_word_boundary_right(buffer.rope(), cursor.position.0);
+    if word_end <= cursor.position.0 {
         return;
     }
     hist.replace_range(
         buffer,
-        cursor.cursor_pos,
+        cursor.position.0,
         word_end,
         "",
         EditKind::DeleteForward,
@@ -371,8 +371,8 @@ pub fn handle_replace_range(
             event.kind,
             event.record_history,
         );
-        if cursor.cursor_pos >= event.start {
-            cursor.cursor_pos = outcome.new_cursor_pos;
+        if cursor.position.0 >= event.start {
+            cursor.position.0 = outcome.new_cursor_pos;
             sel.apply_primary_cursor(&cursor);
         }
     }

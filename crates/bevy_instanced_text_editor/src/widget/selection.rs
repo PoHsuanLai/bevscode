@@ -10,8 +10,8 @@ use crate::text_edit::*;
 use crate::text_state::TextEditor;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
+use bevy_instanced_text::{CursorState, SelectionState};
 use bevy_instanced_text::{DisplayLayout, InstancedText};
-use bevy_instanced_text_interaction::{CursorState, SelectionState};
 
 type EditorView<'w, 's> = Query<
     'w,
@@ -39,7 +39,7 @@ pub fn handle_select_left(
     let Ok((mut sel, mut cursor, buffer, _layout)) = q.get_mut(entity) else {
         return;
     };
-    let anchor = cursor.cursor_pos;
+    let anchor = cursor.position.0;
     move_cursor(&mut cursor, buffer.rope(), -1);
     sel.apply_primary_with_anchor(&cursor, anchor);
 }
@@ -58,7 +58,7 @@ pub fn handle_select_right(
     let Ok((mut sel, mut cursor, buffer, _layout)) = q.get_mut(entity) else {
         return;
     };
-    let anchor = cursor.cursor_pos;
+    let anchor = cursor.position.0;
     move_cursor(&mut cursor, buffer.rope(), 1);
     sel.apply_primary_with_anchor(&cursor, anchor);
 }
@@ -77,7 +77,7 @@ pub fn handle_select_up(
     let Ok((mut sel, mut cursor, buffer, layout)) = q.get_mut(entity) else {
         return;
     };
-    let anchor = cursor.cursor_pos;
+    let anchor = cursor.position.0;
     move_cursor_up_display(&mut cursor, buffer.rope(), layout);
     sel.apply_primary_with_anchor(&cursor, anchor);
 }
@@ -96,7 +96,7 @@ pub fn handle_select_down(
     let Ok((mut sel, mut cursor, buffer, layout)) = q.get_mut(entity) else {
         return;
     };
-    let anchor = cursor.cursor_pos;
+    let anchor = cursor.position.0;
     move_cursor_down_display(&mut cursor, buffer.rope(), layout);
     sel.apply_primary_with_anchor(&cursor, anchor);
 }
@@ -115,7 +115,7 @@ pub fn handle_select_word_left(
     let Ok((mut sel, mut cursor, buffer, _layout)) = q.get_mut(entity) else {
         return;
     };
-    let anchor = cursor.cursor_pos;
+    let anchor = cursor.position.0;
     move_cursor_word_left(&mut cursor, buffer.rope());
     sel.apply_primary_with_anchor(&cursor, anchor);
 }
@@ -134,7 +134,7 @@ pub fn handle_select_word_right(
     let Ok((mut sel, mut cursor, buffer, _layout)) = q.get_mut(entity) else {
         return;
     };
-    let anchor = cursor.cursor_pos;
+    let anchor = cursor.position.0;
     move_cursor_word_right(&mut cursor, buffer.rope());
     sel.apply_primary_with_anchor(&cursor, anchor);
 }
@@ -153,7 +153,7 @@ pub fn handle_select_line_start(
     let Ok((mut sel, mut cursor, buffer, layout)) = q.get_mut(entity) else {
         return;
     };
-    let anchor = cursor.cursor_pos;
+    let anchor = cursor.position.0;
     move_cursor_line_start_display(&mut cursor, buffer.rope(), layout);
     sel.apply_primary_with_anchor(&cursor, anchor);
 }
@@ -172,7 +172,7 @@ pub fn handle_select_line_end(
     let Ok((mut sel, mut cursor, buffer, layout)) = q.get_mut(entity) else {
         return;
     };
-    let anchor = cursor.cursor_pos;
+    let anchor = cursor.position.0;
     move_cursor_line_end_display(&mut cursor, buffer.rope(), layout);
     sel.apply_primary_with_anchor(&cursor, anchor);
 }
@@ -212,8 +212,8 @@ pub fn handle_clear_selection(
         return;
     };
 
-    if sel.has_multiple_cursors() {
-        sel.clear_secondary_cursors(&mut cursor);
+    if sel.has_multiple_selections() {
+        sel.clear_secondary_selections(&mut cursor);
         return;
     }
 

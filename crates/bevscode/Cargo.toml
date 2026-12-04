@@ -2,6 +2,7 @@
 name = "bevscode"
 version = "0.2.0"
 edition = "2021"
+rust-version = "1.97.1"
 authors = ["PoHsuanLai"]
 license = "MIT OR Apache-2.0"
 readme = "README.md"
@@ -11,18 +12,19 @@ keywords = ["bevy", "editor", "code-editor", "syntax-highlighting"]
 categories = ["game-development", "text-editors"]
 
 [dependencies]
-bevy_instanced_text = { workspace = true }
+arboard = { version = "3.6", optional = true }
+bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 bevy_instanced_text_editor = { path = "../bevy_instanced_text_editor", version = "0.2.0", default-features = false }
 bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0" }
 bevy_markdown = { path = "../bevy_markdown", version = "0.2.0", optional = true }
 bevy_lsp = { path = "../bevy_lsp", version = "0.3.0", optional = true }
-# Must stay in step with tempera-widgets' own `bevy_resvg` requirement (2.5).
+# Must stay in step with tempera's own `bevy_resvg` requirement (3.0).
 # `ButtonContent::Icon` takes a `Handle<SvgFile>`, so two semver-incompatible
 # copies would make the handle types disjoint and the calls stop typechecking.
-# A bare "2" is what let a stale 2.4.0 survive in the lock and block the
-# tempera bump with a resolution error rather than an honest version mismatch.
-bevy_resvg = "2.5"
-tempera = { package = "tempera-widgets", git = "https://github.com/PoHsuanLai/tempera.git", rev = "9c23168" }
+bevy_resvg = "3.0"
+# Removed in the widgets-not-apps restructure (docs/design, D1); bumped here
+# only so the workspace builds on Bevy 0.20 until then.
+tempera = { git = "https://github.com/PoHsuanLai/tempera.git", rev = "20d0e2f" }
 
 bevy = { workspace = true, features = [
     "bevy_render",
@@ -45,11 +47,12 @@ serde_json = { workspace = true, optional = true }
 fuzzy-matcher = { version = "0.3", optional = true }
 
 [dev-dependencies]
-bevy = { workspace = true, features = ["bevy_window", "bevy_winit"] }
+bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11"] }
 bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0", features = ["lang-rust"] }
 bevy_lsp = { path = "../bevy_lsp", version = "0.3.0", features = ["test-support"] }
 lsp-types = { workspace = true }
 serde_json = { workspace = true }
+bytemuck = "1"
 
 [features]
 default = ["clipboard", "leafwing"]
@@ -69,7 +72,10 @@ default = ["clipboard", "leafwing"]
 # API names a leafwing type.
 leafwing = ["dep:leafwing-input-manager"]
 
-clipboard = ["bevy_instanced_text_editor/arboard"]
+# OS clipboard. Plain text goes through Bevy's `Clipboard`; the HTML of
+# `copy_with_syntax_highlighting` needs `arboard` directly (Bevy's clipboard
+# holds text and images only).
+clipboard = ["bevy_instanced_text_editor/arboard", "dep:arboard"]
 clipboard-wasm = ["bevy_instanced_text_editor/clipboard-wasm"]
 lsp = ["dep:bevy_lsp", "dep:bevy_markdown", "lsp-types", "serde_json", "fuzzy-matcher"]
 # Dynamic linking for fast dev iteration (not for release builds)

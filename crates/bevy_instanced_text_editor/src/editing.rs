@@ -6,8 +6,9 @@ use ropey::Rope;
 
 use crate::history::{EditKind, EditOperation};
 use crate::text_state::{EditDelta, EditHistoryState, EditPoint};
-use bevy_instanced_text_interaction::{
-    Anchor, AnchorBias, CursorState, SelectionCollection, SelectionState, TextEdit,
+use bevy_instanced_text::{
+    AnchorBias, AnchorId, CharAnchor, CursorState, EditDelta as CharEdit, SelectionCollection,
+    SelectionState,
 };
 
 pub fn point_at_byte(rope: &Rope, byte_offset: usize) -> EditPoint {
@@ -62,11 +63,11 @@ impl EditHistoryState {
         }
 
         if start < end {
-            self.anchors.record_edit(TextEdit::delete(start, end));
+            self.anchors.record_edit(CharEdit::delete(start, end));
         }
         if inserted_chars > 0 {
             self.anchors
-                .record_edit(TextEdit::insert(start, inserted_chars));
+                .record_edit(CharEdit::insert(start, inserted_chars));
         }
 
         if start < end {
@@ -111,7 +112,7 @@ impl EditHistoryState {
         buffer: &mut InstancedText<RopeBuffer>,
         c: char,
     ) {
-        let pos = cursor.cursor_pos.min(buffer.len_chars());
+        let pos = cursor.position.0.min(buffer.len_chars());
         let kind = if c == '\n' {
             EditKind::Newline
         } else {
@@ -120,7 +121,7 @@ impl EditHistoryState {
         let mut buf = [0u8; 4];
         let s = c.encode_utf8(&mut buf);
         let outcome = self.replace_range(buffer, pos, pos, s, kind, true);
-        cursor.cursor_pos = outcome.new_cursor_pos;
+        cursor.position.0 = outcome.new_cursor_pos;
         sel.apply_primary_cursor(cursor);
     }
 
@@ -130,18 +131,18 @@ impl EditHistoryState {
         cursor: &mut CursorState,
         buffer: &mut InstancedText<RopeBuffer>,
     ) {
-        if cursor.cursor_pos == 0 {
+        if cursor.position.0 == 0 {
             return;
         }
         let outcome = self.replace_range(
             buffer,
-            cursor.cursor_pos - 1,
-            cursor.cursor_pos,
+            cursor.position.0 - 1,
+            cursor.position.0,
             "",
             EditKind::DeleteBackward,
             true,
         );
-        cursor.cursor_pos = outcome.new_cursor_pos;
+        cursor.position.0 = outcome.new_cursor_pos;
         sel.apply_primary_cursor(cursor);
     }
 
@@ -151,13 +152,13 @@ impl EditHistoryState {
         cursor: &mut CursorState,
         buffer: &mut InstancedText<RopeBuffer>,
     ) {
-        if cursor.cursor_pos >= buffer.len_chars() {
+        if cursor.position.0 >= buffer.len_chars() {
             return;
         }
         self.replace_range(
             buffer,
-            cursor.cursor_pos,
-            cursor.cursor_pos + 1,
+            cursor.position.0,
+            cursor.position.0 + 1,
             "",
             EditKind::DeleteForward,
             true,
@@ -201,7 +202,7 @@ impl EditHistoryState {
             }
 
             if let Some(first_op) = transaction.operations.first() {
-                cursor.cursor_pos = first_op.cursor_before;
+                cursor.position.0 = first_op.cursor_before;
                 sel.apply_primary_cursor(cursor);
             }
 
@@ -230,7 +231,7 @@ impl EditHistoryState {
             }
 
             if let Some(last_op) = transaction.operations.last() {
-                cursor.cursor_pos = last_op.cursor_after;
+                cursor.position.0 = last_op.cursor_after;
                 sel.apply_primary_cursor(cursor);
             }
 
@@ -252,29 +253,29 @@ impl EditHistoryState {
         let old_len = buffer.len_chars();
         self.replace_range(buffer, 0, old_len, text, EditKind::Other, false);
         self.anchors.clear();
-        cursor.cursor_pos = cursor.cursor_pos.min(buffer.len_chars());
-        sel.selections = SelectionCollection::with_cursor(cursor.cursor_pos);
+        cursor.position.0 = cursor.position.0.min(buffer.len_chars());
+        sel.selections = SelectionCollection::with_cursor(cursor.position.0);
         metrics.max_content_width = 0.0;
     }
 
-    pub fn create_anchor(&mut self, rope: &Rope, offset: usize, bias: AnchorBias) -> Anchor {
+    pub fn create_anchor(&mut self, rope: &Rope, offset: usize, bias: AnchorBias) -> CharAnchor {
         let offset = offset.min(rope.len_chars());
         self.anchors.anchor_at(offset, bias)
     }
 
-    pub fn anchor_at(&mut self, rope: &Rope, offset: usize) -> Anchor {
+    pub fn anchor_at(&mut self, rope: &Rope, offset: usize) -> CharAnchor {
         self.create_anchor(rope, offset, AnchorBias::Left)
     }
 
-    pub fn resolve_anchor(&self, rope: &Rope, anchor: &Anchor) -> usize {
-        self.anchors.resolve(anchor).min(rope.len_chars())
+    pub fn resolve_anchor(&self, rope: &Rope, anchor: &CharAnchor) -> usize {
+        self.anchors.resolve(anchor).0.min(rope.len_chars())
     }
 
     pub fn apply_anchor_edits(&mut self) {
         self.anchors.apply_pending_edits();
     }
 
-    pub fn remove_anchor(&mut self, id: u64) -> Option<Anchor> {
+    pub fn remove_anchor(&mut self, id: AnchorId) -> Option<CharAnchor> {
         self.anchors.remove(id)
     }
 }
@@ -284,7 +285,7 @@ mod tests {
     use super::*;
     use crate::text::RopeBuffer;
     use bevy_instanced_text::InstancedText;
-    use bevy_instanced_text_interaction::{CursorState, SelectionState};
+    use bevy_instanced_text::{CursorState, SelectionState};
 
     fn editor_at(
         text: &str,
@@ -297,9 +298,7 @@ mod tests {
     ) {
         let buffer = InstancedText::new(RopeBuffer::new(text));
         let cursor = CursorState {
-            cursor_pos: pos,
-            last_cursor_pos: pos,
-            last_cursor_pos_for_blink: pos,
+            position: pos.into(),
         };
         let mut sel = SelectionState::default();
         sel.selections.set_cursor(pos);
@@ -323,7 +322,7 @@ mod tests {
             "first linesecond line\nthird line\n",
             "expected the newline between line 1 and line 2 to be removed"
         );
-        assert_eq!(cursor.cursor_pos, "first line".chars().count());
+        assert_eq!(cursor.position.0, "first line".chars().count());
     }
 
     /// Backspace at the start of line 3 must NOT delete line 1 or any text on
@@ -354,7 +353,7 @@ mod tests {
         hist.delete_backward(&mut sel, &mut cursor, &mut buffer);
 
         assert_eq!(buffer.rope().to_string(), "hello\nwrld\n");
-        assert_eq!(cursor.cursor_pos, pos - 1);
+        assert_eq!(cursor.position.0, pos - 1);
     }
 
     /// Empty current line: backspace must remove the empty line (the `\n`
@@ -368,7 +367,7 @@ mod tests {
         hist.delete_backward(&mut sel, &mut cursor, &mut buffer);
 
         assert_eq!(buffer.rope().to_string(), "alpha\nbeta\n");
-        assert_eq!(cursor.cursor_pos, "alpha".chars().count());
+        assert_eq!(cursor.position.0, "alpha".chars().count());
     }
 
     /// Backspace at offset 0 is a no-op.
@@ -380,6 +379,6 @@ mod tests {
         hist.delete_backward(&mut sel, &mut cursor, &mut buffer);
 
         assert_eq!(buffer.rope().to_string(), text);
-        assert_eq!(cursor.cursor_pos, 0);
+        assert_eq!(cursor.position.0, 0);
     }
 }

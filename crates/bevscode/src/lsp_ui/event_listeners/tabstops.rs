@@ -45,7 +45,7 @@ pub(super) fn focus_tabstop(
     let rope = buffer.rope();
     let s = hist.resolve_anchor(rope, &stop.start);
     let e = hist.resolve_anchor(rope, &stop.end);
-    cursor.cursor_pos = e;
+    cursor.position.0 = e;
     sel.selections = if s != e {
         SelectionCollection::with_selection(e, s)
     } else {
@@ -138,7 +138,7 @@ pub fn end_tabstop_session_on_cursor_leave(
         min_start = min_start.min(s);
         max_end = max_end.max(e);
     }
-    let pos = cursor.cursor_pos;
+    let pos = cursor.position.0;
     if pos < min_start || pos > max_end {
         session.end();
     }

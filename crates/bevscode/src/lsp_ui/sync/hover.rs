@@ -1,3 +1,4 @@
+use crate::text_view::CellPx;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
@@ -94,7 +95,7 @@ pub fn sync_hover_popup(
         (false, false) => format!("{diagnostic_md}\n\n---\n\n{}", display.content),
     };
 
-    let font_size = bevy_instanced_text::font_size_px(font.font_size) * 0.9;
+    let font_size = crate::text_view::font_size_px(font.font_size) * 0.9;
     let padding = 10.0;
 
     let max_line_chars = content
@@ -102,7 +103,7 @@ pub fn sync_hover_popup(
         .map(|l| l.chars().count())
         .max()
         .unwrap_or(0);
-    let hover_char_width = mono.px * 0.9;
+    let hover_char_width = mono.px() * 0.9;
 
     let calculated_width = (max_line_chars as f32 * hover_char_width) + padding * 2.0;
     let box_width = calculated_width.clamp(100.0, 600.0);

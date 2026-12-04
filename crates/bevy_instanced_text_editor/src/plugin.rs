@@ -1,9 +1,8 @@
 //! Editor-core plugin: registers rope-backed editing systems for [`TextEditor`] entities.
 
 use bevy::prelude::*;
-use bevy_instanced_text_interaction::{
-    CursorState, InstancedTextInteractionPlugin, SelectionState,
-};
+use bevy_instanced_text::widgets::InstancedTextWidgetsPlugin;
+use bevy_instanced_text::{CursorState, SelectionState};
 
 use crate::text::RopeBuffer;
 use crate::text_edit::{CursorMoved as EditorCursorMoved, SelectionChanged, *};
@@ -47,7 +46,11 @@ impl InstancedTextEditPlugin {
 
 impl Plugin for InstancedTextEditPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(InstancedTextInteractionPlugin::<RopeBuffer>::default());
+        // Pointer selection, wheel scroll, copy, focus and a11y. Read-only:
+        // keyboard edits go through this crate's handlers and `EditHistory`.
+        if !app.is_plugin_added::<InstancedTextWidgetsPlugin<RopeBuffer>>() {
+            app.add_plugins(InstancedTextWidgetsPlugin::<RopeBuffer>::default());
+        }
         app.add_plugins(bevy_instanced_text::TextContentPlugin::<RopeBuffer>::default());
 
         app.register_type::<TextEditor>();
@@ -118,12 +121,12 @@ pub fn emit_cursor_moved(
     mut last: Local<std::collections::HashMap<Entity, usize>>,
 ) {
     for (entity, cursor) in q.iter() {
-        let prev = last.insert(entity, cursor.cursor_pos);
-        if prev != Some(cursor.cursor_pos) {
+        let prev = last.insert(entity, cursor.position.0);
+        if prev != Some(cursor.position.0) {
             writer.write(EditorCursorMoved {
                 entity,
-                from: prev.unwrap_or(cursor.cursor_pos),
-                to: cursor.cursor_pos,
+                from: prev.unwrap_or(cursor.position.0),
+                to: cursor.position.0,
             });
         }
     }
@@ -151,7 +154,7 @@ pub fn emit_selection_changed(
         }
         last.insert(entity, fingerprint);
 
-        let total: usize = sel.selections.iter().map(|s| s.end() - s.start()).sum();
+        let total: usize = sel.selections.iter().map(|s| s.len()).sum();
         writer.write(SelectionChanged {
             entity,
             selection_count: sel.selections.iter().count(),
@@ -260,6 +263,7 @@ fn register_handler_systems(app: &mut App) {
             widget::clipboard::handle_copy,
             widget::clipboard::handle_cut,
             widget::clipboard::handle_paste,
+            widget::clipboard::apply_pending_paste,
         )
             .in_set(EditApplySet),
     );

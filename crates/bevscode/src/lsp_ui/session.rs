@@ -126,7 +126,7 @@ pub(crate) fn sync_capabilities_from_service(
 /// Inserts missing LSP UI state components when [`bevy_lsp::LspDocumentOf`] is
 /// added to a [`CodeEditor`].
 pub(crate) fn init_lsp_components_on_document_of(
-    trigger: On<Add, bevy_lsp::LspDocumentOf>,
+    trigger: On<Add<bevy_lsp::LspDocumentOf>>,
     mut commands: Commands,
     editors: Query<(), With<CodeEditor>>,
 ) {
@@ -156,5 +156,6 @@ pub(crate) fn init_lsp_components_on_document_of(
         crate::lsp_ui::lifecycle::CodeActionsLifecycle::default(),
         crate::lsp_ui::lifecycle::RenameLifecycle::default(),
         crate::plugin::DiagnosticUnderlineRects::default(),
+        crate::plugin::DocumentHighlightRects::default(),
     ));
 }

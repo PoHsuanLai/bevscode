@@ -7,6 +7,8 @@ use bevy::prelude::*;
 #[reflect(Component, Default)]
 #[require(
     bevy_instanced_text_editor::TextEditor,
+    // Soft wrap is off by default; `sync_layout_wrap` maps `Wrapping` onto it.
+    bevy::text::TextLayout = bevy::text::TextLayout::no_wrap(),
     crate::types::brackets::BracketMatchState,
     crate::types::goto_line::GotoLineState,
     crate::settings::EditorTheme,
@@ -29,6 +31,11 @@ use bevy::prelude::*;
     crate::settings::SelectionConfig,
     crate::settings::Find,
     crate::settings::Misc,
+    crate::settings::ScrollConfig,
+    crate::settings::KeyRepeatSettings,
+    crate::plugin::ui_elements::ScrolledToCursor,
+    bevy_instanced_text::MonoCellWidth =
+        bevy_instanced_text::MonoCellWidth::from_font_size(crate::text_view::DEFAULT_CELL_FONT_PX),
     crate::types::fold::FoldState,
     crate::types::overlays::SelectionRects,
     crate::types::overlays::IndentGuideRects,

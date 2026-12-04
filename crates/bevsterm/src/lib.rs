@@ -57,6 +57,7 @@ pub mod cursor;
 pub mod drain;
 pub mod input;
 pub mod messages;
+pub mod metrics;
 pub mod picking_backend;
 pub mod pipeline;
 pub mod plugin;
@@ -72,8 +73,9 @@ pub use crate::plugin::{TerminalPlugin, TerminalPlugins};
 pub use crate::session::TerminalPtyPlugin;
 pub use crate::text::{
     BevyTerminal, BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette,
-    TerminalConfig, TerminalEventChannel, TerminalGridSnapshot, TerminalInputMode,
-    TerminalScrollFollow, TerminalScrollback, TerminalSession, TerminalShellInfo,
+    TerminalConfig, TerminalDefaultBackground, TerminalEventChannel, TerminalGridSnapshot,
+    TerminalInputMode, TerminalScrollFollow, TerminalScrollback, TerminalSession,
+    TerminalShellInfo,
 };
 
 pub mod prelude {
@@ -85,8 +87,9 @@ pub mod prelude {
     };
     pub use crate::text::{
         BevyTerminal, BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette,
-        TerminalConfig, TerminalEventChannel, TerminalGridSnapshot, TerminalInputMode,
-        TerminalScrollFollow, TerminalScrollback, TerminalSession, TerminalShellInfo,
+        TerminalConfig, TerminalDefaultBackground, TerminalEventChannel, TerminalGridSnapshot,
+        TerminalInputMode, TerminalScrollFollow, TerminalScrollback, TerminalSession,
+        TerminalShellInfo,
     };
     pub use bevy::text::TextFont;
     pub use bevy_instanced_text::{MonoCellWidth, MonoFontFaces};

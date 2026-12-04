@@ -67,7 +67,7 @@ impl Plugin for LspUiTemperaPlugin {
                     .after(crate::lsp_ui::sync::sync_code_actions_popup),
                 rename::update_rename_input.after(crate::lsp_ui::sync::sync_rename_input),
                 inline_decorations::render_document_highlights
-                    .before(bevy_instanced_text::TextViewRenderSet),
+                    .before(bevy_instanced_text::TextViewRenderSystems),
             )
                 .in_set(LspUiViewSet),
         );
@@ -96,7 +96,7 @@ impl Plugin for LspUiTemperaPlugin {
 }
 
 fn reparent_on_add<P: crate::lsp_ui::components::PopupData>(
-    trigger: On<Add, P>,
+    trigger: On<Add<P>>,
     mut commands: Commands,
     popups: Query<&P>,
 ) {

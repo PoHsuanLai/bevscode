@@ -10,17 +10,16 @@
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::math::{Affine2, Vec2, Vec3};
 use bevy::picking::backend::HitData;
-use bevy::picking::events::{Pointer, Scroll};
+use bevy::picking::events::{Pointer, PointerScroll};
 use bevy::picking::pointer::{Location, PointerId};
 use bevy::prelude::*;
 use bevy::ui::ui_transform::UiGlobalTransform;
 use bevy::ui::{ComputedNode, ScrollPosition};
-use bevy_instanced_text::view::measurement::LayoutTuning;
 use bevy_instanced_text::{
-    ContentMetrics, DisplayLayout, HiddenLines, InstancedText, LineStyles, MonoCellWidth,
-    TextBounds, TextOverlays, TextUnderlays,
+    ContentMetrics, DisplayLayout, HiddenLines, InstancedText, LayoutTuning, LineStyles,
+    MonoCellWidth, TextOverlays, TextUnderlays, TextWrap,
 };
-use bevy_instanced_text_editor::{RopeBuffer, TextViewDragState};
+use bevy_instanced_text_editor::RopeBuffer;
 
 use crate::plugin::scroll_animator::ScrollAnimator;
 
@@ -55,7 +54,7 @@ fn make_test_app() -> App {
     app.add_plugins(MinimalPlugins);
     app.add_plugins(bevy::asset::AssetPlugin::default());
     app.add_plugins(bevy::input::InputPlugin);
-    app.init_resource::<Assets<bevy::text::Font>>();
+    crate::test_support::add_text_plugins(&mut app);
     app.add_message::<crate::types::events::TextEdited>();
     // Window events are read by `bevy_picking::input::mouse_pick_events` (a
     // system in `bevy_picking`). Headless tests don't get `WindowPlugin`, so
@@ -83,9 +82,9 @@ fn spawn_editor(app: &mut App, text: &str) -> Entity {
     let font_bundle = (
         TextFont::from_font_size(14.0),
         bevy::text::LineHeight::Px(21.0),
-        MonoCellWidth { px: 8.0 },
+        MonoCellWidth::Px(8.0),
         bevy_instanced_text::MonoFontFaces::default(),
-        bevy::text::TextLayout::default(),
+        bevy::text::TextLayout::no_wrap(),
     );
     let scroll_bundle = (ScrollPosition::default(), ScrollAnimator::default());
     let layout_bundle = (
@@ -95,7 +94,7 @@ fn spawn_editor(app: &mut App, text: &str) -> Entity {
         DisplayLayout::default(),
         TextUnderlays::default(),
         TextOverlays::default(),
-        TextBounds::default(),
+        TextWrap::default(),
         LayoutTuning::default(),
         HiddenLines::default(),
         LineStyles::default(),
@@ -117,7 +116,6 @@ fn spawn_editor(app: &mut App, text: &str) -> Entity {
         FoldState::default(),
         BracketMatchState::default(),
         BracketConfig::default(),
-        TextViewDragState::default(),
     );
     let overlay_bundle = (
         SelectionRects::default(),
@@ -172,7 +170,7 @@ fn auto_scroll_settles_after_single_cursor_move() {
     app.world_mut()
         .get_mut::<CursorState>(entity)
         .unwrap()
-        .cursor_pos = target_char;
+        .position = target_char.into();
 
     let mut history: Vec<f32> = Vec::new();
     for _ in 0..10 {
@@ -244,8 +242,8 @@ fn auto_scroll_does_not_move_scroll_target_on_idle_frames() {
 fn full_code_editor_plugin_does_not_move_scroll_target_on_idle_frames() {
     let mut app = make_test_app();
     // Pull in everything the editor plugin needs to *function*; skip the
-    // GPU-render plugins (`GlyphAtlasPlugin`, `InstancedTextRenderPlugin`)
-    // and `InstancedTextPlugin` since they require a render device.
+    // GPU-render plugin (`InstancedTextRenderPlugin`) and
+    // `InstancedTextPlugin`.
     app.add_plugins(bevy::input_focus::InputFocusPlugin);
     app.add_plugins(bevy::input_focus::InputDispatchPlugin);
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());
@@ -280,14 +278,14 @@ fn full_code_editor_plugin_does_not_move_scroll_target_on_idle_frames() {
     );
 }
 
-/// Fire a `Pointer<Scroll>` at the editor and verify `on_pointer_scroll`
+/// Fire a `PointerScroll` at the editor and verify `on_pointer_scroll`
 /// accumulates the delta into `ScrollPosition.y`. Wheel writes are instant —
 /// `bevy_instanced_text_interaction` writes `ScrollPosition` directly so the wheel
 /// stays out of the host animator path.
 #[test]
 fn pointer_scroll_event_accumulates_into_target() {
     let mut app = make_test_app();
-    app.add_plugins(bevy_instanced_text::view::plugin::InstancedTextPlugin);
+    app.add_plugins(bevy_instanced_text::InstancedTextPlugin);
     app.add_plugins(bevy::input_focus::InputFocusPlugin);
     app.add_plugins(bevy::input_focus::InputDispatchPlugin);
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());
@@ -309,22 +307,21 @@ fn pointer_scroll_event_accumulates_into_target() {
         .unwrap();
     // Three small swipes down: each `dy = -10` (Pixel) -> target += 10.
     for _ in 0..3 {
-        let scroll_event = Pointer::<Scroll>::new(
-            PointerId::Mouse,
-            Location {
-                target: bevy::camera::NormalizedRenderTarget::Window(normalized_window),
-                position: Vec2::new(400.0, 300.0),
-            },
-            Scroll {
-                unit: MouseScrollUnit::Pixel,
-                x: 0.0,
-                y: -10.0,
-                hit: HitData::new(dummy_camera, 0.0, Some(Vec3::ZERO), None),
-                // New in Bevy 0.19: scroll events carry a touch phase.
-                phase: bevy::input::touch::TouchPhase::Moved,
-            },
+        let scroll_event = PointerScroll {
             entity,
-        );
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: bevy::camera::NormalizedRenderTarget::Window(normalized_window),
+                    position: Vec2::new(400.0, 300.0),
+                },
+            ),
+            unit: MouseScrollUnit::Pixel,
+            x: 0.0,
+            y: -10.0,
+            hit: HitData::new(dummy_camera, 0.0, Some(Vec3::ZERO), None),
+            phase: bevy::input::touch::TouchPhase::Moved,
+        };
         app.world_mut().trigger(scroll_event);
     }
 
@@ -344,7 +341,7 @@ fn pointer_scroll_event_accumulates_into_target() {
 #[test]
 fn animator_drives_current_to_target_within_duration() {
     let mut app = make_test_app();
-    app.add_plugins(bevy_instanced_text::view::plugin::InstancedTextPlugin);
+    app.add_plugins(bevy_instanced_text::InstancedTextPlugin);
     app.add_plugins(bevy::input_focus::InputFocusPlugin);
     app.add_plugins(bevy::input_focus::InputDispatchPlugin);
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());

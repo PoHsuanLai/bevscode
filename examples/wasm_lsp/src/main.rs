@@ -71,7 +71,7 @@ fn main() {
                 .with_font(asset_server.load("fonts/FiraMono-Regular.ttf")),
             MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf")),
         ));
-        input_focus.set(entity);
+        input_focus.set(entity, bevy::input_focus::FocusCause::Navigated);
 
         let initial_text = include_str!("sample.rs").to_string();
         set_text_writer.write(SetTextRequested {

@@ -121,22 +121,21 @@ impl Plugin for BevscodePalettePlugin {
     }
 }
 
-/// Gated adapter for [`tempera::TemperaPlugin`].
+/// Gated adapter for [`tempera::TemperaPlugins`].
 ///
-/// `TemperaPlugin::build` unconditionally calls `add_plugins` on every
-/// tempera widget plugin, so re-registering it panics when a downstream
-/// app has already added tempera itself. `PluginGroupBuilder::add` can't
-/// be made conditional from inside a `PluginGroup`, so [`CodeEditorPlugins`]
-/// adds this thin wrapper instead — it forwards to `TemperaPlugin` only
-/// when tempera hasn't already been installed.
+/// Adding [`tempera::TemperaPlugins`] twice panics, so re-adding it would
+/// break a downstream app that already installed tempera itself.
+/// `PluginGroupBuilder::add` can't be made conditional from inside a
+/// `PluginGroup`, so [`CodeEditorPlugins`] adds this thin wrapper instead —
+/// it adds the group only when its `TemperaCorePlugin` isn't installed yet.
 ///
 /// [`CodeEditorPlugins`]: crate::plugin::CodeEditorPlugins
 pub struct EditorTemperaPlugin;
 
 impl Plugin for EditorTemperaPlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<tempera::TemperaPlugin>() {
-            app.add_plugins(tempera::TemperaPlugin);
+        if !app.is_plugin_added::<tempera::TemperaCorePlugin>() {
+            app.add_plugins(tempera::TemperaPlugins);
         }
     }
 }

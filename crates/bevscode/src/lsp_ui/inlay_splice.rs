@@ -15,7 +15,7 @@ type SpliceInlaysEditorsQuery<'w, 's> = Query<
     (
         Entity,
         &'static InstancedText<RopeBuffer>,
-        &'static mut bevy_instanced_text::LineStyles,
+        Ref<'static, bevy_instanced_text::LineStyles>,
         &'static bevy_lsp::LspServerCapabilities,
         Ref<'static, LspInlayHints>,
     ),
@@ -29,25 +29,26 @@ type SpliceInlaysEditorsQuery<'w, 's> = Query<
 /// spans inserted at the right byte offsets.
 ///
 /// **Idempotent**: drops any pre-existing virtual spans before splicing so
-/// re-running on top of its own output produces the same result. This
-/// matters because we mutate `LineStyles` in place and Bevy doesn't roll
-/// back the previous frame's write.
+/// re-running on top of its own output produces the same result, and only
+/// re-inserts `LineStyles` (an immutable component) when the spliced map
+/// differs — otherwise its own insert would re-trigger it every frame.
 ///
 /// Encoding: `InlayHintData.character` is in the LSP server's negotiated
 /// position encoding (UTF-16 code units by default). We convert via
 /// `bevy_lsp::lsp_position_to_rope_byte` using the editor's
 /// `LspServerCapabilities::position_encoding()`.
 pub fn splice_inlays_into_line_styles(
-    mut editors: SpliceInlaysEditorsQuery,
+    mut commands: Commands,
+    editors: SpliceInlaysEditorsQuery,
     hints: Query<&InlayHintData>,
     theme: Res<InlineDecorationsTheme>,
 ) {
-    for (editor_entity, buffer, mut line_styles, caps, hint_state) in editors.iter_mut() {
+    for (editor_entity, buffer, line_styles, caps, hint_state) in editors.iter() {
         // Only run when something that could affect the splice changed:
         // hint state arrived, or LineStyles got a fresh write whose
         // virtuals we need to re-insert. `line_styles.is_changed()` also
-        // returns true on the frame after our own write, but that pass
-        // will find no diff vs the cached map and bail without mutating.
+        // returns true on the frame after our own insert, but that pass
+        // finds no diff vs the current map and bails without inserting.
         if !hint_state.is_changed() && !line_styles.is_changed() {
             continue;
         }
@@ -92,7 +93,7 @@ pub fn splice_inlays_into_line_styles(
                 changed = true;
             }
 
-            let Some(inlays) = by_line.get(line) else {
+            let Some(inlays) = by_line.get(&line.0) else {
                 continue;
             };
             if inlays.is_empty() {
@@ -102,8 +103,10 @@ pub fn splice_inlays_into_line_styles(
             *spans = splice_inlays_into_spans(spans, inlays, &theme);
         }
 
-        if changed {
-            *line_styles = bevy_instanced_text::LineStyles::new(next);
+        if changed && next != *line_styles.by_line {
+            commands
+                .entity(editor_entity)
+                .insert(bevy_instanced_text::LineStyles::new(next));
         }
     }
 }
@@ -158,11 +161,7 @@ fn clone_with_text(
     src: &bevy_instanced_text::FormattedSpan,
     text: &str,
 ) -> bevy_instanced_text::FormattedSpan {
-    bevy_instanced_text::FormattedSpan {
-        text: text.to_string(),
-        format: src.format.clone(),
-        is_virtual: false,
-    }
+    bevy_instanced_text::FormattedSpan::new(text, src.style.clone())
 }
 
 /// Build the virtual `FormattedSpan` for a single inlay hint.
@@ -175,15 +174,11 @@ fn inlay_span(
         InlayHintKind::Parameter => theme.inlay_parameter,
         InlayHintKind::Other => theme.inlay_other,
     };
-    let mut format = bevy_instanced_text::TextFormat::fg(0..0, color);
+    let mut style = bevy_instanced_text::TextStyle::fg(color);
     if theme.inlay_font_scale != 1.0 {
-        format = format.with_scale(theme.inlay_font_scale);
+        style = style.with_scale(theme.inlay_font_scale);
     }
-    bevy_instanced_text::FormattedSpan {
-        text: hint.label.clone(),
-        format,
-        is_virtual: true,
-    }
+    bevy_instanced_text::FormattedSpan::virtual_inline(hint.label.clone(), style)
 }
 
 #[cfg(test)]
@@ -199,14 +194,10 @@ mod inlay_splice_tests {
     //! this).
     use super::super::components::InlineDecorationsTheme;
     use super::*;
-    use bevy_instanced_text::{FormattedSpan, TextFormat};
+    use bevy_instanced_text::{FormattedSpan, TextStyle};
 
     fn src(text: &str) -> FormattedSpan {
-        FormattedSpan {
-            text: text.to_string(),
-            format: TextFormat::fg(0..0, bevy::prelude::Color::WHITE),
-            is_virtual: false,
-        }
+        FormattedSpan::new(text, TextStyle::fg(bevy::prelude::Color::WHITE))
     }
 
     fn hint(line: u32, character: u32, label: &str, kind: InlayHintKind) -> InlayHintData {
