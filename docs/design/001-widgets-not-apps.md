@@ -364,7 +364,7 @@ Two principles drive everything below:
   `bevy_ui_widgets-0.20.1`, `bevy_text-0.20.1` and `bevy_feathers-0.20.1`:
   | Our part | Nearest Bevy | Mirror |
   |---|---|---|
-  | `TextEditor` input | `EditableText` (`bevy_text/src/editing.rs:109`): edits are `TextEdit` values queued in `pending_edits`, applied by one system (`apply_text_edits`, `:338`), then a `TextEditChange` `EntityEvent` (`:375`); key → edit mapping lives elsewhere in one platform-aware `FocusedInput` observer (`bevy_ui_widgets/src/text_input.rs:114-234`, `mac_host` at `:46`) | Done upstream in 0.1.0 (D23): `TextEditQueue` holds Bevy's `TextEdit` as-is; we add only an extras queue. Original intent: `EditorEdit::Text(bevy_text::TextEdit)` reusing Bevy's vocabulary as-is (`Insert`, `Backspace`, `WordLeft(bool)`, `MoveToPoint`, `ScrollByLines`, …) and adds only what Bevy lacks (`Undo`, `Redo`, `Indent`, `Outdent`). Applied in one `EditorSystems::ApplyEdits` set, then `TextEditChange`-style event — replaces `OnEdit`/`TextEdited` and the ~40 `handle_*` systems in `widget/*.rs`. Key mapping copies Bevy's table and `mac_host`. Reuse `TextReadWriteMode` (`ReadOnly` for viewers) and `EditableTextFilter` semantics. |
+  | `TextEditor` input | `EditableText` (`bevy_text/src/editing.rs:109`): edits are `TextEdit` values queued in `pending_edits`, applied by one system (`apply_text_edits`, `:338`), then a `TextEditChange` `EntityEvent` (`:375`); key → edit mapping lives elsewhere in one platform-aware `FocusedInput` observer (`bevy_ui_widgets/src/text_input.rs:114-234`, `mac_host` at `:46`) | Input done upstream (D23): `TextEditQueue` holds Bevy's `TextEdit` as-is; the editor adds a `CodeEditQueue`, a rewrite step and the multi-selection apply loop. Original intent: `EditorEdit::Text(bevy_text::TextEdit)` reusing Bevy's vocabulary as-is (`Insert`, `Backspace`, `WordLeft(bool)`, `MoveToPoint`, `ScrollByLines`, …) and adds only what Bevy lacks (`Undo`, `Redo`, `Indent`, `Outdent`). Applied in one `EditorSystems::ApplyEdits` set, then `TextEditChange`-style event — replaces `TextEdited` and the ~40 `handle_*` systems in `widget/*.rs`; `OnEdit` stays as the one per-entity event carrying the frame's `ByteEdit`s (D23). Key mapping copies Bevy's table and `mac_host`. Reuse `TextReadWriteMode` (`ReadOnly` for viewers) and `EditableTextFilter` semantics. |
   | `CodeEditor` commands | none (Bevy's text input is deliberately not an editor, `editing.rs:49-50`) | Same queue: `CodeEdit` (`AddCursorAbove`, `ToggleFold`, `Fold(line)`, `FoldAll`, `ToggleComment`, `SelectNextOccurrence`, …). `EditorAction` and its leafwing derive leave the library; an app keymap pushes `TextEdit`/`CodeEdit`. |
   | `FoldGutter` | `Checkbox` (`Checked` + `ValueChange<bool>`, `checkbox.rs:25-29`); styled as Feathers `DisclosureToggle` (a checkbox with a chevron, `disclosure_toggle.rs:28-38`) | One checkbox-semantics toggle per visible foldable line, `Checked` = expanded, `ValueChange<bool>` → `CodeEdit::Fold/Unfold`. The styled layer uses Feathers' disclosure toggle; no custom chevron. |
   | `GlyphMargin` icons | Feathers `icon()` / `ThemedIcon` (`display/icon.rs:12-32`) | Styled layer spawns `icon()`; marker click is a `Button` → `Activate`. |
@@ -379,24 +379,66 @@ Two principles drive everything below:
   | Editor/terminal/markdown tabs | `TabList` + `Tab` + `SelectedTab` (`tabs.rs:55-90`) | Host's job (already §3.1). |
   | Scrolling | `ScrollArea`, `Scrollbar` | As before (U6). |
   Nothing in Bevy is close to: the code editor core, `VisibleLines`, `TextAnchor`, `HoverIntent`, the terminal screen. Those stay ours, in the same shapes.
-- **D23 — `bevy_instanced_text_editor` shrinks to what upstream lacks.**
-  0.1.0 already owns, in the Bevy shape D22 asked for: the edit queue
-  (`TextEditQueue` of Bevy's own `bevy::text::TextEdit`, `_core/src/edit.rs:233`),
-  one apply pass then `TextEditApplied` (same shape as Bevy's
-  `TextEditChange`, `edit.rs:191`), `EditConstraints` (newlines, max chars,
-  filter, like `EditableText`), multi-cursor `SelectionState`/`CursorState`,
-  anchors and `EditDelta`s, visual cursor motion, clipboard via
-  `bevy::clipboard`, `TextEditable`/`SelectableText` markers, and the input
-  layer (`FocusedInput` keyboard, pointer select/drag, IME, a11y,
-  caret-follow scroll) feeding the queue. It has no undo/redo (as Bevy) and
-  only a `String` `TextContent`. So the local crate keeps only: `RopeBuffer`
-  (`impl TextContent`), `EditHistory` (undo/redo on `EditDelta`s), and a
-  small extras queue for what `TextEdit` lacks (`Undo`, `Redo`, `Indent`,
-  `Outdent`). Its own selection/cursor/typing/clipboard/`handle_*` systems,
-  `OnEdit`, `EditApplySet`/`EditEmitSet` and line index are deleted in
-  favour of upstream. `TextEditor` = `InstancedText<RopeBuffer>` +
-  `TextEditable` + `EditHistory`. Key mapping is upstream's
-  (`TextInteractionBindings`, platform defaults) — we don't copy Bevy's table.
+- **D23 — `bevy_instanced_text_editor` is an editing policy layer on upstream's input.**
+  Re-checked against `bevy_instanced_text{,_core,_widgets}-0.1.1`. Upstream owns,
+  in the Bevy shape D22 asked for: the edit queue (`TextEditQueue` of Bevy's
+  own `bevy::text::TextEdit`, `_core/src/edit.rs:233`), keyboard → `TextEdit`
+  (`_widgets/src/keyboard.rs:22`, `key_to_edit` is public), IME, caret-follow
+  scroll, focus-lost collapse and pointer selection — all gated on
+  `TextEditable` + `TextEditQueue` (`_widgets/src/ime.rs:116-119`,
+  `keyboard.rs:91-93`) — plus the multi-selection *model*
+  (`SelectionCollection`, `SelectionCollection::adjust` shifting selections by
+  an `EditDelta`, `_core/src/selection.rs:260,414`), anchors, and the content
+  hook `EditableContent::replace_chars` that every destructive edit goes
+  through. It does **not** apply edits to more than one selection
+  ("any command collapses secondary cursors", `edit.rs:43`), keeps display-row
+  motion `pub(crate)` (`visual_motion.rs:62`) with one `PreferredCaretX` per
+  view, reports no edit ranges (`TextEditApplied` carries only the entity, like
+  Bevy's `TextEditChange`), and has no undo — the same gaps as Bevy's
+  `EditableText` (`bevy_text-0.20.1/src/editing.rs:46-62`: "not intended to
+  form the basis for a full-featured text editor", undo "planned"). Those gaps
+  are editor policy, so they stay here; upstream stays Bevy-scoped (D24). The
+  layout follows parley, which Bevy's text input is built on: the layout owner
+  exposes public per-selection motions (`parley-0.9.0/src/editing/selection.rs:180-396`)
+  and the editor runs the loop.
+  1. **`RopeBuffer` journals its own edits.** Its `EditableContent::replace_chars`
+     (and every other mutating method) appends a `ByteEdit` (byte range,
+     row/column points, removed and inserted text) to a journal inside the
+     content. No path can mutate text without being recorded — today's
+     unrecorded paths (B17, B18) disappear structurally.
+  2. **Upstream's input as-is.** `TextEditor` = `InstancedText<RopeBuffer>` +
+     `TextEditable` + `TextEditQueue` (+ `TextEditFilter`), so keyboard mapping
+     (`TextInteractionBindings`, platform defaults — we don't copy Bevy's
+     table), IME, caret-follow scroll and pointer selection come from upstream.
+     Keys upstream doesn't map (Tab, undo/redo) bubble to the editor's one
+     `FocusedInput` observer.
+  3. **One apply system**, ordered before `TextEditSystems::ApplyEdits`. It
+     drains `TextEditQueue` (`pending()` + `clear()`, public) and a
+     `CodeEditQueue` of editor commands (`Undo`, `Redo`, `Indent`, `Outdent`,
+     plus D22's `CodeEdit` set). Per command it first **rewrites**
+     (`Insert("\n")` → auto-indent, `Insert("(")` → auto-pair/surround, Tab on
+     a multi-line selection → `Indent`; one pure function replacing today's
+     `input/keyboard.rs`, `input/auto_indent.rs` and `dispatch.rs`
+     `emit_newline_with_indent`), then **applies it to every selection**,
+     last-in-document first: upstream's public `apply_text_edit` on a
+     one-selection `SelectionState` (display-row motions through U15), the
+     others shifted with `SelectionCollection::adjust`, overlapping ones
+     merged. Async paste keeps its `ClipboardRead` in an editor component
+     (upstream's is private to `TextEditQueue`).
+  4. **One emit system** after the apply drains the journal into one
+     `EditHistory` transaction per command and triggers one
+     `OnEdit { entity, edits: Vec<ByteEdit> }` `EntityEvent` carrying every
+     change in order. Tree-sitter, LSP incremental sync and fold shifting
+     replay the list (fixes B3, B17, B18).
+  Kept here: `RopeBuffer` + journal, `EditHistory`, the rewrite, the
+  multi-selection apply loop, `OnEdit`, word boundaries with configurable
+  separators (one copy; today three — `cursor_movement.rs:74-170`,
+  bevscode `input/word_boundary.rs`, upstream `Selection::expand_word`, which
+  has no separator set). Deleted: `widget/*` (~1 080 lines, the `handle_*`
+  systems), the ~36 entity-less `*Requested` messages (`text_edit.rs`),
+  `typing.rs`, the display-row half of `cursor_movement.rs` (after U15),
+  `EditApplySet`/`EditEmitSet`, the single-slot `pending_byte_edit`, and the
+  `Local<HashMap<Entity,_>>` caches (`plugin.rs:118,136`).
 - **D10 — Syntax colours: a normal preset, light or dark variant.**
   `SyntaxColors` defaults to a conventional preset with two variants, picked
   by the same `TextColor` luminance rule as D4 (`bevy_color` `Luminance`). A fixed single preset would be
@@ -433,7 +475,7 @@ component on the target widget.
 **`bevy_instanced_text_editor`** — primitive
 | Widget | What it is |
 |---|---|
-| `TextEditor` | Plain editable rope-backed text area: `InstancedText<RopeBuffer>` + upstream `TextEditable` (typing, caret, selection, clipboard via `TextEditQueue`/`TextEditApplied`) + our `EditHistory` undo/redo (D23). No code features. Use for large plain-text fields, logs, notes. (Bevy's `EditableText` covers small fields.) |
+| `TextEditor` | Plain editable rope-backed text area: `InstancedText<RopeBuffer>` + upstream `TextEditable` (keyboard, IME, caret, pointer selection, clipboard via `TextEditQueue`) + our apply loop over every selection, `EditHistory` undo/redo and `OnEdit { edits }` from the `RopeBuffer` journal (D23). No code features. Use for large plain-text fields, logs, notes. (Bevy's `EditableText` covers small fields.) |
 
 **`bevy_code_editor`** — unstyled
 | Widget | Kind | What it is |
@@ -553,6 +595,10 @@ accessibility_support}`. `InlayHints.font_size` → scale relative to `TextFont`
 | B13 | editor | `plugin/links/input.rs:145-154` | `open_url` doesn't compile on wasm32; app policy. | — |
 | B14 | editor | `lsp_ui/completion.rs:211-260` | Fuzzy matcher rebuilt per call / keypress. | — |
 | B15 | markdown | `tree_sitter.rs` `highlight()` | Synchronous per-block parse on the main thread. | — |
+| B16 | editor | `bevy_instanced_text_editor/src/widget/text_input.rs:37-61`, `input/keyboard.rs:289-357` | Multi-cursor edits only the primary: secondary cursors are added (`input/handlers/multi_cursor.rs`), drawn (`plugin/cursor.rs:145`) and cleared, but typing, deleting and moving use `selections.primary()` only. | code |
+| B17 | editor | `input/keyboard.rs:347-352` | Auto-surround inserts with `buffer.insert_char` directly: not in `EditHistory` (not undoable), no `OnEdit`, no `pre_edit_rope` ⇒ tree-sitter, folds and LSP never hear of it. | code |
+| B18 | editor-core | `bevy_instanced_text_editor/src/editing.rs:93` | `pending_byte_edit` is one slot overwritten per `replace_range`; two recorded edits in a frame ⇒ tree-sitter and folds see only the last (LSP survives by diffing `pre_edit_rope`). | code |
+| B19 | editor | `FoldState::display_to_actual_line` / `actual_to_display_line` at 24 call sites in `input/mouse.rs`, `plugin/{cursor,brackets,ui_elements,diagnostic_underlines}.rs`, `plugin/links/overlay.rs`, `plugin/gutter_decorations/{common,chevrons}.rs` | Row geometry from folds × fixed line height ignores soft wrap and per-row heights; with `Wrapping::word_wrap` (now mapped onto `TextLayout`, PR 0a) clicks, gutter marks, bracket/link overlays land on the wrong row. `DisplayLayout` already folds (via `HiddenLines`) and wraps. | code |
 
 ## 6. Findings by crate (ranked)
 
@@ -577,8 +623,9 @@ Already right: no ui/render deps; per-document components; async parse; adds no 
 Already the model. Callers stop adding `LspPlugin`; lifecycle `info!` logging (`client/mod.rs:173-212,355-360`, `plugin.rs:278`) → `debug!`.
 
 ### bevy_instanced_text_editor
+0. Target shape: D23 (journal, upstream input, one apply loop over all selections, one `OnEdit`).
 1. Stop adding `InstancedTextInteractionPlugin::<RopeBuffer>` / `TextContentPlugin::<RopeBuffer>` (`plugin.rs:50-51`) → group members / `finish()` assert.
-2. `OnEdit` `EntityEvent` only; entity-targeted `*Requested` messages → `EntityEvent`s.
+2. `OnEdit` `EntityEvent` only, carrying `Vec<ByteEdit>`; the entity-less `*Requested` messages are deleted (commands go through `TextEditQueue` / `CodeEditQueue`, D23).
 3. `Local<HashMap<Entity,_>>` caches (`plugin.rs:118,136`) → per-entity components.
 4. Narrow Bevy features; `arboard` clipboard and `default_font` opt-in (nothing in this crate, the editor or bevsterm references `default_font` — UNVERIFIED that nothing needs it).
 
@@ -641,10 +688,13 @@ Consequences here:
   - **U11** *(done in 0.1.1, incl. drawing `SQUIGGLE`, which was never rendered)* per-run `underline_color`/`strikethrough_color: Option<Color>` on `TextStyle`, falling back to `fg`. A run is the analogue of Bevy's `TextSpan`, which carries its own `UnderlineColor`/`StrikethroughColor`; today a run's own decorations always use `fg` (`_render/src/batch.rs:1086-1108`), so a red squiggle under white text is impossible.
   - **U12** *(done in 0.1.1 as `font_style`)* `style: Option<FontStyle>` on `TextStyle` like `TextFont.style`; deprecate `italic` (`TextStyle` is `#[non_exhaustive]`, so adding the field is non-breaking; remove `italic` in a later 0.2).
   - **U14** *(done in 0.1.1: removed)* deprecate the fixed-viewport `font_size_px`.
+- **Asks for 0.1.2 (additive, both needed by D23):**
+  - **U15** public, layout-aware, per-selection motion: `apply_visual_motion` (`_core/src/visual_motion.rs:62`) is `pub(crate)` and the public `apply_text_edit` takes no layout, so a caller looping over selections gets buffer-line `Up`/`Down`/`LineStart`/`LineEnd` under soft wrap. Parley-shaped — `(selection, content, &DisplayLayout, extend) -> Selection` — with the preferred x kept per `Selection` like parley's `Cursor` (`parley-0.9.0/src/editing/selection.rs:242-396`), not in the one-per-view `PreferredCaretX` (deprecate it later). Bevy precedent: the layout owner (parley) exposes these publicly; `bevy_text` only wraps them.
+  - **U16** opt out of blur-on-Escape: `on_focused_text_edit_keyboard` maps Escape to `CollapseSelection` and clears `InputFocus` (`_widgets/src/keyboard.rs:52`, `:110-112`), like Bevy's text input; an editor uses Escape to close popups and drop extra cursors. `TextEditable` is not `#[non_exhaustive]`, so a separate marker (e.g. `KeepFocusOnEscape`) keeps it additive.
 - **Dropped from upstream — editor concerns, done in `bevy_code_editor`:**
   - ~~U10~~ style layers: Bevy text has no layering (each span is one entity with its own components). Merging syntax, semantic tokens, highlights, links and diagnostics into one `LineStyles` is the editor's decoration system.
   - ~~U13~~ row/column decorations by line/column: current-line band, fold band, indent guides, rulers are editor features with no `bevy_text` counterpart. The editor computes them from `DisplayLayout` and writes upstream's existing `RowRect` overlays (a drawing primitive, like the selection rects Bevy's renderer draws).
-  - `RopeBuffer`, undo/redo, indent/outdent, `VisibleLines`, gutter, terminal grid — not text, stay here (D23).
+  - `RopeBuffer`, undo/redo, indent/outdent, edit ranges (`ByteEdit` journal), applying a command to every selection, `VisibleLines`, gutter, terminal grid — not Bevy's text input, stay here (D23). Bevy's `EditableText` has none of them (`bevy_text-0.20.1/src/editing.rs:46-62`).
 - Borderline, keep upstream as-is: `TextDecoration::SQUIGGLE` (a decoration style — rendering) and `TextInteractionBindings` (input config of the text input). Open: the `link` field on `TextStyle` has no `bevy_text` counterpart (Bevy: a span + picking); keep only if upstream reduces it to a generic "run at point" hit-test, otherwise links live in `bevy_code_editor` as byte ranges + `UNDERLINE`.
 
 ## 7. Open questions
@@ -658,9 +708,11 @@ Verification per PR: `cargo build --workspace --all-targets`, `cargo test --work
 `cargo clippy --workspace --all-targets -- -D warnings`, same with `--all-features`,
 plus wasm32 clippy for touched crates. CHANGELOG migration note for every behaviour change.
 
-**Phase −1 — upstream: done.** `bevy_instanced_text` 0.1.1 is on crates.io with U6, U3b, U11, U12, U14, the removals, and more (§6 upstream, "0.1.1 extras").
+**Phase −1 — upstream: done.** `bevy_instanced_text` 0.1.1 is on crates.io with U6, U3b, U11, U12, U14, the removals, and more (§6 upstream, "0.1.1 extras"). **0.1.2** (U15, U16, additive) is needed before PR 10.
 
 0a. Bevy 0.20 upgrade for the whole workspace; git deps → `bevy_instanced_text = "0.1.1"` (drop `_interaction`; behaviour crates `default-features = false`); MSRV 1.97.1; `font_size_px`/`row_metrics` were removed upstream → `font_size_px_with` / `RowMetricsParam`; `TextStyle::italic` → `font_style`. Keep today's look explicitly: code editor and terminal views `#[require(TextLayout = TextLayout::no_wrap())]` (0.1.1 wraps to the node by default, like `Text`; the terminal wraps itself), and the editor maps its soft-wrap toggle onto `TextLayout`. The default `LineHeight` dropped from 1.5 to Bevy's 1.2: follow Bevy (no opinion in the widget, D3) and note it in the CHANGELOG; the app example sets its own. Otherwise no behaviour changes.
+
+0b. Geometry from `DisplayLayout` (B19): `screen_to_char_pos` (`input/mouse.rs:158`) → upstream `local_pos_to_char_offset`; caret overlays (`plugin/cursor.rs:133`) → `caret_position` (also right under IME preedit); the other `FoldState` row conversions → `buffer_to_display` / `BufferAnchorParam`; `FoldState` keeps regions + the `HiddenLines` producer. Failing-first test: click and caret on a wrapped line. Tidy in the same PR: `CursorPlugin` registers ~50 unrelated types (`plugin/cursor.rs:47-100`) → each plugin registers its own; `input/picking_backend.rs` (rope search helpers) renamed; stale module docs (`TextViewDragState`, `view::layout_builder`).
 
 **Phase 0 — host-embedding harness (headless crates)**
 0. `tests/embedding.rs` for `bevy_tree_sitter`, `bevy_markdown`, `bevy_lsp`, `bevy_instanced_text_editor`: `MinimalPlugins` + prerequisites added *after* ours; two instances; light and dark `TextColor`. Editor and terminal harnesses arrive with PR 11 / PR 23, once their groups stop adding render plugins (and U5 makes the renderer optional).
@@ -675,7 +727,7 @@ plus wasm32 clippy for touched crates. CHANGELOG migration note for every behavi
 5. Features. 6. `MarkdownDocument` model + `MarkdownSource` + view rebuilt by observer; Reflect (D17). 7. Block marker components; sizes from `TextFont`/`Rem`; per-entity highlighter on `HighlightSpans` + shared capture map; B15; `Table`/`Image`/task-list blocks. 8. Delete palette; derived colours. 9. `LinkTarget` + `LinkClicked` (new feature); span components per D22 (`Underline` on links, `TextBackgroundColor` for inline code, `Strikethrough`, `TextFont.weight`/`.style`).
 
 **Phase 3 — bevy_instanced_text_editor**
-10. Shrink `bevy_instanced_text_editor` onto upstream's editing model (D23): keep `RopeBuffer`, `EditHistory` (on `EditDelta`s) and the extras queue (`Undo`/`Redo`/`Indent`/`Outdent`); delete local selection/cursor/typing/clipboard/`handle_*`/`OnEdit`/line index; `TextEditApplied` everywhere; per-entity caches; features.
+10. `bevy_instanced_text_editor` onto upstream's input (D23), after upstream 0.1.2 (U15, U16). Failing-first tests for B16, B17, B18. (a) `RopeBuffer` journal + `ByteEdit`; `OnEdit { edits }` `EntityEvent` from one emit system; history from the journal; bevscode consumers (tree-sitter, folds, LSP) replay `edits` per entity (B3 if PR 1 hasn't). (b) `TextEditor` requires `TextEditable` + `TextEditQueue`; one apply system (rewrite → every selection via `apply_text_edit` + U15, `SelectionCollection::adjust`); `CodeEditQueue` (`Undo`/`Redo`/`Indent`/`Outdent`). (c) Delete `widget/*`, the `*Requested` messages, `typing.rs`, display-row motions, `EditApplySet`/`EditEmitSet`, `pending_byte_edit`, `Local` caches; one word-boundary module. bevscode's auto-indent/auto-pair/surround move into the rewrite function in the same PR (D23 rule: lower PRs migrate their callers).
 
 **Phase 4 — editor behaviour (still one crate, tempera still present)**
 11. Plugin hygiene (D2), `finish()` asserts; editor embedding harness.
@@ -713,3 +765,5 @@ plus wasm32 clippy for touched crates. CHANGELOG migration note for every behavi
 - *`Popover` flips/margins differ from hand anchoring* → keep a placement test for in-bounds cases; visual check.
 - *Messages → EntityEvents silently break hosts* → CHANGELOG notes; pick one kind per type, no dual derive.
 - *Upstream atlas scale* → tracked upstream; `two_windows` example shows it.
+- *Multi-selection apply loop diverges from upstream's single-selection semantics* (D23) → the loop calls upstream's `apply_text_edit` per selection, so per-command behaviour is upstream's by construction; tests compare one-selection results against `apply_text_edit_queue` on the same input.
+- *Journal grows if no emit system runs* (a host using `RopeBuffer` without the editor plugin) → the journal is drained by `InstancedTextEditPlugin`'s emit system and capped/cleared when no one reads it; documented on `RopeBuffer`.
