@@ -569,7 +569,9 @@ wrapping, folding, scaling and virtual text like the text does.
   span }` inserts text that isn't in the buffer. Write a layer with
   `set_layer_spans` / `set_layer_virtual_text` from a system in
   `DecorationSystems` (PostUpdate); layers compose in that order, a later
-  one winning where two overlap. tree-sitter's runs are `SyntaxLineStyles`;
+  one winning where two overlap. tree-sitter's runs are `SyntaxLineStyles`
+  (`by_line`, and `covered`, the window it keeps styled: decorations on
+  unhighlighted lines outside it aren't composed);
   `compose_line_styles` writes `LineStyles` from it and the layers.
 - **Diagnostics** are `bevy_instanced_text`'s squiggle underline, coloured
   by severity. A zero-width diagnostic underlines its line's text.
@@ -581,7 +583,8 @@ wrapping, folding, scaling and virtual text like the text does.
   styled; both are fixed.
 - **Bracket match:** `BracketHighlightStyle` is `Underline`, `Box`
   (default) or `Both`. The underline is the `BracketMatch` span layer; the
-  box stays a rectangle outline. The filled `Background` style is gone.
+  box stays a rectangle outline. The filled `Background` style is gone;
+  saved settings that say `Background` read as `Box`.
 - `DiagnosticTokens::squiggle_alpha` and `squiggle_thickness` are removed
   (the text view draws the squiggle).
 

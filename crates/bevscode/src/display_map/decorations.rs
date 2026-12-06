@@ -182,7 +182,15 @@ pub fn set_layer_virtual_text(
 /// The syntax highlighter's styles for the lines it covers, before
 /// decorations ([`compose_line_styles`] turns them into `LineStyles`).
 #[derive(Component, Default, Debug, Clone, PartialEq)]
-pub struct SyntaxLineStyles(pub LineMap<Vec<FormattedSpan>>);
+pub struct SyntaxLineStyles {
+    /// Runs per buffer line.
+    pub by_line: LineMap<Vec<FormattedSpan>>,
+    /// The buffer lines the highlighter keeps styled (the visible window
+    /// plus a margin), `None` without a highlighter. Decorations outside it
+    /// aren't composed: those lines aren't drawn, and composing every
+    /// diagnostic of a large file on each change would be the cost.
+    pub covered: Option<Range<u32>>,
+}
 
 /// Span producers run here, after the frame's edits and before
 /// [`compose_line_styles`].
@@ -194,7 +202,7 @@ type ComposeQuery<'w, 's> = Query<
     's,
     (
         Entity,
-        &'static InstancedText<RopeBuffer>,
+        Ref<'static, InstancedText<RopeBuffer>>,
         Ref<'static, SyntaxLineStyles>,
         Ref<'static, LineDecorations>,
         Ref<'static, bevy::text::TextColor>,
@@ -205,16 +213,23 @@ type ComposeQuery<'w, 's> = Query<
 
 /// Write each editor's `LineStyles`: its syntax styles, then every layer's
 /// spans, then every layer's virtual text. Runs when any of them (or the
-/// default text colour, which undecorated runs use) changed.
+/// default text colour, which undecorated runs use) changed, or the text
+/// did while there are decorations (an undecorated-by-syntax line's run is
+/// a copy of its text).
 pub fn compose_line_styles(mut commands: Commands, editors: ComposeQuery) {
     for (entity, buffer, syntax, decorations, text_color, current) in &editors {
-        if !syntax.is_changed() && !decorations.is_changed() && !text_color.is_changed() {
+        let text_changed = buffer.is_changed() && !decorations.is_empty();
+        if !syntax.is_changed()
+            && !decorations.is_changed()
+            && !text_color.is_changed()
+            && !text_changed
+        {
             continue;
         }
         let next = if decorations.is_empty() {
-            syntax.0.clone()
+            syntax.by_line.clone()
         } else {
-            compose(buffer.rope(), &syntax.0, &decorations, text_color.0)
+            compose(buffer.rope(), &syntax, &decorations, text_color.0)
         };
         if *current.by_line != next {
             commands.entity(entity).insert(LineStyles::new(next));
@@ -224,14 +239,16 @@ pub fn compose_line_styles(mut commands: Commands, editors: ComposeQuery) {
 
 fn compose(
     rope: &ropey::Rope,
-    syntax: &LineMap<Vec<FormattedSpan>>,
+    syntax: &SyntaxLineStyles,
     decorations: &LineDecorations,
     text_color: Color,
 ) -> LineMap<Vec<FormattedSpan>> {
-    let mut by_line = syntax.clone();
+    let mut by_line = syntax.by_line.clone();
+    let rope_lines = rope.len_lines() as u32;
+    let window = syntax.covered.clone().unwrap_or(0..rope_lines);
     for spans in decorations.spans.values() {
         for span in spans {
-            if let Some(runs) = line_runs(&mut by_line, rope, span.line, text_color) {
+            if let Some(runs) = line_runs(&mut by_line, rope, &window, span.line, text_color) {
                 apply_span(runs, span.bytes.clone(), &span.style);
             }
         }
@@ -248,25 +265,31 @@ fn compose(
     for (line, mut texts) in virtual_by_line {
         // Stable: texts at one byte keep their layer, then input, order.
         texts.sort_by_key(|t| t.byte);
-        if let Some(runs) = line_runs(&mut by_line, rope, line.0, text_color) {
+        if let Some(runs) = line_runs(&mut by_line, rope, &window, line.0, text_color) {
             *runs = splice_virtual_text(runs, &texts);
         }
     }
     by_line
 }
 
-/// The runs of `line`, starting an unhighlighted line as one run in the
-/// default colour (as the view would draw it). `None` past the end.
+/// The runs of `line`, starting an unhighlighted line inside `window` as one
+/// run in the default colour (as the view would draw it). `None` past the
+/// end, or for an unhighlighted line outside `window`.
 fn line_runs<'a>(
     by_line: &'a mut LineMap<Vec<FormattedSpan>>,
     rope: &ropey::Rope,
+    window: &Range<u32>,
     line: u32,
     text_color: Color,
 ) -> Option<&'a mut Vec<FormattedSpan>> {
     if line as usize >= rope.len_lines() {
         return None;
     }
-    Some(by_line.entry(BufferLine(line)).or_insert_with(|| {
+    let key = BufferLine(line);
+    if !by_line.contains_key(&key) && !window.contains(&line) {
+        return None;
+    }
+    Some(by_line.entry(key).or_insert_with(|| {
         let text = rope.line(line as usize).to_string();
         vec![FormattedSpan::new(text, TextStyle::fg(text_color))]
     }))
@@ -433,6 +456,27 @@ mod tests {
     }
 
     #[test]
+    fn unhighlighted_lines_outside_the_highlight_window_are_left_alone() {
+        let rope = ropey::Rope::from_str("a\nb\nc\n");
+        let mut decorations = LineDecorations::default();
+        let span = |line| DecorationSpan {
+            line,
+            bytes: 0..1,
+            style: SpanStyle::underline(Color::WHITE),
+        };
+        decorations
+            .spans
+            .insert(DecorationLayer::Diagnostics, vec![span(0), span(2)]);
+        let syntax = SyntaxLineStyles {
+            by_line: LineMap::default(),
+            covered: Some(0..2),
+        };
+        let out = compose(&rope, &syntax, &decorations, Color::BLACK);
+        assert!(out.contains_key(&BufferLine(0)));
+        assert!(!out.contains_key(&BufferLine(2)));
+    }
+
+    #[test]
     fn decorations_on_an_unhighlighted_line_style_its_text() {
         let rope = ropey::Rope::from_str("plain\nhttps://x.y\n");
         let mut decorations = LineDecorations::default();
@@ -444,7 +488,12 @@ mod tests {
                 style: SpanStyle::underline(Color::WHITE),
             }],
         );
-        let out = compose(&rope, &LineMap::default(), &decorations, Color::BLACK);
+        let out = compose(
+            &rope,
+            &SyntaxLineStyles::default(),
+            &decorations,
+            Color::BLACK,
+        );
         let line = &out[&BufferLine(1)];
         assert_eq!(texts(line), ["https://x.y", "\n"]);
         assert!(line[0].style.decoration.contains(TextDecoration::UNDERLINE));
@@ -468,10 +517,71 @@ mod tests {
         decorations
             .spans
             .insert(DecorationLayer::Links, vec![span(Color::WHITE)]);
-        let out = compose(&rope, &LineMap::default(), &decorations, Color::WHITE);
+        let out = compose(
+            &rope,
+            &SyntaxLineStyles::default(),
+            &decorations,
+            Color::WHITE,
+        );
         assert_eq!(
             out[&BufferLine(0)][0].style.underline_color,
             Some(Color::BLACK)
         );
+    }
+}
+
+#[cfg(test)]
+mod system_tests {
+    use super::*;
+
+    fn app_with_editor(text: &str) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_systems(Update, compose_line_styles);
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new(text)),
+            ))
+            .id();
+        app.update();
+        (app, editor)
+    }
+
+    fn line_text(app: &App, editor: Entity, line: u32) -> String {
+        let styles = app.world().get::<LineStyles>(editor).unwrap();
+        styles.by_line[&BufferLine(line)]
+            .iter()
+            .map(|run| &*run.text)
+            .collect()
+    }
+
+    /// Without a highlighter a decorated line's run is a copy of its text,
+    /// so an edit that leaves the spans alone must still recompose it.
+    #[test]
+    fn an_edit_recomposes_an_unhighlighted_decorated_line() {
+        let (mut app, editor) = app_with_editor("https://x.y\n");
+        {
+            let mut entity = app.world_mut().entity_mut(editor);
+            let mut decorations = entity.get_mut::<LineDecorations>().unwrap();
+            set_layer_spans(
+                &mut decorations,
+                DecorationLayer::Links,
+                vec![DecorationSpan {
+                    line: 0,
+                    bytes: 0..11,
+                    style: SpanStyle::underline(Color::WHITE),
+                }],
+            );
+        }
+        app.update();
+        assert_eq!(line_text(&app, editor, 0), "https://x.y\n");
+
+        app.world_mut()
+            .get_mut::<InstancedText<RopeBuffer>>(editor)
+            .unwrap()
+            .replace(11..11, " ok");
+        app.update();
+        assert_eq!(line_text(&app, editor, 0), "https://x.y ok\n");
     }
 }

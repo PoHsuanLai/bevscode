@@ -338,3 +338,51 @@ pub(crate) fn update_bracket_underline(mut editors: BracketUnderlineQuery) {
         set_layer_spans(&mut decorations, DecorationLayer::BracketMatch, spans);
     }
 }
+
+#[cfg(test)]
+mod underline_tests {
+    use super::*;
+    use crate::display_map::{DecorationLayer, LineDecorations};
+    use crate::types::BracketMatch;
+
+    #[test]
+    fn the_underline_covers_each_bracket_after_multi_byte_text() {
+        let mut app = App::new();
+        app.add_systems(Update, update_bracket_underline);
+        // `é` is two bytes: the `(` is char 3, byte 4.
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("fé (x)\n")),
+                BracketConfig {
+                    style: BracketHighlightStyle::Underline,
+                    ..default()
+                },
+                BracketMatchState {
+                    current_match: Some(BracketMatch {
+                        cursor_bracket_pos: 3,
+                        matching_bracket_pos: 5,
+                    }),
+                },
+            ))
+            .id();
+        app.update();
+        let decorations = app.world().get::<LineDecorations>(editor).unwrap();
+        let bytes: Vec<_> = decorations
+            .spans(DecorationLayer::BracketMatch)
+            .iter()
+            .map(|span| (span.line, span.bytes.clone()))
+            .collect();
+        assert_eq!(bytes, [(0, 4..5), (0, 6..7)]);
+
+        // The box style has no underline.
+        app.world_mut()
+            .get_mut::<BracketConfig>(editor)
+            .unwrap()
+            .style = BracketHighlightStyle::Box;
+        app.update();
+        let decorations = app.world().get::<LineDecorations>(editor).unwrap();
+        assert!(decorations.spans(DecorationLayer::BracketMatch).is_empty());
+    }
+}

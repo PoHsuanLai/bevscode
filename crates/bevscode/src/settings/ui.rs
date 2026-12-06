@@ -177,8 +177,10 @@ pub enum MatchBrackets {
 pub enum BracketHighlightStyle {
     /// An underline under each bracket.
     Underline,
-    /// A box around each bracket, like VS Code.
+    /// A box around each bracket, like VS Code. (`Background`, its old
+    /// name, still reads as this.)
     #[default]
+    #[serde(alias = "Background")]
     Box,
     /// Both.
     Both,

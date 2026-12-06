@@ -99,11 +99,21 @@ fn push_diagnostic_spans(
     let end_line = range.end.line.min(line_count - 1);
     if (range.start.line, range.start.character) >= (range.end.line, range.end.character) {
         let text = rope.line(start_line as usize).to_string();
-        let first = text.len() - text.trim_start().len();
-        let end = content_end(start_line).max(first + 1).min(text.len());
+        let content = text.trim_end_matches(['\n', '\r']);
+        let first = content.len() - content.trim_start().len();
+        let last = content.trim_end().len();
+        // Its text, else its whitespace; an empty line has nothing to draw
+        // under (the line terminator isn't drawn).
+        let bytes = if first < last {
+            first..last
+        } else if !content.is_empty() {
+            0..content.len()
+        } else {
+            return;
+        };
         out.push(DecorationSpan {
             line: start_line,
-            bytes: first.min(end.saturating_sub(1))..end,
+            bytes,
             style,
         });
         return;
@@ -171,5 +181,12 @@ mod tests {
     #[test]
     fn a_zero_width_range_covers_the_lines_text() {
         assert_eq!(spans("  bad\n", range(0, 0, 0, 0)), [(0, 2..5)]);
+        assert_eq!(spans("  bad  \r\n", range(0, 0, 0, 0)), [(0, 2..5)]);
+    }
+
+    #[test]
+    fn a_zero_width_range_on_a_blank_line_never_covers_the_newline() {
+        assert_eq!(spans("   \n", range(0, 0, 0, 0)), [(0, 0..3)]);
+        assert_eq!(spans("\nx\n", range(0, 0, 0, 0)), []);
     }
 }

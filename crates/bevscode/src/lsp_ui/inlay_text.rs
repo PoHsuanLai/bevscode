@@ -34,16 +34,28 @@ type InlayEditors<'w, 's> = Query<
 /// `bevy_lsp::lsp_position_to_rope_byte`.
 pub fn inlay_hints_to_virtual_text(
     mut editors: InlayEditors,
-    hints: Query<&InlayHintData>,
+    hints: Query<Ref<InlayHintData>>,
     mut theme_removed: RemovedComponents<InlineDecorationsTheme>,
+    mut hints_removed: RemovedComponents<InlayHintData>,
 ) {
     let theme_removed: bevy::platform::collections::HashSet<Entity> =
         theme_removed.read().collect();
+    // Hint entities are respawned without `LspInlayHints` changing (e.g.
+    // when `Suggest::inlay_hints.maximum_length` changes the labels).
+    let hints_respawned = hints_removed.read().count() > 0;
     let default_theme = InlineDecorationsTheme::default();
     for (editor, buffer, caps, hint_state, theme, mut decorations) in &mut editors {
         let theme_changed =
             theme.as_ref().is_some_and(Ref::is_changed) || theme_removed.contains(&editor);
-        if !hint_state.is_changed() && !buffer.is_changed() && !theme_changed {
+        let hints_added = hints
+            .iter()
+            .any(|hint| hint.editor == editor && hint.is_added());
+        if !hint_state.is_changed()
+            && !buffer.is_changed()
+            && !theme_changed
+            && !hints_added
+            && !hints_respawned
+        {
             continue;
         }
         let theme = theme.as_deref().unwrap_or(&default_theme);
@@ -62,7 +74,7 @@ pub fn inlay_hints_to_virtual_text(
                 VirtualText {
                     line: hint.line,
                     byte: byte.saturating_sub(line_start),
-                    span: inlay_span(hint, theme),
+                    span: inlay_span(&hint, theme),
                 }
             })
             .collect();

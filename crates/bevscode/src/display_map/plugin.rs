@@ -290,8 +290,11 @@ pub(crate) fn produce_line_styles(
             hidden,
         );
         if visible.start >= visible.end {
-            if !line_styles.0.is_empty() {
-                line_styles.0.clear();
+            if !line_styles.by_line.is_empty() {
+                line_styles.by_line.clear();
+            }
+            if line_styles.covered != Some(0..0) {
+                line_styles.covered = Some(0..0);
             }
             syntax.covered = 0..0;
             if let Ok(mut stale) = stale_styles.get_mut(entity) {
@@ -335,7 +338,7 @@ pub(crate) fn produce_line_styles(
         let mut by_line: LineMap<Vec<FormattedSpan>> = if !is_incremental {
             LineMap::default()
         } else {
-            let mut map = line_styles.0.clone();
+            let mut map = line_styles.by_line.clone();
             for delta in &pending_deltas {
                 if delta.old_end_position.row != delta.new_end_position.row {
                     shifted_keys = true;
@@ -430,8 +433,11 @@ pub(crate) fn produce_line_styles(
 
         let covered_changed = syntax.covered != new_covered;
         if map_changed || covered_changed || shifted_keys || !is_incremental {
-            if line_styles.0 != by_line {
-                line_styles.0 = by_line;
+            if line_styles.by_line != by_line {
+                line_styles.by_line = by_line;
+            }
+            if line_styles.covered.as_ref() != Some(&new_covered) {
+                line_styles.covered = Some(new_covered.clone());
             }
             syntax.covered = new_covered;
         }

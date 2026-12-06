@@ -22,6 +22,11 @@ use super::{HoveredLink, LinkRange, LinkRanges};
 ///
 /// `LinkRanges` is filled regardless of hover so the hover and click
 /// observers have hit-test data.
+///
+/// It runs in `DecorationSystems`, after UI layout (so the scroll position
+/// and node size are this frame's) but before `RenderingSet` measures the
+/// font: after a font change the window is a frame stale, the same as the
+/// syntax highlighter's, and the cell-width change reruns it next frame.
 #[derive(bevy::ecs::query::QueryData)]
 #[query_data(mutable)]
 pub(crate) struct LinkOverlayRow {
