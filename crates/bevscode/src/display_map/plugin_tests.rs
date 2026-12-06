@@ -1322,3 +1322,49 @@ fn render_sync_emits_keyword_colored_glyph_quads() {
         quads.len(),
     );
 }
+
+/// A span an app puts in its own decoration layer reaches the line styles
+/// the text view draws, over tree-sitter's colours.
+#[test]
+fn a_custom_decoration_span_reaches_line_styles() {
+    use crate::display_map::{
+        set_layer_spans, DecorationLayer, DecorationSpan, LineDecorations, SpanStyle,
+    };
+    use bevy_instanced_text::TextDecoration;
+
+    let mut app = make_test_app();
+    let entity = spawn_test_editor(&mut app, "fn main() {}\n");
+    await_initial_parse(&mut app, entity);
+
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    {
+        let mut world = app.world_mut().entity_mut(entity);
+        let mut decorations = world.get_mut::<LineDecorations>().unwrap();
+        set_layer_spans(
+            &mut decorations,
+            DecorationLayer::Custom(0),
+            vec![DecorationSpan {
+                line: 0,
+                bytes: 3..7,
+                style: SpanStyle::squiggle(red),
+            }],
+        );
+    }
+    app.update();
+
+    let styles = app.world().get::<LineStyles>(entity).unwrap();
+    let runs = &styles.by_line[&BufferLine(0)];
+    let main = runs
+        .iter()
+        .find(|run| &*run.text == "main")
+        .unwrap_or_else(|| {
+            panic!(
+                "no `main` run: {:?}",
+                runs.iter().map(|r| &r.text).collect::<Vec<_>>()
+            )
+        });
+    assert!(main.style.decoration.contains(TextDecoration::SQUIGGLE));
+    assert_eq!(main.style.underline_color, Some(red));
+    let keyword = runs.iter().find(|run| &*run.text == "fn").unwrap();
+    assert!(keyword.style.decoration.is_empty());
+}

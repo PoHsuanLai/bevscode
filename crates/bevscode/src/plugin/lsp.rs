@@ -9,7 +9,7 @@ use crate::lsp_ui::event_listeners::{
     advance_tabstop_session, end_tabstop_session_on_cursor_leave, listen_text_edit_events,
     on_request_hover, on_request_signature_help, tick_lsp_debounce_timers,
 };
-use crate::lsp_ui::inlay_splice::splice_inlays_into_line_styles;
+use crate::lsp_ui::inlay_text::inlay_hints_to_virtual_text;
 use crate::lsp_ui::sync::{
     sync_code_actions_popup, sync_completion_popup, sync_document_highlights, sync_hover_popup,
     sync_inlay_hints, sync_rename_input, sync_signature_help_popup,
@@ -94,7 +94,7 @@ impl Plugin for EditorLspPlugin {
         app.add_systems(
             PostUpdate,
             crate::plugin::diagnostic_underlines::update_diagnostic_underlines
-                .in_set(crate::plugin::RenderingSet),
+                .in_set(crate::display_map::DecorationSystems),
         );
 
         // Pointer: Ctrl+click definition, hover.
@@ -189,10 +189,8 @@ impl Plugin for EditorLspPlugin {
         );
 
         app.add_systems(
-            Update,
-            splice_inlays_into_line_styles
-                .after(crate::display_map::plugin::produce_line_styles)
-                .in_set(crate::display_map::plugin::LayoutSyncSet),
+            PostUpdate,
+            inlay_hints_to_virtual_text.in_set(crate::display_map::DecorationSystems),
         );
 
         app.add_systems(Update, (end_tabstop_session_on_cursor_leave,));

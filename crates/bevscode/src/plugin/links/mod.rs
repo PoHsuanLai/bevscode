@@ -4,12 +4,11 @@
 //! - [`detection`]: the scan state machine ([`find_urls`]), a port of
 //!   Monaco's `linkComputer.ts` (no regex dep).
 //! - [`overlay`]: [`update_link_overlays`], the visible-window producer
-//!   that writes underline overlays ([`LinkRects`]) and per-URL hit-test
-//!   ranges ([`LinkRanges`]).
+//!   of per-URL hit-test ranges ([`LinkRanges`]) and the hovered link's
+//!   underline span.
 //! - [`input`]: the hover and ctrl/cmd-click observers.
 //!
-//! The data components ([`LinkRange`], [`LinkRanges`], [`LinkRects`],
-//! [`HoveredLink`]) live here so all three submodules can share them.
+//! The data components ([`LinkRange`], [`LinkRanges`], [`HoveredLink`]) live here so all three submodules can share them.
 
 mod detection;
 mod input;
@@ -19,7 +18,6 @@ pub use input::{on_ctrl_click_open_url, on_pointer_move_for_link_hover, OpenLink
 pub(crate) use overlay::update_link_overlays;
 
 use bevy::prelude::*;
-use bevy_instanced_text::RowRect;
 
 /// One detected URL inside the buffer.
 #[derive(Clone, Debug, Reflect)]
@@ -41,15 +39,9 @@ pub struct LinkRange {
 #[reflect(Component, Default)]
 pub struct LinkRanges(pub Vec<LinkRange>);
 
-/// Underline overlays per visible URL — written by `update_link_overlays`,
-/// merged into `TextOverlays` by `merge_overlay_components`.
-#[derive(Component, Default, Clone, Reflect)]
-#[reflect(Component, Default)]
-pub struct LinkRects(pub Vec<RowRect>);
-
 /// Index of the link in [`LinkRanges`] currently under the pointer, or
-/// `None` when no link is hovered. Drives the dotted/solid underline swap
-/// (hover-only → dotted dim, hover + ctrl → solid bright) and the
+/// `None` when no link is hovered. Drives the underline (hover-only → dim,
+/// hover + ctrl → full colour) and the
 /// `Pointer` cursor icon over an active link.
 #[derive(Component, Default, Clone, Copy, Reflect)]
 #[reflect(Component, Default)]

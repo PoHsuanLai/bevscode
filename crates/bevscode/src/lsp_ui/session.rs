@@ -129,7 +129,6 @@ pub(crate) fn init_lsp_components_on_document_of(
         crate::lsp_ui::lifecycle::SignatureLifecycle::default(),
         crate::lsp_ui::lifecycle::CodeActionsLifecycle::default(),
         crate::lsp_ui::lifecycle::RenameLifecycle::default(),
-        crate::plugin::DiagnosticUnderlineRects::default(),
         crate::plugin::DocumentHighlightRects::default(),
     ));
 }

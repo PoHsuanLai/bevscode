@@ -5,7 +5,7 @@ pub mod commands;
 pub mod completion;
 pub mod components;
 pub mod event_listeners;
-pub mod inlay_splice;
+pub mod inlay_text;
 pub mod interceptors;
 pub mod keyboard;
 pub mod lifecycle;

@@ -6,9 +6,8 @@ use bevy_instanced_text::{MonoCellWidth, TextOverlays, TextUnderlays};
 
 use crate::settings::*;
 use crate::types::{
-    BracketMatchRects, CaretRects, CodeEditor, CursorLineRects, DiagnosticUnderlineRects,
-    DocumentHighlightRects, FoldHighlightRects, IndentGuideRects, RulerRects, SelectionRects,
-    Separator, WhitespaceRects,
+    BracketMatchRects, CaretRects, CodeEditor, CursorLineRects, DocumentHighlightRects,
+    FoldHighlightRects, IndentGuideRects, RulerRects, SelectionRects, Separator, WhitespaceRects,
 };
 
 use super::gutter_decorations::{
@@ -16,7 +15,7 @@ use super::gutter_decorations::{
     sync_gutter_icons, update_glyph_margin_overlays, update_line_decoration_overlays,
     GlyphMarginRects, LineDecorationRects,
 };
-use super::links::{update_link_overlays, LinkRects};
+use super::links::update_link_overlays;
 use super::{
     setup_gutter_text_view, sync_gutter_container, sync_gutter_text_font, sync_gutter_text_view,
     update_cursor_line_highlight, update_fold_highlights, update_indent_guides, update_rulers,
@@ -43,11 +42,9 @@ type OverlayChangedFilter = (
         Changed<CursorLineRects>,
         Changed<CaretRects>,
         Changed<BracketMatchRects>,
-        Changed<LinkRects>,
         Changed<WhitespaceRects>,
         Changed<GlyphMarginRects>,
         Changed<LineDecorationRects>,
-        Changed<DiagnosticUnderlineRects>,
         Changed<DocumentHighlightRects>,
     )>,
 );
@@ -169,6 +166,10 @@ impl Plugin for EditorUiPlugin {
         );
 
         app.add_systems(PostUpdate, update_font_metrics.in_set(super::RenderingSet));
+        app.add_systems(
+            PostUpdate,
+            update_link_overlays.in_set(crate::display_map::DecorationSystems),
+        );
 
         app.add_systems(
             PostUpdate,
@@ -181,7 +182,6 @@ impl Plugin for EditorUiPlugin {
                 update_indent_guides,
                 update_rulers,
                 update_fold_highlights,
-                update_link_overlays,
                 update_whitespace_markers,
                 update_glyph_margin_overlays,
                 update_line_decoration_overlays,
@@ -235,12 +235,10 @@ struct OverlaySourcesView {
     cursor_line: &'static CursorLineRects,
     carets: &'static CaretRects,
     brackets: &'static BracketMatchRects,
-    links: &'static LinkRects,
     whitespace: &'static WhitespaceRects,
     glyph_margin: &'static GlyphMarginRects,
     line_dec: &'static LineDecorationRects,
     highlights: Option<&'static DocumentHighlightRects>,
-    diagnostics: Option<&'static DiagnosticUnderlineRects>,
 }
 
 fn assemble_overlays(
@@ -262,12 +260,8 @@ fn assemble_overlays(
     overlays.0.extend_from_slice(&src.cursor_line.0);
     overlays.0.extend_from_slice(&src.carets.0);
     overlays.0.extend_from_slice(&src.brackets.0);
-    overlays.0.extend_from_slice(&src.links.0);
     overlays.0.extend_from_slice(&src.whitespace.0);
     overlays.0.extend_from_slice(&src.glyph_margin.0);
-    if let Some(diagnostics) = src.diagnostics {
-        overlays.0.extend_from_slice(&diagnostics.0);
-    }
 }
 
 fn merge_overlay_components(

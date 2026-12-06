@@ -13,7 +13,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Update, sync_diagnostic_tokens_into_editor_colors);
 }
 
-/// App-wide diagnostic palette + squiggle metrics. Lives alongside
+/// App-wide diagnostic palette. Lives alongside
 /// tempera's [`MenuTokens`] so a host can recolour every diagnostic
 /// surface (gutter icon, decoration bar, wavy underline) by swapping
 /// one resource. Per-editor overrides go on
@@ -24,8 +24,6 @@ pub struct DiagnosticTokens {
     pub warning: Color,
     pub info: Color,
     pub hint: Color,
-    pub squiggle_alpha: f32,
-    pub squiggle_thickness: f32,
 }
 
 impl Default for DiagnosticTokens {
@@ -36,8 +34,6 @@ impl Default for DiagnosticTokens {
             warning: Color::srgb(0.918, 0.706, 0.282),
             info: Color::srgb(0.349, 0.706, 0.929),
             hint: Color::srgb(0.631, 0.631, 0.671),
-            squiggle_alpha: 0.85,
-            squiggle_thickness: 1.5,
         }
     }
 }
