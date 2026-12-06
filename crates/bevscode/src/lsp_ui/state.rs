@@ -248,21 +248,13 @@ pub struct DebouncedRequest {
     pub request: PendingLspRequest,
 }
 
-/// Per-feature LSP debounce state for completion and hover requests.
+/// LSP debounce state for [`RequestHover`](crate::input::commands::RequestHover).
 #[derive(Component, Default, Debug)]
 pub struct LspDebounceTimers {
-    pub completion: Option<DebouncedRequest>,
     pub hover: Option<DebouncedRequest>,
 }
 
 impl LspDebounceTimers {
-    pub fn arm_completion(&mut self, delay_ms: u64, request: PendingLspRequest) {
-        self.completion = Some(DebouncedRequest {
-            timer: Timer::from_seconds(delay_ms as f32 / 1000.0, TimerMode::Once),
-            request,
-        });
-    }
-
     pub fn arm_hover(&mut self, delay_ms: u64, request: PendingLspRequest) {
         self.hover = Some(DebouncedRequest {
             timer: Timer::from_seconds(delay_ms as f32 / 1000.0, TimerMode::Once),

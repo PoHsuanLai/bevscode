@@ -126,8 +126,9 @@ pub struct RenameSymbol {
 }
 
 /// Request hover information for the character at `char_index`, after the
-/// editor's hover delay ([`LspConfig::hover`](crate::settings::LspConfig)).
-/// The editor sends this itself when the pointer rests on a symbol.
+/// editor's hover delay ([`LspConfig::hover`](crate::settings::LspConfig)),
+/// for example from a "show hover" key. Hovering with the pointer doesn't
+/// need it: the editor runs that itself.
 #[cfg(feature = "lsp")]
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]
@@ -140,7 +141,8 @@ pub struct RequestHover {
 
 /// Request signature help at `char_index`. Ignored when
 /// [`Suggest::parameter_hints`](crate::settings::Suggest) is off. The editor
-/// sends this itself after a signature-help trigger character.
+/// triggers this itself after typing one of the server's signature-help
+/// trigger characters.
 #[cfg(feature = "lsp")]
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]

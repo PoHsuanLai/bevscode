@@ -69,9 +69,6 @@ pub struct CompletionConfig {
     /// Minimum word length before auto-triggering completion
     pub min_word_length: usize,
 
-    /// Delay before showing completion (milliseconds)
-    pub delay_ms: u64,
-
     /// Maximum number of completion items to show
     pub max_items: usize,
 
@@ -132,7 +129,6 @@ impl Default for CompletionConfig {
             enabled: true,
             trigger_characters: vec![".".to_string(), "::".to_string()],
             min_word_length: 3,
-            delay_ms: 100,
             max_items: 10,
             window_width: 300.0,
             window_background: Color::srgba(0.15, 0.15, 0.15, 0.95),

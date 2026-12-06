@@ -196,6 +196,7 @@ pub fn complete_after_typing(
     mut typed: ResMut<TypedChars>,
     mut editors: CompleteAfterTypingQuery,
     mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
+    mut commands: Commands,
 ) {
     for (entity, c) in std::mem::take(&mut typed.0) {
         let Ok((
@@ -218,6 +219,18 @@ pub fn complete_after_typing(
         else {
             continue;
         };
+        let mut utf8 = [0; 4];
+        let typed_str: &str = c.encode_utf8(&mut utf8);
+        if capabilities
+            .signature_help_triggers()
+            .iter()
+            .any(|t| t == typed_str)
+        {
+            commands.trigger(crate::input::commands::RequestSignatureHelp {
+                entity,
+                char_index: cursor.position.0,
+            });
+        }
         if c == ' ' {
             completion_state.dismiss();
             completion_lifecycle.dismiss();

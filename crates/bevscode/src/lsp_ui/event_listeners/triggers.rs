@@ -11,8 +11,7 @@ use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
 
 use super::super::state::{
-    CompletionLifecycle, HoverLifecycle, LspDebounceTimers, LspSignatureHelpPopup,
-    PendingLspRequest, SignatureLifecycle,
+    HoverLifecycle, LspDebounceTimers, LspSignatureHelpPopup, PendingLspRequest, SignatureLifecycle,
 };
 
 type DebounceRequestQuery<'w, 's> = Query<
@@ -50,7 +49,6 @@ type DebounceTickQuery<'w, 's> = Query<
     (
         Entity,
         &'static mut LspDebounceTimers,
-        &'static mut CompletionLifecycle,
         &'static mut HoverLifecycle,
         Option<&'static LspDocumentOf>,
     ),
@@ -125,25 +123,7 @@ pub fn tick_lsp_debounce_timers(
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
     let dt = time.delta();
-    for (entity, mut debounce, mut completion_lifecycle, mut hover_lifecycle, doc_of) in &mut query
-    {
-        if let Some(debounced) = debounce.completion.as_mut() {
-            debounced.timer.tick(dt);
-            if debounced.timer.is_finished() {
-                let req = debounce.completion.take().expect("just ticked").request;
-                let id = completion_lifecycle.new_request();
-                lsp_requests.write(LspRequest::routed(
-                    entity,
-                    doc_of,
-                    LspOutbound::Completion {
-                        uri: req.uri,
-                        position: req.position,
-                        id,
-                    },
-                ));
-            }
-        }
-
+    for (entity, mut debounce, mut hover_lifecycle, doc_of) in &mut query {
         if let Some(debounced) = debounce.hover.as_mut() {
             debounced.timer.tick(dt);
             if debounced.timer.is_finished() {

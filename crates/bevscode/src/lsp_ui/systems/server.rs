@@ -170,7 +170,6 @@ pub fn on_lsp_server_crashed(
         row.rename_state.dismiss();
         row.rename_lifecycle.dismiss();
         row.inlay_hints.invalidate();
-        row.debounce.completion = None;
         row.debounce.hover = None;
         // Drop the stale capabilities so capability gates stop issuing requests to the dead
         // server; `sync_capabilities_from_service` re-inserts them after a new initialize.

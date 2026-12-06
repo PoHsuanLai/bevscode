@@ -278,10 +278,15 @@ editor they came from.
   - The `listen_*` systems those messages fed. The new observers are
     `on_request_hover`, `on_request_signature_help`, `on_apply_completion` and
     `on_dismiss_completion`.
+- Signature help opens after typing one of the server's signature-help
+  trigger characters. Before, nothing requested it.
+- `CompletionConfig::delay_ms`, `LspDebounceTimers::completion` and
+  `arm_completion` are removed: only `CompletionRequested` used them.
 - `input::CopyRequested` is internal now and names the editor it copied from.
   The syntax-highlighted copy no longer reads focus.
-- `EditorUiPlugin`'s missing-`CursorIconPlugin` warning keys on
-  `WindowPlugin`, so `bevscode` builds without Bevy's `bevy_winit` feature.
+- `EditorUiPlugin`'s missing-`CursorIconPlugin` warning fires when the app has
+  a `Window`, not on `WinitPlugin`, so `bevscode` builds without Bevy's
+  `bevy_winit` feature.
 
 ### Migration
 
