@@ -56,6 +56,7 @@ fn main() {
     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+    .add_plugins(bevy::picking::cursor::CursorIconPlugin)
     .add_plugins((
         bevscode::deps::tempera::TemperaPlugins,
         bevscode::deps::bevy_resvg::plugin::SvgPlugin,
@@ -70,7 +71,15 @@ fn main() {
 }
 
 fn spawn_editor(mut commands: Commands) {
-    commands.spawn((CodeEditor, AutoResizeViewport, Name::new("CodeEditor")));
+    commands.spawn((
+        CodeEditor,
+        Node {
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        Name::new("CodeEditor"),
+    ));
 }
 
 fn setup_camera(mut commands: Commands) {

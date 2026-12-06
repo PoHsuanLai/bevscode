@@ -46,14 +46,17 @@ fn main() {
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);
-            // AutoResizeViewport keeps the editor's Node sized to the window.
-            commands.spawn((CodeEditor, AutoResizeViewport));
+            // The editor is a UI node: size it like any other.
+            commands.spawn((
+                CodeEditor,
+                Node { width: percent(100), height: percent(100), ..default() },
+            ));
         })
         .run();
 }
 ```
 
-For a fixed-size pane (e.g. split layout), omit `AutoResizeViewport` and set an explicit `Node`:
+The editor never reads the window: the host lays its `Node` out. A fixed-size pane (e.g. a split layout) just sets explicit sizes:
 
 ```rust
 commands.spawn((
@@ -61,6 +64,8 @@ commands.spawn((
     Node { width: Val::Px(800.0), height: Val::Px(600.0), ..default() },
 ));
 ```
+
+The editor asks for an I-beam with a required `EntityCursor` (an arrow over the gutter, a hand over a Ctrl/Cmd-held link). Bevy shows it when the app adds `bevy::picking::cursor::CursorIconPlugin`, which `DefaultPlugins` leaves out; Feathers adds it.
 
 ## Composition
 

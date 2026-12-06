@@ -1,6 +1,7 @@
 //! Catch-all editor toggles — Monaco `readOnly`, `contextmenu`, `links`,
-//! `dragAndDrop`, `mouseStyle`, `accessibilitySupport`, `tabFocusMode`,
-//! `automaticLayout`.
+//! `dragAndDrop`, `mouseStyle`, `accessibilitySupport` and `tabFocusMode`.
+//! Monaco's `automaticLayout` has no equivalent: the host lays the editor's
+//! `Node` out.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -15,9 +16,6 @@ pub struct Misc {
     pub mouse_style: MouseStyle,
     pub accessibility_support: AccessibilitySupport,
     pub tab_focus_mode: bool,
-    /// Mirrors Monaco `automaticLayout`. The equivalent in bevscode is the
-    /// `AutoResizeViewport` Component; this field is surface-only.
-    pub automatic_layout: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
@@ -48,7 +46,6 @@ impl Default for Misc {
             mouse_style: MouseStyle::Text,
             accessibility_support: AccessibilitySupport::Auto,
             tab_focus_mode: false,
-            automatic_layout: false,
         }
     }
 }

@@ -43,6 +43,7 @@ fn main() {
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+        .add_plugins(bevy::picking::cursor::CursorIconPlugin)
         .add_plugins((
             bevscode::deps::tempera::TemperaPlugins,
             bevscode::deps::bevy_resvg::plugin::SvgPlugin,

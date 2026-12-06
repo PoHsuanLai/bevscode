@@ -156,6 +156,30 @@ App::new()
   app or test that drives `app.update()` itself should call
   `app.finish(); app.cleanup();` first to get them.
 
+### The editor never reads the window
+
+The editor is a UI node the host lays out. Nothing in bevscode queries the
+`PrimaryWindow` any more.
+
+- `AutoResizeViewport` is removed, along with the system that sized marked
+  editors to 100vw × 100vh and `Misc::automatic_layout`, which inserted it. Give
+  the editor a size like any other node:
+  `(CodeEditor, Node { width: percent(100), height: percent(100), ..default() })`.
+- The cursor icon is a required `EntityCursor` on the editor. It is an I-beam,
+  an arrow over the gutter, a hand over a link while Ctrl/Cmd is held, and
+  otherwise `Misc::mouse_style`. Bevy copies the hovered entity's
+  `EntityCursor` to the window when the app adds
+  `bevy::picking::cursor::CursorIconPlugin`. `DefaultPlugins` leaves that
+  plugin out and Feathers adds it. Before, the editor set the primary window's
+  cursor from whichever editor had focus, even when the pointer was elsewhere.
+  That fought Feathers' cursor handling.
+- The gutter separator is a `Separator` UI child of each editor at the
+  gutter's right edge, coloured `EditorTheme::separator`. Before, a single
+  world-space `Sprite` was spawned at `Startup` and followed only the first
+  editor. Editors spawned later had none, and it ignored the editor's layout.
+- `ScrollConfig::scroll_beyond_last_line` is no longer forced to `false` when an
+  editor is spawned.
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`

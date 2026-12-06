@@ -731,7 +731,7 @@ plus wasm32 clippy for touched crates. CHANGELOG migration note for every behavi
 
 **Phase 4 — editor behaviour (still one crate, tempera still present)**
 11. Plugin hygiene (D2), `finish()` asserts; editor embedding harness. *(done: `crates/bevscode/tests/embedding.rs`; tempera and `bevy_resvg` are re-exported from `bevscode::deps` until PR 16 removes them.)*
-12. Window decoupling: `AutoResizeViewport`, `EntityCursor` (B9), separator node (B10), scroll override, docs.
+12. Window decoupling: `AutoResizeViewport`, `EntityCursor` (B9), separator node (B10), scroll override, docs. *(done. The editor keeps its own `EntityCursor` in step with gutter and link hover and with `Misc::mouse_style` (`sync_entity_cursor`), and writes no window. Deleting `mouse_style` waits for the §4.1 settings cut.)*
 13. Input (D9, D22): `CodeEdit` queue, delete `EditorAction`/leafwing; B11, B12; drop our `TabIndex` require (upstream has it, with a11y).
 14. Entity-targeted messages → `EntityEvent`s; policy out (B13, B14, completion providers, rename apply, `spawn_language_service`).
 15. ECS idioms (§6 Editor 10).

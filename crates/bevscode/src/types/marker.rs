@@ -54,6 +54,10 @@ use bevy::prelude::*;
     crate::plugin::LineDecorationRects,
     crate::types::gutter::HoveredGutterLine,
     crate::types::gutter::HoveredInGutter,
-    bevy::input_focus::tab_navigation::TabIndex
+    bevy::input_focus::tab_navigation::TabIndex,
+    // The host's `CursorIconPlugin` (or Feathers) shows it while hovered;
+    // `sync_entity_cursor` swaps it over the gutter and links.
+    bevy::picking::cursor::EntityCursor =
+        bevy::picking::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Text)
 )]
 pub struct CodeEditor;

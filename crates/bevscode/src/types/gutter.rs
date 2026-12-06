@@ -10,7 +10,7 @@ use bevy::prelude::*;
 pub struct HoveredGutterLine(pub Option<usize>);
 
 /// `true` when the pointer is over the gutter strip (line numbers,
-/// chevrons), not the text area. Drives `sync_cursor_icon` so the OS
+/// chevrons), not the text area. Drives `sync_entity_cursor` so the
 /// arrow shows over the gutter and the I-beam over text — matching
 /// VSCode / Sublime behavior.
 #[derive(Component, Default, Clone, Copy, Reflect)]
@@ -41,6 +41,8 @@ pub struct GutterTextView {
     pub editor: Entity,
 }
 
+/// The 1 px line between the gutter and the text: a UI child of its editor,
+/// kept at the gutter's right edge. `EditorUi::show_separator` toggles it.
 #[derive(Component, Default, Reflect)]
 #[reflect(Component, Default)]
 pub struct Separator;

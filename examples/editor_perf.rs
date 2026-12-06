@@ -5,7 +5,6 @@
 
 use bevscode::prelude::*;
 use bevy::prelude::*;
-use bevy::window::{CursorIcon, SystemCursorIcon};
 
 #[cfg(feature = "profile")]
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -32,6 +31,7 @@ fn main() {
     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+    .add_plugins(bevy::picking::cursor::CursorIconPlugin)
     .add_plugins((
         bevscode::deps::tempera::TemperaPlugins,
         bevscode::deps::bevy_resvg::plugin::SvgPlugin,
@@ -39,8 +39,7 @@ fn main() {
     .add_plugins(lsp_prerequisites)
     .add_plugins(CodeEditorPlugins)
     .add_systems(Startup, (setup_camera, spawn_editor))
-    .add_systems(PostStartup, setup_editor)
-    .add_systems(Update, update_cursor_icon);
+    .add_systems(PostStartup, setup_editor);
 
     #[cfg(feature = "profile")]
     app.add_plugins(FrameTimeDiagnosticsPlugin::default())
@@ -51,7 +50,15 @@ fn main() {
 }
 
 fn spawn_editor(mut commands: Commands) {
-    commands.spawn((CodeEditor, AutoResizeViewport, Name::new("CodeEditor")));
+    commands.spawn((
+        CodeEditor,
+        Node {
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        Name::new("CodeEditor"),
+    ));
 }
 
 fn setup_camera(mut commands: Commands) {
@@ -109,36 +116,6 @@ fn setup_editor(
         bevy_tree_sitter::arborium::lang_c::language().into(),
         bevy_tree_sitter::arborium::lang_c::HIGHLIGHTS_QUERY,
     ));
-}
-
-fn update_cursor_icon(
-    editor_query: Query<(Entity, &ComputedNode), With<CodeEditor>>,
-    input_focus: Res<bevy::input_focus::InputFocus>,
-    mut commands: Commands,
-    windows: Query<(Entity, &Window), With<Window>>,
-) {
-    let Ok((editor_entity, computed)) = editor_query.single() else {
-        return;
-    };
-
-    if let Ok((window_entity, window)) = windows.single() {
-        let Some(cursor_pos) = window.cursor_position() else {
-            return;
-        };
-
-        let cursor_x = cursor_pos.x - window.width() / 2.0;
-        let viewport_width = computed.size().x * computed.inverse_scale_factor();
-        let code_area_right = viewport_width / 2.0 - 20.0;
-
-        let over_code = cursor_x < code_area_right;
-        let is_focused = input_focus.get() == Some(editor_entity);
-        let icon = if is_focused && over_code {
-            CursorIcon::System(SystemCursorIcon::Text)
-        } else {
-            CursorIcon::System(SystemCursorIcon::Default)
-        };
-        commands.entity(window_entity).insert(icon);
-    }
 }
 
 #[cfg(feature = "profile")]
