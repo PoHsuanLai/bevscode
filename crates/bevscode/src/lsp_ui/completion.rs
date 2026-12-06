@@ -1,396 +1,471 @@
-//! Completion popup state, fuzzy filtering, word completion fallback, and resolve state.
+//! The language server as a completion provider: it answers the editor's
+//! [`CompletionMenu`] with `textDocument/completion`, and fills in the
+//! selected entry with `completionItem/resolve`.
 
-use crate::settings::WordsCompletionMode;
 use bevy::prelude::*;
-use bevy_lsp::{CharOffset, LspRequestId};
-use lsp_types::*;
-use std::collections::{HashMap, VecDeque};
+use bevy_instanced_text_editor::{RopeBuffer, SelectionState};
+use bevy_lsp::{
+    lsp_position_to_rope_char, LspCompletionItemResolveResponse, LspCompletionResponse,
+    LspDocument, LspDocumentOf, LspOutbound, LspRequest, LspRequestId, LspServerCapabilities,
+    PositionEncoding,
+};
+use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, InsertTextFormat};
 
-pub const COMPLETION_MAX_VISIBLE_DEFAULT: usize = 10;
+use crate::completion::{
+    CompletionAccepted, CompletionEdit, CompletionEntry, CompletionFilter, CompletionKind,
+    CompletionMenu, CompletionSource, SnippetStop,
+};
+use crate::text_view::InstancedText;
+use crate::types::CodeEditor;
 
-/// Maximum number of remembered recently-accepted labels.
-pub const RECENT_LABELS_CAP: usize = 32;
+use super::state::{CompletionLifecycle, LspDidChangeBatcher};
+use super::workspace_edit::{text_edits_to_ranges, WorkspaceEdits};
 
-/// Prefix length used to key `LspCompletionPopup::recent_by_prefix`.
-pub const RECENT_PREFIX_LEN: usize = 3;
-
-#[derive(Clone, Debug)]
-pub struct WordCompletionItem {
-    pub word: String,
+/// The server's items behind an editor's [`CompletionMenu`] entries (an
+/// entry's [`key`](CompletionEntry::key) indexes them), and the requests in
+/// flight for them.
+#[derive(Component, Default, Debug)]
+pub struct LspCompletionItems {
+    items: Vec<CompletionItem>,
+    resolved: Vec<bool>,
+    /// The menu's [`CompletionMenu::requests`] last answered with a request.
+    requested: u64,
+    /// The `completionItem/resolve` for the selected entry.
+    resolving: Option<(usize, LspRequestId)>,
+    /// A resolve for an accepted entry whose `additionalTextEdits` may come
+    /// late.
+    late_edits: Option<(usize, LspRequestId)>,
 }
 
-/// Semantic kind of a completion item, independent of host icon font/glyph styling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CompletionKind {
-    Function,
-    Variable,
-    StructOrClass,
-    Interface,
-    Module,
-    Property,
-    Constant,
-    Enum,
-    EnumMember,
-    Keyword,
-    Snippet,
-    TypeParameter,
-    Word,
-    Other,
+impl LspCompletionItems {
+    /// The server's item behind entry `key`, resolved if it has been.
+    pub fn item(&self, key: usize) -> Option<&CompletionItem> {
+        self.items.get(key)
+    }
+
+    /// Forget a failed `completionItem/resolve`.
+    pub(crate) fn fail_resolve(&mut self, id: LspRequestId) {
+        if self.resolving.is_some_and(|(_, r)| r == id) {
+            self.resolving = None;
+        }
+        if self.late_edits.is_some_and(|(_, r)| r == id) {
+            self.late_edits = None;
+        }
+    }
+
+    fn wants_request(&self, menu: &CompletionMenu) -> bool {
+        menu.is_open() && menu.requests() != self.requested
+    }
 }
 
-impl CompletionKind {
-    pub fn from_lsp(kind: Option<CompletionItemKind>) -> Self {
-        match kind {
-            Some(CompletionItemKind::FUNCTION) | Some(CompletionItemKind::METHOD) => Self::Function,
-            Some(CompletionItemKind::VARIABLE) => Self::Variable,
-            Some(CompletionItemKind::CLASS) | Some(CompletionItemKind::STRUCT) => {
-                Self::StructOrClass
+pub(crate) fn kind_from_lsp(kind: Option<CompletionItemKind>) -> CompletionKind {
+    match kind {
+        Some(CompletionItemKind::FUNCTION | CompletionItemKind::METHOD) => CompletionKind::Function,
+        Some(CompletionItemKind::VARIABLE) => CompletionKind::Variable,
+        Some(CompletionItemKind::CLASS | CompletionItemKind::STRUCT) => {
+            CompletionKind::StructOrClass
+        }
+        Some(CompletionItemKind::INTERFACE) => CompletionKind::Interface,
+        Some(CompletionItemKind::MODULE) => CompletionKind::Module,
+        Some(CompletionItemKind::PROPERTY | CompletionItemKind::FIELD) => CompletionKind::Property,
+        Some(CompletionItemKind::CONSTANT) => CompletionKind::Constant,
+        Some(CompletionItemKind::ENUM) => CompletionKind::Enum,
+        Some(CompletionItemKind::ENUM_MEMBER) => CompletionKind::EnumMember,
+        Some(CompletionItemKind::KEYWORD) => CompletionKind::Keyword,
+        Some(CompletionItemKind::SNIPPET) => CompletionKind::Snippet,
+        Some(CompletionItemKind::TYPE_PARAMETER) => CompletionKind::TypeParameter,
+        _ => CompletionKind::Other,
+    }
+}
+
+fn documentation_text(doc: &lsp_types::Documentation) -> Option<String> {
+    let text = match doc {
+        lsp_types::Documentation::String(s) => s.clone(),
+        lsp_types::Documentation::MarkupContent(m) => m.value.clone(),
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+fn single_chars(strings: &[String]) -> Vec<char> {
+    strings
+        .iter()
+        .filter_map(|s| {
+            let mut chars = s.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => Some(c),
+                _ => None,
             }
-            Some(CompletionItemKind::INTERFACE) => Self::Interface,
-            Some(CompletionItemKind::MODULE) => Self::Module,
-            Some(CompletionItemKind::PROPERTY) | Some(CompletionItemKind::FIELD) => Self::Property,
-            Some(CompletionItemKind::CONSTANT) => Self::Constant,
-            Some(CompletionItemKind::ENUM) => Self::Enum,
-            Some(CompletionItemKind::ENUM_MEMBER) => Self::EnumMember,
-            Some(CompletionItemKind::KEYWORD) => Self::Keyword,
-            Some(CompletionItemKind::SNIPPET) => Self::Snippet,
-            Some(CompletionItemKind::TYPE_PARAMETER) => Self::TypeParameter,
-            _ => Self::Other,
-        }
-    }
-
-    pub const fn icon(self) -> &'static str {
-        match self {
-            Self::Function => "ƒ",
-            Self::Variable => "𝑥",
-            Self::StructOrClass => "○",
-            Self::Interface => "◇",
-            Self::Module => "□",
-            Self::Property => "▪",
-            Self::Constant => "𝐶",
-            Self::Enum => "∈",
-            Self::EnumMember => "∋",
-            Self::Keyword => "⌘",
-            Self::Snippet => "✂",
-            Self::TypeParameter => "𝑇",
-            Self::Word => "𝑤",
-            Self::Other => "•",
-        }
-    }
+        })
+        .collect()
 }
 
-#[derive(Clone, Debug)]
-pub enum UnifiedCompletionItem {
-    Lsp(Box<CompletionItem>),
-    Word(WordCompletionItem),
+/// Where an entry is converted: the text, its encoding, the word being
+/// completed and the server's default commit characters.
+struct EntryContext<'a> {
+    rope: &'a ropey::Rope,
+    encoding: PositionEncoding,
+    word: std::ops::Range<usize>,
+    commit_characters: &'a [char],
 }
 
-impl UnifiedCompletionItem {
-    pub fn label(&self) -> &str {
-        match self {
-            UnifiedCompletionItem::Lsp(item) => &item.label,
-            UnifiedCompletionItem::Word(item) => &item.word,
-        }
+impl EntryContext<'_> {
+    fn range(&self, range: lsp_types::Range) -> std::ops::Range<usize> {
+        let start = lsp_position_to_rope_char(self.rope, range.start, self.encoding).get();
+        let end = lsp_position_to_rope_char(self.rope, range.end, self.encoding).get();
+        start..end.max(start)
     }
 
-    pub fn detail(&self) -> Option<&str> {
-        match self {
-            UnifiedCompletionItem::Lsp(item) => item.detail.as_deref(),
-            UnifiedCompletionItem::Word(_) => Some("word"),
-        }
-    }
-
-    pub fn insert_text(&self) -> &str {
-        match self {
-            UnifiedCompletionItem::Lsp(item) => item.insert_text.as_deref().unwrap_or(&item.label),
-            UnifiedCompletionItem::Word(item) => &item.word,
-        }
-    }
-
-    pub fn is_word(&self) -> bool {
-        matches!(self, UnifiedCompletionItem::Word(_))
-    }
-
-    pub fn kind(&self) -> CompletionKind {
-        match self {
-            UnifiedCompletionItem::Lsp(item) => CompletionKind::from_lsp(item.kind),
-            UnifiedCompletionItem::Word(_) => CompletionKind::Word,
-        }
-    }
-
-    pub fn kind_icon(&self) -> &'static str {
-        self.kind().icon()
-    }
-}
-
-/// In-flight state of a `completionItem/resolve` request.
-#[derive(Default, Debug, Clone, PartialEq, Eq)]
-pub enum CompletionResolveState {
-    #[default]
-    Idle,
-    InFlight {
-        label: String,
-        request_id: LspRequestId,
-    },
-}
-
-#[derive(Component, Default)]
-pub struct LspCompletionPopup {
-    pub visible: bool,
-    pub items: Vec<CompletionItem>,
-    pub word_items: Vec<WordCompletionItem>,
-    pub selected_index: usize,
-    pub scroll_offset: usize,
-    pub start_char_index: usize,
-    pub filter: String,
-    pub is_incomplete: bool,
-    /// Initial filter at the time the menu was opened.
-    pub initial_query: String,
-    /// Mirror of `LspConfig::completion::words_mode`.
-    pub words_mode: WordsCompletionMode,
-    /// Cache of `completionItem/resolve` results, keyed by item label.
-    pub resolved: HashMap<String, CompletionItem>,
-    /// Active `completionItem/resolve` request state.
-    pub resolve_state: CompletionResolveState,
-    /// Most-recently-accepted completion labels, newest at the front.
-    pub recent_labels: VecDeque<String>,
-    /// Last-accepted label per `RECENT_PREFIX_LEN`-char prefix.
-    pub recent_by_prefix: HashMap<String, String>,
-}
-
-impl LspCompletionPopup {
-    /// Hide the popup and clear active query/selection/resolve caches while preserving
-    /// acceptance history (`recent_labels`, `recent_by_prefix`).
-    pub fn dismiss(&mut self) {
-        self.visible = false;
-        self.filter.clear();
-        self.initial_query.clear();
-        self.selected_index = 0;
-        self.scroll_offset = 0;
-        self.is_incomplete = false;
-        self.invalidate_resolves();
-    }
-
-    /// Clear popup state including fetched `items` and `word_items`.
-    pub fn reset(&mut self) {
-        self.items.clear();
-        self.word_items.clear();
-        self.dismiss();
-    }
-
-    pub fn invalidate_resolves(&mut self) {
-        self.resolve_state = CompletionResolveState::Idle;
-        self.resolved.clear();
-    }
-
-    pub fn ensure_selected_visible(&mut self) {
-        self.ensure_selected_visible_with_max(COMPLETION_MAX_VISIBLE_DEFAULT);
-    }
-
-    pub fn ensure_selected_visible_with_max(&mut self, max_visible: usize) {
-        let filtered_count = self.filtered_items().len();
-        self.clamp_scroll_for_count(filtered_count, max_visible);
-    }
-
-    pub fn clamp_scroll_for_count(&mut self, filtered_count: usize, max_visible: usize) {
-        if filtered_count == 0 {
-            self.scroll_offset = 0;
-            return;
-        }
-
-        self.selected_index = self.selected_index.min(filtered_count.saturating_sub(1));
-
-        if self.selected_index < self.scroll_offset {
-            self.scroll_offset = self.selected_index;
-        } else if self.selected_index >= self.scroll_offset + max_visible {
-            self.scroll_offset = self.selected_index - max_visible + 1;
-        }
-
-        let max_scroll = filtered_count.saturating_sub(max_visible);
-        self.scroll_offset = self.scroll_offset.min(max_scroll);
-    }
-
-    pub fn filtered_items(&self) -> Vec<UnifiedCompletionItem> {
-        use fuzzy_matcher::skim::SkimMatcherV2;
-        use fuzzy_matcher::FuzzyMatcher;
-        use std::collections::HashSet;
-
-        let matcher = SkimMatcherV2::default();
-
-        let mut lsp_scored: Vec<(UnifiedCompletionItem, i64)> = if self.filter.is_empty() {
-            self.items
-                .iter()
-                .map(|item| (UnifiedCompletionItem::Lsp(Box::new(item.clone())), 0))
-                .collect()
-        } else {
-            self.items
-                .iter()
-                .filter_map(|item| {
-                    let score = matcher.fuzzy_match(&item.label, &self.filter).or_else(|| {
-                        item.filter_text
-                            .as_ref()
-                            .and_then(|f| matcher.fuzzy_match(f, &self.filter))
-                    });
-                    score.map(|s| (UnifiedCompletionItem::Lsp(Box::new(item.clone())), s))
+    fn entry(&self, key: usize, item: &CompletionItem) -> CompletionEntry {
+        // `insert` rather than `replace`: the text after the caret stays.
+        let (range, text) = match &item.text_edit {
+            Some(CompletionTextEdit::Edit(edit)) => (self.range(edit.range), edit.new_text.clone()),
+            Some(CompletionTextEdit::InsertAndReplace(edit)) => {
+                (self.range(edit.insert), edit.new_text.clone())
+            }
+            None => (
+                self.word.clone(),
+                item.insert_text
+                    .clone()
+                    .unwrap_or_else(|| item.label.clone()),
+            ),
+        };
+        let (text, stops) = if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
+            let parsed = super::snippet::parse(&text);
+            let stops = parsed
+                .tabstops
+                .into_iter()
+                .map(|t| SnippetStop {
+                    id: t.id,
+                    range: t.start..t.end,
                 })
-                .collect()
+                .collect();
+            (parsed.text, stops)
+        } else {
+            (text, Vec::new())
         };
-
-        lsp_scored.sort_by_key(|b| std::cmp::Reverse(b.1));
-
-        let include_words = match self.words_mode {
-            WordsCompletionMode::Disabled => false,
-            WordsCompletionMode::Always => true,
-            WordsCompletionMode::Fallback => self.items.is_empty() || self.is_incomplete,
-        };
-
-        let lsp_labels: HashSet<&str> = self.items.iter().map(|i| i.label.as_str()).collect();
-
-        let mut word_scored: Vec<(UnifiedCompletionItem, i64)> =
-            if !include_words || self.filter.is_empty() {
-                Vec::new()
-            } else {
-                self.word_items
-                    .iter()
-                    .filter(|item| !lsp_labels.contains(item.word.as_str()))
-                    .filter_map(|item| {
-                        matcher
-                            .fuzzy_match(&item.word, &self.filter)
-                            .map(|s| (UnifiedCompletionItem::Word(item.clone()), s))
-                    })
-                    .collect()
-            };
-
-        word_scored.sort_by_key(|b| std::cmp::Reverse(b.1));
-
-        let mut result: Vec<UnifiedCompletionItem> =
-            lsp_scored.into_iter().map(|(item, _)| item).collect();
-        result.extend(word_scored.into_iter().map(|(item, _)| item));
-
-        result
-    }
-
-    /// Update word completions by streaming rope chunks without allocating
-    /// a copy of the whole buffer.
-    pub fn update_word_completions(&mut self, rope: &ropey::Rope, cursor_pos: CharOffset) {
-        use std::collections::HashSet;
-
-        if self.words_mode == WordsCompletionMode::Disabled {
-            self.word_items.clear();
-            return;
-        }
-
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut words: Vec<WordCompletionItem> = Vec::new();
-        let cursor_word = get_word_at_position(rope, cursor_pos.get());
-        let mut current = String::new();
-
-        let mut flush_word = |current: &mut String| {
-            if current.len() >= 2
-                && cursor_word.as_deref() != Some(current.as_str())
-                && seen.insert(current.clone())
-            {
-                words.push(WordCompletionItem {
-                    word: current.clone(),
-                });
-            }
-            current.clear();
-        };
-
-        for chunk in rope.chunks() {
-            for c in chunk.chars() {
-                if c.is_alphanumeric() || c == '_' {
-                    current.push(c);
-                } else if !current.is_empty() {
-                    flush_word(&mut current);
-                }
-            }
-        }
-        if !current.is_empty() {
-            flush_word(&mut current);
-        }
-
-        self.word_items = words;
-    }
-
-    /// Record the acceptance of `label` against the typed prefix `query`.
-    pub fn remember_acceptance(&mut self, label: &str, query: &str) {
-        self.recent_labels.retain(|l| l != label);
-        self.recent_labels.push_front(label.to_string());
-        while self.recent_labels.len() > RECENT_LABELS_CAP {
-            self.recent_labels.pop_back();
-        }
-        let prefix_key: String = query.chars().take(RECENT_PREFIX_LEN).collect();
-        if !prefix_key.is_empty() {
-            self.recent_by_prefix.insert(prefix_key, label.to_string());
+        CompletionEntry {
+            label: item.label.clone(),
+            detail: item.detail.clone(),
+            documentation: item.documentation.as_ref().and_then(documentation_text),
+            kind: kind_from_lsp(item.kind),
+            filter_text: item.filter_text.clone(),
+            sort_text: item.sort_text.clone(),
+            preselect: item.preselect.unwrap_or(false),
+            edit: CompletionEdit { range, text, stops },
+            additional_edits: self.additional_edits(item),
+            commit_characters: item
+                .commit_characters
+                .as_deref()
+                .map_or_else(|| self.commit_characters.to_vec(), single_chars),
+            source: CompletionSource::Service,
+            fallback: false,
+            key,
         }
     }
 
-    /// Return the index in `filtered` of the item to preselect under `mode`.
-    pub fn preselect_index(
-        &self,
-        filtered: &[UnifiedCompletionItem],
-        mode: crate::settings::SuggestSelection,
-    ) -> Option<usize> {
-        use crate::settings::SuggestSelection;
-        match mode {
-            SuggestSelection::First => None,
-            SuggestSelection::RecentlyUsed => self.recent_match(filtered),
-            SuggestSelection::RecentlyUsedByPrefix => {
-                let prefix_key: String = self.filter.chars().take(RECENT_PREFIX_LEN).collect();
-                if !prefix_key.is_empty() {
-                    if let Some(label) = self.recent_by_prefix.get(&prefix_key) {
-                        if let Some(idx) = filtered.iter().position(|it| it.label() == label) {
-                            return Some(idx);
-                        }
-                    }
-                }
-                self.recent_match(filtered)
-            }
-        }
-    }
-
-    fn recent_match(&self, filtered: &[UnifiedCompletionItem]) -> Option<usize> {
-        for label in &self.recent_labels {
-            if let Some(idx) = filtered.iter().position(|it| it.label() == label) {
-                return Some(idx);
-            }
-        }
-        None
+    fn additional_edits(&self, item: &CompletionItem) -> Vec<(std::ops::Range<usize>, String)> {
+        item.additional_text_edits
+            .as_deref()
+            .and_then(|edits| text_edits_to_ranges(self.rope, self.encoding, edits))
+            .unwrap_or_default()
     }
 }
 
-fn get_word_at_position(rope: &ropey::Rope, char_pos: usize) -> Option<String> {
-    if char_pos == 0 || char_pos > rope.len_chars() {
-        return None;
+type FlushQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static CompletionMenu,
+        &'static LspCompletionItems,
+        &'static mut LspDocument,
+        &'static InstancedText<RopeBuffer>,
+        &'static mut LspDidChangeBatcher,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Before asking for completions, hand the edits still in the change
+/// debounce to the document, so the server sees the word being completed.
+pub fn flush_changes_before_completion(mut editors: FlushQuery) {
+    for (menu, items, mut document, buffer, mut batcher) in &mut editors {
+        if items.wants_request(menu) && !batcher.is_clean() {
+            batcher.flush_into(&mut document, || buffer.rope().to_string());
+        }
     }
+}
 
-    let line_idx = rope.char_to_line(char_pos);
-    let line = rope.line(line_idx);
-    let line_start_char = rope.line_to_char(line_idx);
-    let pos_in_line = char_pos - line_start_char;
+type RequestQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static CompletionMenu,
+        &'static mut LspCompletionItems,
+        &'static mut CompletionLifecycle,
+        Option<&'static LspDocument>,
+        Option<&'static LspDocumentOf>,
+        Option<&'static LspServerCapabilities>,
+        &'static InstancedText<RopeBuffer>,
+        &'static SelectionState,
+    ),
+    With<CodeEditor>,
+>;
 
-    let line_text: String = line.chars().collect();
-
-    let byte_pos_in_line = line_text
-        .char_indices()
-        .nth(pos_in_line)
-        .map(|(i, _)| i)
-        .unwrap_or(line_text.len());
-
-    let start = line_text[..byte_pos_in_line]
-        .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-        .map(|i| i + 1)
-        .unwrap_or(0);
-
-    let end = line_text[byte_pos_in_line..]
-        .find(|c: char| !c.is_alphanumeric() && c != '_')
-        .map(|i| byte_pos_in_line + i)
-        .unwrap_or(line_text.len());
-
-    if start < end {
-        Some(line_text[start..end].to_string())
-    } else {
-        None
+/// Send `textDocument/completion` for each menu that wants entries. Runs
+/// after the document's changes are queued, so the request follows them.
+pub fn send_completion_requests(
+    mut editors: RequestQuery,
+    mut lsp_requests: MessageWriter<LspRequest>,
+) {
+    for (entity, menu, mut items, mut lifecycle, document, document_of, caps, buffer, selection) in
+        &mut editors
+    {
+        if !items.wants_request(menu) {
+            continue;
+        }
+        items.requested = menu.requests();
+        let (Some(document), Some(caps)) = (document, caps) else {
+            continue;
+        };
+        if !caps.supports_completion() {
+            continue;
+        }
+        let caret = selection.selections.primary().head_offset();
+        lsp_requests.write(LspRequest::routed(
+            entity,
+            document_of,
+            LspOutbound::Completion {
+                uri: document.uri.clone(),
+                position: bevy_lsp::rope_char_to_lsp_position(
+                    buffer.rope(),
+                    bevy_lsp::CharOffset(caret.0),
+                    caps.position_encoding(),
+                ),
+                id: lifecycle.new_request(),
+            },
+        ));
     }
+}
+
+type ResponseQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut CompletionMenu,
+        &'static mut LspCompletionItems,
+        &'static mut CompletionLifecycle,
+        &'static InstancedText<RopeBuffer>,
+        &'static SelectionState,
+        Option<&'static LspServerCapabilities>,
+        Option<&'static CompletionFilter>,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Fill the menu with the server's answer to its latest request.
+pub fn on_lsp_completion(trigger: On<LspCompletionResponse>, mut editors: ResponseQuery) {
+    let ev = trigger.event();
+    let Ok((mut menu, mut items, mut lifecycle, buffer, selection, caps, filter)) =
+        editors.get_mut(ev.entity)
+    else {
+        return;
+    };
+    trace!(
+        "[LSP] Completion(id={}): {} items, incomplete={}",
+        ev.id,
+        ev.items.len(),
+        ev.is_incomplete
+    );
+    // Only the latest: an older answer is for a word since retyped or a
+    // menu since closed.
+    if lifecycle.latest_request != Some(ev.id) || !lifecycle.accept_response(ev.id) {
+        return;
+    }
+    if !menu.sync(buffer) {
+        return;
+    }
+    let caret = selection.selections.primary().head_offset().0;
+    let commit_characters = caps
+        .map(|c| single_chars(c.completion_commit_characters()))
+        .unwrap_or_default();
+    let context = EntryContext {
+        rope: buffer.rope(),
+        encoding: caps.map_or(PositionEncoding::Utf16, |c| c.position_encoding()),
+        word: menu.anchor()..caret.max(menu.anchor()),
+        commit_characters: &commit_characters,
+    };
+    let entries = ev
+        .items
+        .iter()
+        .enumerate()
+        .map(|(key, item)| context.entry(key, item))
+        .collect();
+    items.items = ev.items.clone();
+    items.resolved = vec![false; ev.items.len()];
+    items.resolving = None;
+    menu.set_entries(CompletionSource::Service, entries, ev.is_incomplete, filter);
+}
+
+type ResolveQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static CompletionMenu,
+        &'static mut LspCompletionItems,
+        Option<&'static LspServerCapabilities>,
+        Option<&'static LspDocumentOf>,
+    ),
+    (With<CodeEditor>, Changed<CompletionMenu>),
+>;
+
+/// Resolve the selected entry, once per item.
+pub fn resolve_selected_completion(
+    mut editors: ResolveQuery,
+    mut lsp_requests: MessageWriter<LspRequest>,
+) {
+    for (entity, menu, mut items, caps, document_of) in &mut editors {
+        if !menu.is_shown() || !caps.is_some_and(LspServerCapabilities::supports_completion_resolve)
+        {
+            continue;
+        }
+        let Some(key) = menu
+            .active_entry()
+            .filter(|e| e.source == CompletionSource::Service)
+            .map(|e| e.key)
+        else {
+            continue;
+        };
+        let Some(item) = items.items.get(key) else {
+            continue;
+        };
+        if items.resolved[key] || items.resolving.is_some_and(|(k, _)| k == key) {
+            continue;
+        }
+        let id = LspRequestId::next();
+        let item = Box::new(item.clone());
+        items.resolving = Some((key, id));
+        lsp_requests.write(LspRequest::routed(
+            entity,
+            document_of,
+            LspOutbound::ResolveCompletionItem { item, id },
+        ));
+    }
+}
+
+type ResolvedQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut CompletionMenu,
+        &'static mut LspCompletionItems,
+        &'static InstancedText<RopeBuffer>,
+        Option<&'static LspServerCapabilities>,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Fill the resolved entry in, and apply the `additionalTextEdits` of an
+/// entry accepted before they came.
+pub fn on_lsp_resolved_completion(
+    trigger: On<LspCompletionItemResolveResponse>,
+    mut editors: ResolvedQuery,
+    mut edits: WorkspaceEdits,
+) {
+    let ev = trigger.event();
+    let Ok((mut menu, mut items, buffer, caps)) = editors.get_mut(ev.entity) else {
+        return;
+    };
+    trace!(
+        "[LSP] CompletionItemResolve(id={}, label={})",
+        ev.id,
+        ev.item.label
+    );
+    if let Some((key, _)) = items.late_edits.filter(|&(_, id)| id == ev.id) {
+        items.late_edits = None;
+        if let Some(late) = ev.item.additional_text_edits.as_deref() {
+            if let Err(error) = edits.apply_text_edits(ev.entity, late) {
+                warn!("[LSP] completion item {key}: additional edits not applied: {error}");
+            }
+        }
+    }
+    let Some((key, _)) = items.resolving.filter(|&(_, id)| id == ev.id) else {
+        return;
+    };
+    items.resolving = None;
+    items.resolved[key] = true;
+    items.items[key] = (*ev.item).clone();
+    if !menu.sync(buffer) {
+        return;
+    }
+    let context = EntryContext {
+        rope: buffer.rope(),
+        encoding: caps.map_or(PositionEncoding::Utf16, |c| c.position_encoding()),
+        word: 0..0,
+        commit_characters: &[],
+    };
+    let item = &items.items[key];
+    if let Some(entry) = menu
+        .entries_mut()
+        .iter_mut()
+        .find(|e| e.source == CompletionSource::Service && e.key == key)
+    {
+        if let Some(doc) = item.documentation.as_ref().and_then(documentation_text) {
+            entry.documentation = Some(doc);
+        }
+        if item.detail.is_some() {
+            entry.detail.clone_from(&item.detail);
+        }
+        if item.additional_text_edits.is_some() {
+            entry.additional_edits = context.additional_edits(item);
+        }
+    }
+}
+
+type AcceptedQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut LspCompletionItems,
+        Option<&'static LspServerCapabilities>,
+        Option<&'static LspDocumentOf>,
+    ),
+    With<CodeEditor>,
+>;
+
+/// A server entry was accepted before it was resolved: resolve it now, in
+/// case the server sends its `additionalTextEdits` (an import) only then.
+pub fn on_completion_accepted(
+    trigger: On<CompletionAccepted>,
+    mut editors: AcceptedQuery,
+    mut lsp_requests: MessageWriter<LspRequest>,
+) {
+    let ev = *trigger.event();
+    if ev.source != CompletionSource::Service {
+        return;
+    }
+    let Ok((mut items, caps, document_of)) = editors.get_mut(ev.entity) else {
+        return;
+    };
+    if !caps.is_some_and(LspServerCapabilities::supports_completion_resolve) {
+        return;
+    }
+    let Some(item) = items.items.get(ev.key) else {
+        return;
+    };
+    if items.resolved[ev.key] || item.additional_text_edits.is_some() {
+        return;
+    }
+    if let Some((key, id)) = items.resolving.filter(|&(k, _)| k == ev.key) {
+        items.late_edits = Some((key, id));
+        return;
+    }
+    let id = LspRequestId::next();
+    let item = Box::new(item.clone());
+    items.late_edits = Some((ev.key, id));
+    lsp_requests.write(LspRequest::routed(
+        ev.entity,
+        document_of,
+        LspOutbound::ResolveCompletionItem { item, id },
+    ));
 }

@@ -69,7 +69,6 @@ impl Plugin for LspUiTemperaPlugin {
         );
 
         use crate::lsp_ui::{
-            completion::LspCompletionPopup,
             state::{LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup},
             systems::tick_popup_dismiss,
         };
@@ -77,7 +76,7 @@ impl Plugin for LspUiTemperaPlugin {
             Update,
             (
                 tick_popup_dismiss::<LspHoverPopup>,
-                tick_popup_dismiss::<LspCompletionPopup>,
+                tick_popup_dismiss::<crate::completion::CompletionMenu>,
                 tick_popup_dismiss::<LspSignatureHelpPopup>,
                 tick_popup_dismiss::<LspCodeActionsPopup>,
                 tick_popup_dismiss::<LspRenamePopup>,

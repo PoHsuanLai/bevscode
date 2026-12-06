@@ -335,6 +335,56 @@ editor they came from.
 - Formatting edits are applied all or nothing: one edit past the end of the
   document drops the response instead of skipping that edit.
 
+### Completion end to end
+
+- **One model, any provider.** The new `bevscode::completion` module holds
+  the editor's `CompletionMenu` (open state, the typed query, entries, the
+  visible entries in order, the selection) and `CompletionEntry` (label,
+  detail, documentation, kind, filter and sort text, `preselect`, the edit
+  with its snippet tabstops, additional edits, commit characters). It reads
+  no LSP types. The language server fills it through `lsp_ui`; buffer words
+  through the opt-in `WordCompletion` component (a fallback by default).
+  `LspCompletionPopup`, `UnifiedCompletionItem`, `WordCompletionItem`,
+  `CompletionResolveState` and `COMPLETION_MAX_VISIBLE_DEFAULT` are removed.
+- **One accept path.** Enter, Tab, a commit character and a click on a row
+  all trigger `ApplyCompletion`, which queues one `CodeEdit::Complete`: the
+  server's `textEdit` (or the typed word), its snippet with tabstops, and
+  its `additionalTextEdits`, as one undo step. Before, keys inserted the
+  item's `insertText` verbatim (snippet syntax included), dropped
+  `textEdit` and `additionalTextEdits`, and clicking did nothing.
+  `CompletionAccepted` follows each accept. An entry accepted before it was
+  resolved is resolved then, and an import the server sends only on
+  resolve is applied.
+- **Filtering keeps the server's order.** Entries are sorted by `sortText`
+  and filtered by the typed chars appearing in order in `filterText`,
+  ignoring case (`SubsequenceMatcher`). The new `fuzzy` feature adds
+  `FuzzyMatcher`; set an editor's `CompletionFilter` to use it or any
+  `CompletionMatcher`. The visible list is computed when the query or the
+  entries change, not on every read. `preselect` picks the selection.
+- **Incomplete lists are asked again** as the query grows.
+- **Completion requests follow the change they complete.** The edits still
+  in the `didChange` debounce are sent first; before, the server could
+  complete against text without the character just typed.
+- **Resolve per item.** The selected entry is resolved once per editor and
+  per item (`LspCompletionItems`), not by label through a focus-keyed cache.
+- **Nothing keyed on focus.** Every editor's menu follows its own text and
+  renders its own popup; a menu closes when its editor loses focus.
+- `lsp_ui::client_capabilities()` returns the `initialize` capabilities the
+  editor handles (snippets, commit characters, resolve, markdown,
+  `applyEdit`, `configuration`, `didSave`, …); the examples use it.
+- `LspServerCapabilities::completion_commit_characters` reads
+  `allCommitCharacters`.
+- `CodeEdit::CompleteWord { start, text }` is replaced by
+  `CodeEdit::Complete { at, range, text, additional }`.
+- Removed: `Suggest::selection_mode` and `SuggestSelection` (recently-used
+  re-ranking), `Suggest::word_based_suggestions` and `WordBasedSuggestions`,
+  `CompletionConfig::words_mode` and `WordsCompletionMode` (use
+  `WordCompletion`), `input::actions`, `PendingActionFollowup`.
+- `CompletionItemData` loses `is_word` and `insert_text`;
+  `CompletionKind::icon` moved to the renderer
+  (`lsp_ui_tempera::completion::kind_glyph`), which now draws it.
+- The `fuzzy-matcher` dependency is only in the `fuzzy` feature.
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`

@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 
-use super::completion::{CompletionKind, UnifiedCompletionItem};
+use crate::completion::{CompletionEntry, CompletionKind};
 
 /// Trait implemented by per-popup semantic data components so both sync systems
 /// and renderers can resolve the owning editor entity uniformly.
@@ -23,7 +23,10 @@ pub struct CompletionPopupData {
     pub line: u32,
     /// 0-indexed character column of the cursor (anchor column).
     pub character: u32,
+    /// The menu's visible entries, in order.
     pub items: Vec<CompletionItemData>,
+    /// Position in `items` of the selected entry; clicking row `i` accepts
+    /// with `ApplyCompletion { item_index: i }`.
     pub selected_index: usize,
     /// First visible item index.
     pub scroll_offset: usize,
@@ -45,24 +48,14 @@ pub struct CompletionItemData {
     pub label: String,
     pub detail: Option<String>,
     pub kind: CompletionKind,
-    pub is_word: bool,
-    pub insert_text: String,
 }
 
-impl CompletionItemData {
-    pub const fn kind_icon(&self) -> &'static str {
-        self.kind.icon()
-    }
-}
-
-impl From<&UnifiedCompletionItem> for CompletionItemData {
-    fn from(item: &UnifiedCompletionItem) -> Self {
+impl From<&CompletionEntry> for CompletionItemData {
+    fn from(entry: &CompletionEntry) -> Self {
         Self {
-            label: item.label().to_string(),
-            detail: item.detail().map(str::to_owned),
-            kind: item.kind(),
-            is_word: item.is_word(),
-            insert_text: item.insert_text().to_string(),
+            label: entry.label.clone(),
+            detail: entry.detail.clone(),
+            kind: entry.kind,
         }
     }
 }

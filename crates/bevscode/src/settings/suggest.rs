@@ -18,8 +18,6 @@ pub struct Suggest {
     pub accept_on_commit_character: bool,
     pub snippet_suggestions: SnippetSuggestions,
     pub tab_completion: TabCompletion,
-    pub selection_mode: SuggestSelection,
-    pub word_based_suggestions: WordBasedSuggestions,
     pub parameter_hints: ParameterHints,
     pub hover: Hover,
     pub inlay_hints: InlayHints,
@@ -72,25 +70,6 @@ pub enum TabCompletion {
     #[default]
     Off,
     OnlySnippets,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
-#[reflect(Debug, PartialEq)]
-pub enum SuggestSelection {
-    #[default]
-    First,
-    RecentlyUsed,
-    RecentlyUsedByPrefix,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
-#[reflect(Debug, PartialEq)]
-pub enum WordBasedSuggestions {
-    Off,
-    CurrentDocument,
-    #[default]
-    MatchingDocuments,
-    AllDocuments,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Reflect)]
@@ -212,8 +191,6 @@ impl Default for Suggest {
             accept_on_commit_character: true,
             snippet_suggestions: SnippetSuggestions::Inline,
             tab_completion: TabCompletion::Off,
-            selection_mode: SuggestSelection::First,
-            word_based_suggestions: WordBasedSuggestions::MatchingDocuments,
             parameter_hints: ParameterHints::default(),
             hover: Hover::default(),
             inlay_hints: InlayHints::default(),

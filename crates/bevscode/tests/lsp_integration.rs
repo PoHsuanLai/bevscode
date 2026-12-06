@@ -379,7 +379,8 @@ fn non_lsp_editor_accepts_keyboard_input_with_lsp_plugin_loaded() {
 
 #[test]
 fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
-    use bevscode::lsp_ui::{attach_lsp, LspCompletionPopup, LspRenamePopup};
+    use bevscode::completion::CompletionMenu;
+    use bevscode::lsp_ui::{attach_lsp, LspRenamePopup};
     use bevy_lsp::LspServerCapabilities as BevyLspCaps;
     use lsp_types::request::{Completion, PrepareRenameRequest};
     use lsp_types::{
@@ -461,7 +462,7 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(
-        app.world().get::<LspCompletionPopup>(editor).is_some(),
+        app.world().get::<CompletionMenu>(editor).is_some(),
         "On<Add<LspDocumentOf>> observer must insert LSP UI state components"
     );
     assert!(
@@ -478,8 +479,8 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
         app.update();
         if app
             .world()
-            .get::<LspCompletionPopup>(editor)
-            .is_some_and(|p| p.items.iter().any(|i| i.label == "demo_fn"))
+            .get::<CompletionMenu>(editor)
+            .is_some_and(|p| p.entries().iter().any(|i| i.label == "demo_fn"))
         {
             break;
         }
@@ -487,8 +488,8 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
     }
     assert!(
         app.world()
-            .get::<LspCompletionPopup>(editor)
-            .is_some_and(|p| p.items.iter().any(|i| i.label == "demo_fn")),
+            .get::<CompletionMenu>(editor)
+            .is_some_and(|p| p.entries().iter().any(|i| i.label == "demo_fn")),
         "Completion response should route back to the editor popup"
     );
 
@@ -989,30 +990,22 @@ fn rename_applies_current_document_locally_and_forwards_only_other_files() {
     assert!(changes.contains_key(&other));
 }
 
-/// The completion commands act on the editor they name, focused or not.
+/// The completion commands act on the editor they name.
 #[test]
 fn dismiss_completion_targets_the_named_editor() {
-    use bevscode::input::commands::DismissCompletion;
-    use bevscode::lsp_ui::completion::LspCompletionPopup;
+    use bevscode::completion::CompletionMenu;
+    use bevscode::input::commands::{DismissCompletion, RequestCompletion};
 
     let mut app = make_editor_lsp_app();
     let (_, editor, _) = attach_editor_with_encoding(&mut app, "let x = 1;", None);
     app.world_mut()
-        .resource_mut::<bevy::input_focus::InputFocus>()
-        .clear();
-    app.world_mut()
-        .get_mut::<LspCompletionPopup>(editor)
-        .unwrap()
-        .visible = true;
-
+        .trigger(RequestCompletion { entity: editor });
+    assert!(app.world().get::<CompletionMenu>(editor).unwrap().is_open());
     app.world_mut()
         .trigger(DismissCompletion { entity: editor });
     assert!(
-        !app.world()
-            .get::<LspCompletionPopup>(editor)
-            .unwrap()
-            .visible,
-        "the named editor's popup closes without focus"
+        !app.world().get::<CompletionMenu>(editor).unwrap().is_open(),
+        "the named editor's menu closes"
     );
 }
 
@@ -1256,4 +1249,369 @@ fn configuration_is_answered_from_workspace_settings() {
             serde_json::Value::Null
         ]
     );
+}
+
+// --- L2: completion end to end -------------------------------------------
+
+/// Requests that reached dispatch, recorded just before it.
+#[derive(Resource, Default)]
+struct Requested(Vec<bevy_lsp::LspOutbound>);
+
+fn record_requests(app: &mut App) {
+    use bevscode::lsp_ui::completion::{resolve_selected_completion, send_completion_requests};
+    app.init_resource::<Requested>().add_systems(
+        Update,
+        (|requests: Res<bevy::ecs::message::Messages<LspRequest>>, mut seen: ResMut<Requested>| {
+            seen.0.extend(
+                requests
+                    .iter_current_update_messages()
+                    .map(|r| r.payload.clone()),
+            );
+        })
+        .after(send_completion_requests)
+        .after(resolve_selected_completion)
+        .before(bevy_lsp::LspSystems::DispatchRequests),
+    );
+}
+
+/// An editor on a server that completes and resolves, caret at the end.
+fn completion_editor(app: &mut App, text: &str) -> Entity {
+    use bevy_lsp::LspServerCapabilities as Caps;
+    record_requests(app);
+    let service = app.world_mut().spawn(LspClient::new()).id();
+    app.world_mut()
+        .get_mut::<Caps>(service)
+        .unwrap()
+        .set(ServerCapabilities {
+            completion_provider: Some(lsp_types::CompletionOptions {
+                resolve_provider: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    let (editor, _) = attach_to(app, service, text, "complete.rs");
+    let end = text.chars().count();
+    app.world_mut()
+        .get_mut::<bevscode::types::SelectionState>(editor)
+        .unwrap()
+        .selections = bevscode::types::SelectionCollection::with_cursor(end);
+    app.world_mut()
+        .get_mut::<bevscode::types::CursorState>(editor)
+        .unwrap()
+        .position
+        .0 = end;
+    app.update();
+    editor
+}
+
+fn last_completion_id(app: &App) -> bevy_lsp::LspRequestId {
+    app.world()
+        .resource::<Requested>()
+        .0
+        .iter()
+        .rev()
+        .find_map(|p| match p {
+            bevy_lsp::LspOutbound::Completion { id, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("completion requested")
+}
+
+fn resolve_ids(app: &App) -> Vec<(String, bevy_lsp::LspRequestId)> {
+    app.world()
+        .resource::<Requested>()
+        .0
+        .iter()
+        .filter_map(|p| match p {
+            bevy_lsp::LspOutbound::ResolveCompletionItem { item, id } => {
+                Some((item.label.clone(), *id))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Open completion at the caret and answer it with `items`.
+fn complete_with(
+    app: &mut App,
+    editor: Entity,
+    items: Vec<lsp_types::CompletionItem>,
+    incomplete: bool,
+) {
+    app.world_mut()
+        .trigger(bevscode::input::commands::RequestCompletion { entity: editor });
+    app.update();
+    let id = last_completion_id(app);
+    app.world_mut().trigger(bevy_lsp::LspCompletionResponse {
+        entity: editor,
+        id,
+        items,
+        is_incomplete: incomplete,
+    });
+    app.update();
+}
+
+fn item(label: &str) -> lsp_types::CompletionItem {
+    lsp_types::CompletionItem {
+        label: label.into(),
+        ..Default::default()
+    }
+}
+
+fn type_text(app: &mut App, editor: Entity, text: &str) {
+    app.world_mut()
+        .get_mut::<bevy_instanced_text_editor::TextEditQueue>(editor)
+        .unwrap()
+        .queue_edit(bevy::text::TextEdit::Insert(text.into()));
+    app.update();
+}
+
+fn menu_labels(app: &App, editor: Entity) -> Vec<String> {
+    let menu = app
+        .world()
+        .get::<bevscode::completion::CompletionMenu>(editor)
+        .unwrap();
+    menu.visible()
+        .iter()
+        .map(|&i| menu.entries()[i].label.clone())
+        .collect()
+}
+
+fn lsp_range(line: u32, start: u32, end: u32) -> lsp_types::Range {
+    lsp_types::Range::new(
+        lsp_types::Position::new(line, start),
+        lsp_types::Position::new(line, end),
+    )
+}
+
+/// Accepting applies the server's `textEdit` as a snippet, with its
+/// `additionalTextEdits`, as one undo step, and selects the first tabstop.
+#[test]
+fn accept_applies_text_edit_snippet_and_additional_edits_as_one_step() {
+    use bevscode::input::commands::ApplyCompletion;
+    use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue};
+
+    let mut app = make_editor_lsp_app();
+    let text = "use std;\nfn main() { pri";
+    let editor = completion_editor(&mut app, text);
+    let println = lsp_types::CompletionItem {
+        text_edit: Some(lsp_types::CompletionTextEdit::Edit(lsp_types::TextEdit {
+            range: lsp_range(1, 12, 15),
+            new_text: "println!(\"${1:msg}\")$0".into(),
+        })),
+        insert_text_format: Some(lsp_types::InsertTextFormat::SNIPPET),
+        additional_text_edits: Some(vec![lsp_types::TextEdit {
+            range: lsp_range(0, 0, 0),
+            new_text: "use fmt;\n".into(),
+        }]),
+        ..item("println!")
+    };
+    complete_with(&mut app, editor, vec![println], false);
+    assert_eq!(menu_labels(&app, editor), vec!["println!"]);
+
+    app.world_mut().trigger(ApplyCompletion {
+        entity: editor,
+        item_index: 0,
+    });
+    app.update();
+    let done = "use fmt;\nuse std;\nfn main() { println!(\"msg\")";
+    assert_eq!(editor_text(&app, editor), done);
+    let selection = app
+        .world()
+        .get::<bevscode::types::SelectionState>(editor)
+        .unwrap();
+    let primary = selection.selections.primary();
+    let msg = done.find("msg").unwrap();
+    assert_eq!(
+        (primary.anchor_offset().0, primary.head_offset().0),
+        (msg, msg + 3),
+        "the first tabstop's placeholder is selected"
+    );
+    assert!(!app
+        .world()
+        .get::<bevscode::completion::CompletionMenu>(editor)
+        .unwrap()
+        .is_open());
+
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(editor)
+        .unwrap()
+        .push(CodeEdit::Undo);
+    app.update();
+    assert_eq!(editor_text(&app, editor), text, "one undo reverts it all");
+}
+
+/// Entries keep the server's `sortText` order, filtered by what is typed;
+/// `preselect` picks the selection.
+#[test]
+fn typing_filters_in_sort_order_and_preselect_selects() {
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "pr");
+    let sorted = |label: &str, sort: &str| lsp_types::CompletionItem {
+        sort_text: Some(sort.into()),
+        ..item(label)
+    };
+    let preselected = lsp_types::CompletionItem {
+        preselect: Some(true),
+        ..sorted("print", "b")
+    };
+    complete_with(
+        &mut app,
+        editor,
+        vec![preselected, sorted("println", "a"), sorted("format", "c")],
+        false,
+    );
+    assert_eq!(menu_labels(&app, editor), vec!["println", "print"]);
+    let menu = app
+        .world()
+        .get::<bevscode::completion::CompletionMenu>(editor)
+        .unwrap();
+    assert_eq!(menu.active_entry().unwrap().label, "print");
+
+    type_text(&mut app, editor, "l");
+    assert_eq!(menu_labels(&app, editor), vec!["println"]);
+}
+
+/// Enter accepts instead of breaking the line; a commit character accepts
+/// and is still typed.
+#[test]
+fn enter_and_commit_characters_accept() {
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "fo");
+    complete_with(&mut app, editor, vec![item("foo")], false);
+    type_text(&mut app, editor, "\n");
+    assert_eq!(editor_text(&app, editor), "foo");
+
+    let editor = completion_editor(&mut app, "ba");
+    let committing = lsp_types::CompletionItem {
+        commit_characters: Some(vec!["(".into()]),
+        ..item("bar")
+    };
+    complete_with(&mut app, editor, vec![committing], false);
+    type_text(&mut app, editor, "(");
+    // `(` is still typed (and auto-closed).
+    assert_eq!(editor_text(&app, editor), "bar()");
+}
+
+/// While the server says its list is incomplete, typing asks again.
+#[test]
+fn incomplete_lists_are_requested_again_as_you_type() {
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "fo");
+    complete_with(&mut app, editor, vec![item("foo")], true);
+    let first = last_completion_id(&app);
+    type_text(&mut app, editor, "o");
+    app.update();
+    assert_ne!(last_completion_id(&app), first, "asked again");
+}
+
+/// The selected entry is resolved once, and its documentation shows.
+#[test]
+fn the_selected_entry_is_resolved_once() {
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "x");
+    complete_with(&mut app, editor, vec![item("xa"), item("xb")], false);
+    let asked = resolve_ids(&app);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0, "xa");
+    app.world_mut()
+        .trigger(bevy_lsp::LspCompletionItemResolveResponse {
+            entity: editor,
+            id: asked[0].1,
+            item: Box::new(lsp_types::CompletionItem {
+                documentation: Some(lsp_types::Documentation::String("docs".into())),
+                ..item("xa")
+            }),
+        });
+    app.update();
+    app.update();
+    let menu = app
+        .world()
+        .get::<bevscode::completion::CompletionMenu>(editor)
+        .unwrap();
+    assert_eq!(
+        menu.active_entry().unwrap().documentation.as_deref(),
+        Some("docs")
+    );
+    assert_eq!(resolve_ids(&app).len(), 1, "not resolved again");
+}
+
+/// An entry accepted before it was resolved still gets the import the
+/// server sends only on resolve.
+#[test]
+fn additional_edits_that_come_on_resolve_apply_after_accept() {
+    use bevscode::input::commands::ApplyCompletion;
+
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "\nHashM");
+    complete_with(&mut app, editor, vec![item("HashMap")], false);
+    let (_, id) = resolve_ids(&app)[0].clone();
+    app.world_mut().trigger(ApplyCompletion {
+        entity: editor,
+        item_index: 0,
+    });
+    app.update();
+    assert_eq!(editor_text(&app, editor), "\nHashMap");
+    app.world_mut()
+        .trigger(bevy_lsp::LspCompletionItemResolveResponse {
+            entity: editor,
+            id,
+            item: Box::new(lsp_types::CompletionItem {
+                additional_text_edits: Some(vec![lsp_types::TextEdit {
+                    range: lsp_range(0, 0, 0),
+                    new_text: "use std::collections::HashMap;".into(),
+                }]),
+                ..item("HashMap")
+            }),
+        });
+    app.update();
+    assert_eq!(
+        editor_text(&app, editor),
+        "use std::collections::HashMap;\nHashMap"
+    );
+}
+
+/// Buffer words complete only in an editor that opts in.
+#[test]
+fn buffer_words_are_opt_in() {
+    use bevscode::completion::WordCompletion;
+
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "foobar fo");
+    complete_with(&mut app, editor, vec![], false);
+    assert!(menu_labels(&app, editor).is_empty());
+
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(WordCompletion::default());
+    complete_with(&mut app, editor, vec![], false);
+    assert_eq!(menu_labels(&app, editor), vec!["foobar"]);
+    complete_with(&mut app, editor, vec![item("format")], false);
+    assert_eq!(
+        menu_labels(&app, editor),
+        vec!["format"],
+        "words are a fallback by default"
+    );
+}
+
+/// The word just typed reaches the server before the completion request
+/// for it, without waiting out the change debounce.
+#[test]
+fn completion_requests_follow_the_typed_change() {
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "fo");
+    app.world_mut().resource_mut::<Requested>().0.clear();
+    type_text(&mut app, editor, "o");
+    app.world_mut()
+        .trigger(bevscode::input::commands::RequestCompletion { entity: editor });
+    app.update();
+    let seen = &app.world().resource::<Requested>().0;
+    let change = seen
+        .iter()
+        .position(|p| matches!(p, bevy_lsp::LspOutbound::DidChange { .. }));
+    let completion = seen
+        .iter()
+        .position(|p| matches!(p, bevy_lsp::LspOutbound::Completion { .. }));
+    assert!(change.is_some() && completion.is_some(), "{seen:?}");
+    assert!(change < completion, "{seen:?}");
 }

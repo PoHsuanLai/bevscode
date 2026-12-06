@@ -127,7 +127,7 @@ impl<P: 'static> std::fmt::Debug for PopupLifecycle<P> {
 }
 
 pub type HoverLifecycle = PopupLifecycle<super::state::LspHoverPopup>;
-pub type CompletionLifecycle = PopupLifecycle<super::completion::LspCompletionPopup>;
+pub type CompletionLifecycle = PopupLifecycle<crate::completion::CompletionMenu>;
 pub type SignatureLifecycle = PopupLifecycle<super::state::LspSignatureHelpPopup>;
 pub type CodeActionsLifecycle = PopupLifecycle<super::state::LspCodeActionsPopup>;
 pub type RenameLifecycle = PopupLifecycle<super::state::LspRenamePopup>;

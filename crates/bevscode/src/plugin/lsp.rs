@@ -5,11 +5,9 @@
 
 use bevy::prelude::*;
 
-use crate::lsp_ui::completion::LspCompletionPopup;
 use crate::lsp_ui::event_listeners::{
-    advance_tabstop_session, dismiss_completion_on_cursor_move, drive_completion_resolve,
-    end_tabstop_session_on_cursor_leave, listen_text_edit_events, on_apply_completion,
-    on_dismiss_completion, on_request_hover, on_request_signature_help, tick_lsp_debounce_timers,
+    advance_tabstop_session, end_tabstop_session_on_cursor_leave, listen_text_edit_events,
+    on_request_hover, on_request_signature_help, tick_lsp_debounce_timers,
 };
 use crate::lsp_ui::inlay_splice::splice_inlays_into_line_styles;
 use crate::lsp_ui::sync::{
@@ -18,14 +16,11 @@ use crate::lsp_ui::sync::{
 };
 use crate::lsp_ui::systems::{
     clear_stale_diagnostics_on_edit, handle_lsp_diagnostics, on_lsp_code_actions,
-    on_lsp_completion, on_lsp_definition, on_lsp_document_highlights, on_lsp_format, on_lsp_hover,
-    on_lsp_init_failed, on_lsp_initialized, on_lsp_inlay_hints, on_lsp_prepare_rename,
-    on_lsp_references, on_lsp_rename, on_lsp_request_failed, on_lsp_resolved_completion,
-    on_lsp_server_crashed, on_lsp_server_shutdown, on_lsp_signature_help,
-    request_document_highlights, request_inlay_hints, sync_lsp_document,
+    on_lsp_definition, on_lsp_document_highlights, on_lsp_format, on_lsp_hover, on_lsp_init_failed,
+    on_lsp_initialized, on_lsp_inlay_hints, on_lsp_prepare_rename, on_lsp_references,
+    on_lsp_rename, on_lsp_request_failed, on_lsp_server_crashed, on_lsp_server_shutdown,
+    on_lsp_signature_help, request_document_highlights, request_inlay_hints, sync_lsp_document,
 };
-use crate::settings::LspConfig;
-use crate::types::CodeEditor;
 
 #[derive(Default)]
 pub struct EditorLspPlugin;
@@ -42,9 +37,7 @@ impl Plugin for EditorLspPlugin {
             .register_type::<crate::settings::Suggest>();
 
         app.add_observer(on_request_hover)
-            .add_observer(on_request_signature_help)
-            .add_observer(on_apply_completion)
-            .add_observer(on_dismiss_completion);
+            .add_observer(on_request_signature_help);
 
         app.init_resource::<crate::lsp_ui::components::InlineDecorationsTheme>();
 
@@ -71,8 +64,9 @@ impl Plugin for EditorLspPlugin {
         app.add_observer(on_lsp_initialized)
             .add_observer(on_lsp_init_failed)
             .add_observer(on_lsp_request_failed)
-            .add_observer(on_lsp_completion)
-            .add_observer(on_lsp_resolved_completion)
+            .add_observer(crate::lsp_ui::completion::on_lsp_completion)
+            .add_observer(crate::lsp_ui::completion::on_lsp_resolved_completion)
+            .add_observer(crate::lsp_ui::completion::on_completion_accepted)
             .add_observer(on_lsp_hover)
             .add_observer(on_lsp_definition)
             .add_observer(on_lsp_references)
@@ -99,12 +93,18 @@ impl Plugin for EditorLspPlugin {
                 request_inlay_hints,
                 request_document_highlights,
                 tick_lsp_debounce_timers,
+                crate::lsp_ui::completion::flush_changes_before_completion,
             )
                 .before(bevy_lsp::LspSystems::FlushDocumentChanges),
         );
+        // Requests that must follow the document's queued changes.
         app.add_systems(
             Update,
-            crate::lsp_ui::session::send_pending_did_save
+            (
+                crate::lsp_ui::session::send_pending_did_save,
+                crate::lsp_ui::completion::send_completion_requests,
+                crate::lsp_ui::completion::resolve_selected_completion,
+            )
                 .after(bevy_lsp::LspSystems::FlushDocumentChanges)
                 .before(bevy_lsp::LspSystems::DispatchRequests),
         );
@@ -129,15 +129,7 @@ impl Plugin for EditorLspPlugin {
                 .in_set(crate::display_map::plugin::LayoutSyncSet),
         );
 
-        app.add_systems(
-            Update,
-            (
-                dismiss_completion_on_cursor_move,
-                drive_completion_resolve,
-                sync_completion_settings,
-                end_tabstop_session_on_cursor_leave,
-            ),
-        );
+        app.add_systems(Update, (end_tabstop_session_on_cursor_leave,));
 
         app.add_observer(listen_text_edit_events);
         app.add_systems(
@@ -156,16 +148,5 @@ impl Plugin for EditorLspPlugin {
             "EditorLspPlugin",
             "`bevy_lsp::LspPlugin`",
         );
-    }
-}
-
-fn sync_completion_settings(
-    mut query: Query<(&LspConfig, &mut LspCompletionPopup), With<CodeEditor>>,
-) {
-    for (settings, mut popup) in &mut query {
-        let target = settings.completion.words_mode;
-        if popup.words_mode != target {
-            popup.words_mode = target;
-        }
     }
 }

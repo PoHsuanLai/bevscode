@@ -1,27 +1,14 @@
-//! LSP command observers -- RequestCompletion, RenameSymbol.
+//! LSP command observers: RenameSymbol. (RequestCompletion is
+//! `completion::on_request_completion`.)
 //!
 //! Goto-definition is mouse-driven (`input::mouse::on_ctrl_click_goto_definition`);
 //! there is no keyboard handler.
 
-use crate::input::actions::request_completion;
-use crate::input::commands::{RenameSymbol, RequestCompletion};
+use crate::input::commands::RenameSymbol;
 use crate::types::*;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 use bevy_lsp::{CharOffset, LspDocument, LspDocumentOf, LspRequest, LspServerCapabilities};
-
-type CompletionLspQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Option<&'static LspDocument>,
-        Option<&'static LspDocumentOf>,
-        Option<&'static LspServerCapabilities>,
-        &'static mut crate::lsp_ui::completion::LspCompletionPopup,
-        &'static mut crate::lsp_ui::state::CompletionLifecycle,
-    ),
-    With<CodeEditor>,
->;
 
 type RenameLspQuery<'w, 's> = Query<
     'w,
@@ -35,50 +22,6 @@ type RenameLspQuery<'w, 's> = Query<
     ),
     With<CodeEditor>,
 >;
-
-pub fn on_request_completion(
-    trigger: On<RequestCompletion>,
-    editor_query: Query<
-        (
-            &CursorState,
-            &crate::text_view::InstancedText<RopeBuffer>,
-            &crate::settings::Misc,
-        ),
-        With<CodeEditor>,
-    >,
-    modal: super::ModalGuard,
-    mut lsp_query: CompletionLspQuery,
-    mut lsp_requests: MessageWriter<LspRequest>,
-) {
-    let entity = trigger.event().entity;
-    let Ok((cursor, buffer, misc)) = editor_query.get(entity) else {
-        return;
-    };
-    if misc.read_only || modal.blocks(entity) {
-        return;
-    }
-    let Ok((
-        lsp_document,
-        document_of,
-        capabilities,
-        mut completion_state,
-        mut completion_lifecycle,
-    )) = lsp_query.get_mut(entity)
-    else {
-        return;
-    };
-    request_completion(
-        entity,
-        document_of,
-        capabilities,
-        cursor,
-        buffer.rope(),
-        &mut completion_state,
-        &mut completion_lifecycle,
-        lsp_document,
-        &mut lsp_requests,
-    );
-}
 
 pub fn on_rename_symbol(
     trigger: On<RenameSymbol>,

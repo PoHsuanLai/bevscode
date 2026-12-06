@@ -38,7 +38,7 @@ type EndTabstopQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-pub(super) fn focus_tabstop(
+pub(crate) fn focus_tabstop(
     sel: &mut SelectionState,
     cursor: &mut CursorState,
     hist: &EditHistoryState,

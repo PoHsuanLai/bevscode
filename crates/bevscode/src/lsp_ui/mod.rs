@@ -1,5 +1,6 @@
 //! Editor-coupled LSP UI adapter.
 
+pub mod capabilities;
 pub mod completion;
 pub mod components;
 pub mod event_listeners;
@@ -20,10 +21,7 @@ pub mod prelude {
         LspOutbound, LspRequestFailed, LspServerCapabilities, LspServerInitFailed, LspSystems,
     };
 
-    pub use super::completion::{
-        CompletionKind, LspCompletionPopup, UnifiedCompletionItem, WordCompletionItem,
-        COMPLETION_MAX_VISIBLE_DEFAULT,
-    };
+    pub use super::completion::LspCompletionItems;
 
     pub use super::lifecycle::{
         CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle,
@@ -41,8 +39,7 @@ pub mod prelude {
         InlineDecorationsTheme, PopupData, RenamePopupData, SignatureHelpPopupData,
     };
     pub use super::event_listeners::{
-        listen_text_edit_events, on_apply_completion, on_dismiss_completion, on_request_hover,
-        on_request_signature_help,
+        listen_text_edit_events, on_request_hover, on_request_signature_help,
     };
     pub use super::sync::{
         sync_code_actions_popup, sync_completion_popup, sync_document_highlights, sync_hover_popup,
@@ -61,10 +58,8 @@ pub use bevy_lsp::{
     LspRequest, LspRequestFailed, LspRequestOrigins, LspServerCapabilities, LspServerInitFailed,
     LspSystems,
 };
-pub use completion::{
-    CompletionKind, LspCompletionPopup, UnifiedCompletionItem, WordCompletionItem,
-    COMPLETION_MAX_VISIBLE_DEFAULT,
-};
+pub use capabilities::client_capabilities;
+pub use completion::LspCompletionItems;
 pub use components::InlineDecorationsTheme;
 pub use lifecycle::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,
