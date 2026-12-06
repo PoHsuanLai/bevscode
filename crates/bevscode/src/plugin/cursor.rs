@@ -4,10 +4,10 @@ use crate::input::word_boundary::is_word_char;
 use crate::settings::{
     CursorLine, CursorSettings, EditorBufferView, EditorLayoutView, EditorTheme, SelectionConfig,
 };
-use crate::text_view::{RowRect, RowVertical};
+use crate::text_view::{locate_in_layout, RowRect, RowVertical};
 use crate::types::*;
 use bevy::prelude::*;
-use bevy_instanced_text::{DisplayRow, RowSpanX, SourceByte};
+use bevy_instanced_text::RowSpanX;
 
 type PushCursorOverlaysQuery<'w, 's> = Query<
     'w,
@@ -17,6 +17,7 @@ type PushCursorOverlaysQuery<'w, 's> = Query<
         EditorBufferView,
         EditorLayoutView,
         &'static SelectionState,
+        Option<&'static bevy_instanced_text::ImePreedit>,
         &'static bevy_instanced_text_editor::CursorBlink,
         &'static mut CaretRects,
         &'static EditorTheme,
@@ -45,59 +46,10 @@ pub struct CursorPlugin;
 
 impl Plugin for CursorPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<crate::types::events::CompletionApplied>()
-            .register_type::<BracketMatch>()
-            .register_type::<BracketMatchHighlight>()
-            .register_type::<BracketMatchState>()
-            .register_type::<CodeEditor>()
-            .register_type::<crate::types::events::CompletionDismissed>()
-            .register_type::<EditorCursor>()
-            .register_type::<KeyRepeatState>()
-            .register_type::<LineNumbers>()
-            .register_type::<OpenRequested>()
-            .register_type::<crate::types::events::CompletionRequested>()
-            .register_type::<crate::types::events::HoverRequested>()
-            .register_type::<crate::types::events::RenameRequested>()
-            .register_type::<crate::types::events::SignatureHelpRequested>()
-            .register_type::<SaveRequested>()
-            .register_type::<SelectionHighlight>()
-            .register_type::<Separator>()
-            .register_type::<crate::types::events::TextEdited>()
-            .register_type::<super::editor_ui::AutoResizeViewport>()
-            .register_type::<crate::input::EditorAction>()
-            .register_type::<GutterTextView>()
-            .register_type::<GutterContainer>();
-
-        app.register_type::<crate::settings::AutoEdit>()
-            .register_type::<crate::settings::BracketConfig>()
-            .register_type::<crate::settings::BracketHighlightStyle>()
+        app.register_type::<EditorCursor>()
             .register_type::<crate::settings::CursorLine>()
             .register_type::<crate::settings::CursorSettings>()
-            .register_type::<crate::settings::CursorStyle>()
-            .register_type::<crate::settings::EditorTheme>()
-            .register_type::<crate::settings::EditorUi>()
-            .register_type::<crate::settings::Find>()
-            .register_type::<crate::settings::Folding>()
-            .register_type::<crate::settings::Guides>()
-            .register_type::<crate::settings::GutterConfig>()
-            .register_type::<crate::settings::Indentation>()
-            .register_type::<crate::settings::KeyRepeatSettings>()
-            .register_type::<crate::settings::Minimap>()
-            .register_type::<crate::settings::Misc>()
-            .register_type::<crate::settings::Padding>()
-            .register_type::<crate::settings::Performance>()
-            .register_type::<crate::settings::RenderLineHighlight>()
-            .register_type::<crate::settings::RenderSettings>()
-            .register_type::<crate::settings::RenderWhitespace>()
-            .register_type::<crate::settings::Rulers>()
-            .register_type::<crate::settings::SelectionConfig>()
-            .register_type::<crate::settings::StickyScroll>()
-            .register_type::<crate::settings::SyntaxColors>()
-            .register_type::<crate::settings::Wrapping>();
-
-        #[cfg(feature = "lsp")]
-        app.register_type::<crate::settings::LspConfig>()
-            .register_type::<crate::settings::Suggest>();
+            .register_type::<crate::settings::CursorStyle>();
 
         app.add_systems(Update, track_cursor_movement.in_set(super::ApplyStateSet));
         app.add_systems(PostUpdate, push_cursor_overlays.in_set(super::RenderingSet));
@@ -133,39 +85,33 @@ pub(crate) fn push_cursor_overlays(
     mut editor_query: PushCursorOverlaysQuery,
     input_focus: Res<bevy::input_focus::InputFocus>,
 ) {
-    for (entity, buf, layout_view, sel, blink, mut carets, theme, cursor_settings) in
+    for (entity, buf, layout_view, sel, preedit, blink, mut carets, theme, cursor_settings) in
         editor_query.iter_mut()
     {
         let focused = input_focus.get() == Some(entity);
         let visible = focused && blink.is_visible();
 
         let mut new_rects: Vec<RowRect> = Vec::new();
-        if visible {
-            let char_width = layout_view.mono.px();
+        if let (true, Some(layout)) = (visible, layout_view.layout) {
+            let no_preedit = bevy_instanced_text::ImePreedit::default();
+            let primary = sel.selections.primary().id();
             for selection in sel.selections.iter() {
-                let cursor_pos = selection.head_offset().0.min(buf.buffer.len_chars());
-                let line_index = buf.buffer.char_to_line(cursor_pos);
-                let line_start = buf.buffer.line_to_char(line_index);
-                let col_index = cursor_pos - line_start;
-                let line = buf.buffer.line(line_index);
-                let col_clamped = col_index.min(line.len_chars());
-                let byte_in_line = line.slice(..col_clamped).len_bytes();
-                let (display_row, byte_in_row) = layout_view
-                    .layout
-                    .and_then(|l| l.buffer_to_display(line_index as u32, SourceByte(byte_in_line)))
-                    .map(|(r, b)| (r.as_usize(), b))
-                    .unwrap_or_else(|| {
-                        (
-                            buf.fold.actual_to_display_line(line_index),
-                            SourceByte(byte_in_line),
-                        )
-                    });
-                let glyph_x = layout_view
-                    .layout
-                    .and_then(|l| l.x_at_byte(display_row as u32, byte_in_row));
-                let x_left = glyph_x.unwrap_or(col_index as f32 * char_width);
+                // An IME composition sits at the primary caret only.
+                let preedit = match preedit {
+                    Some(p) if selection.id() == primary => p,
+                    _ => &no_preedit,
+                };
+                // `None`: folded away, off screen, or hidden by the IME.
+                let Some((display_row, x_left)) = bevy_instanced_text::caret_position(
+                    &**buf.buffer,
+                    layout,
+                    selection.head_offset(),
+                    preedit,
+                ) else {
+                    continue;
+                };
                 new_rects.push(bevy_instanced_text_editor::caret_overlay(
-                    display_row as u32,
+                    display_row.0,
                     x_left,
                     cursor_settings,
                     theme.cursor,
@@ -211,7 +157,12 @@ pub(crate) fn update_cursor_line_highlight(
             crate::settings::RenderLineHighlight::All
         );
 
-        let char_width = layout_view.mono.px();
+        let Some(layout) = layout_view.layout else {
+            if !cursor_line_rects.0.is_empty() {
+                cursor_line_rects.0.clear();
+            }
+            continue;
+        };
         let border_thickness = cursor_line.border_thickness;
         let border_color = cursor_line.border_color;
         let word_highlight_color = cursor_line.word_highlight_color;
@@ -225,25 +176,21 @@ pub(crate) fn update_cursor_line_highlight(
         for selection in sel.selections.iter() {
             let cursor_pos = selection.head_offset().0.min(buf.buffer.len_chars());
             let line_index = buf.buffer.char_to_line(cursor_pos);
-            if buf.fold.is_line_hidden(line_index) {
-                continue;
-            }
 
             let line_start = buf.buffer.line_to_char(line_index);
             let col_in_line = cursor_pos - line_start;
             let line_for_byte = buf.buffer.line(line_index);
             let col_clamped = col_in_line.min(line_for_byte.len_chars());
             let cursor_byte = line_for_byte.slice(..col_clamped).len_bytes();
-            let display_row = layout_view
-                .layout
-                .and_then(|l| l.buffer_to_display(line_index as u32, SourceByte(cursor_byte)))
-                .map(|(r, _)| r.as_usize())
-                .unwrap_or_else(|| buf.fold.actual_to_display_line(line_index));
+            // Folded away or off screen: nothing to draw.
+            let Some((display_row, _)) = locate_in_layout(layout, line_index, cursor_byte) else {
+                continue;
+            };
 
             let _ = show_band;
             if show_border {
                 new_rects.push(RowRect {
-                    display_row: DisplayRow::from(display_row as u32),
+                    display_row,
                     horizontal: (band_x_left..band_x_right).into(),
                     vertical: RowVertical::TopBand {
                         thickness: border_thickness,
@@ -252,7 +199,7 @@ pub(crate) fn update_cursor_line_highlight(
                     corners: bevy_instanced_text::CornerRadii::ZERO,
                 });
                 new_rects.push(RowRect {
-                    display_row: DisplayRow::from(display_row as u32),
+                    display_row,
                     horizontal: (band_x_left..band_x_right).into(),
                     vertical: RowVertical::BottomBand {
                         thickness: border_thickness,
@@ -303,26 +250,22 @@ pub(crate) fn update_cursor_line_highlight(
                 let we_clamped = word_end.min(line_for_byte.len_chars());
                 let ws_byte = line_for_byte.slice(..ws_clamped).len_bytes();
                 let we_byte = line_for_byte.slice(..we_clamped).len_bytes();
-                let (start_row, start_byte) = layout_view
-                    .layout
-                    .and_then(|l| l.buffer_to_display(line_index as u32, SourceByte(ws_byte)))
-                    .unwrap_or((DisplayRow(display_row as u32), SourceByte(ws_byte)));
-                let (end_row, end_byte) = layout_view
-                    .layout
-                    .and_then(|l| l.buffer_to_display(line_index as u32, SourceByte(we_byte)))
-                    .unwrap_or((DisplayRow(display_row as u32), SourceByte(we_byte)));
+                let (Some((start_row, start_byte)), Some((end_row, end_byte))) = (
+                    locate_in_layout(layout, line_index, ws_byte),
+                    locate_in_layout(layout, line_index, we_byte),
+                ) else {
+                    continue;
+                };
+                let Some(xl) = layout.x_at_byte(start_row, start_byte) else {
+                    continue;
+                };
                 if start_row == end_row {
-                    let xl = layout_view
-                        .layout
-                        .and_then(|l| l.x_at_byte(start_row, start_byte))
-                        .unwrap_or(word_start as f32 * char_width);
                     // Right edge stops at the source glyphs' trailing
                     // edge so an inlay anchored at `end_byte` isn't
                     // engulfed by the word-highlight rectangle.
-                    let xr = layout_view
-                        .layout
-                        .and_then(|l| l.x_after_source_range(end_row, start_byte, end_byte))
-                        .unwrap_or(word_end as f32 * char_width);
+                    let xr = layout
+                        .x_after_source_range(end_row, start_byte, end_byte)
+                        .unwrap_or(xl);
                     new_rects.push(RowRect {
                         display_row: start_row,
                         horizontal: (xl..xr).into(),
@@ -331,10 +274,6 @@ pub(crate) fn update_cursor_line_highlight(
                         corners: bevy_instanced_text::CornerRadii::ZERO,
                     });
                 } else {
-                    let xl = layout_view
-                        .layout
-                        .and_then(|l| l.x_at_byte(start_row, start_byte))
-                        .unwrap_or(word_start as f32 * char_width);
                     new_rects.push(RowRect {
                         display_row: start_row,
                         horizontal: RowSpanX::to_line_end(xl),

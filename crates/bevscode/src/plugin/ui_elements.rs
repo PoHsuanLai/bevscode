@@ -9,58 +9,18 @@ use bevy_instanced_text::{visible_buffer_range, HiddenLines, MonoCellWidth, Text
 use bevy_instanced_text::{DisplayRow, SourceByte};
 use bevy_instanced_text_editor::RopeBuffer;
 
-/// Iterate `(buffer_line, display_row)` pairs over the visible window,
-/// skipping folded lines.
-fn visible_display_rows(
-    fold: &FoldState,
-    total_lines: usize,
-    line_height: f32,
-    scroll_y: f32,
-    viewport_height: f32,
-) -> Vec<(usize, usize)> {
-    let visible_start_row = (scroll_y / line_height).floor().max(0.0) as usize;
-    let visible_lines = ((viewport_height / line_height).ceil() as usize) + 2;
-    let visible_end_row = visible_start_row + visible_lines;
-    let has_folding = !fold.regions.is_empty();
-
-    let start_buffer_line = if has_folding {
-        let mut display_row = 0;
-        let mut buffer_line = 0;
-        while buffer_line < total_lines && display_row < visible_start_row {
-            if !fold.is_line_hidden(buffer_line) {
-                display_row += 1;
-            }
-            buffer_line += 1;
+/// Width in columns of `line`'s leading whitespace, tabs counted as
+/// `tab_size`.
+fn leading_indent_cols(line: ropey::RopeSlice<'_>, tab_size: usize) -> usize {
+    let mut cols = 0;
+    for c in line.chars() {
+        match c {
+            ' ' => cols += 1,
+            '\t' => cols += tab_size,
+            _ => break,
         }
-        buffer_line
-    } else {
-        visible_start_row.min(total_lines)
-    };
-
-    let mut current_display_row: usize = if has_folding {
-        let mut display_row = 0;
-        for bl in 0..start_buffer_line {
-            if !fold.is_line_hidden(bl) {
-                display_row += 1;
-            }
-        }
-        display_row
-    } else {
-        start_buffer_line
-    };
-
-    let mut out = Vec::new();
-    for buffer_line in start_buffer_line..total_lines {
-        if fold.is_line_hidden(buffer_line) {
-            continue;
-        }
-        if current_display_row > visible_end_row {
-            break;
-        }
-        out.push((buffer_line, current_display_row));
-        current_display_row += 1;
     }
-    out
+    cols
 }
 
 type AutoScrollQuery<'w, 's> =
@@ -94,6 +54,7 @@ type SelectionDirtyEditorsQuery<'w, 's> = Query<
             Changed<ComputedNode>,
             Changed<InstancedText<RopeBuffer>>,
             Changed<FoldState>,
+            Changed<DisplayLayout>,
             Changed<MonoCellWidth>,
             Changed<EditorTheme>,
         )>,
@@ -116,9 +77,9 @@ type WhitespaceMarkersQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-/// Push selection rectangles into `TextViewOverlays` for all cursors.
+/// Push selection rectangles for all cursors.
 ///
-/// Selections render as paint-time overlay rects with `z = -1` (below text),
+/// Selections render as paint-time underlay rects (below the text),
 /// not as separate `Sprite` entities, so the engine's renderer paints them
 /// in the same draw call as the glyphs.
 ///
@@ -148,6 +109,9 @@ pub(crate) fn update_selection_highlight(
         sel_rects.0.clear();
 
         let m = rv.metrics();
+        let Some(layout) = rv.layout else {
+            continue;
+        };
 
         // Visible buffer-line window. Selections are clipped to this band so
         // a multi-thousand-line selection doesn't allocate per-line rects for
@@ -193,10 +157,6 @@ pub(crate) fn update_selection_highlight(
             }
 
             for line_idx in iter_start..=iter_end {
-                if rv.fold.is_line_hidden(line_idx) {
-                    continue;
-                }
-
                 let line_start_char = rv.buffer.line_to_char(line_idx);
                 let line = rv.buffer.line(line_idx);
                 let line_chars = line.len_chars();
@@ -226,11 +186,7 @@ pub(crate) fn update_selection_highlight(
                         sel_end_col,
                         is_last_buffer_line: line_idx == sel_end_line,
                     },
-                    &RowMap {
-                        layout: rv.layout,
-                        fold_state: rv.fold,
-                        line_idx,
-                    },
+                    &RowMap { layout, line_idx },
                     m.char_width,
                     theme.selection_background,
                     selection_cfg.rounded_selection,
@@ -255,33 +211,26 @@ struct SelSpan {
 }
 
 /// Read-only context for mapping `(buffer_row, byte)` → `(display_row, byte_in_row)`.
-/// `layout` is `None` for off-viewport buffer lines, in which case the row
-/// maps via `fold_state` and pixel math falls back to `char_width`.
 struct RowMap<'a> {
-    layout: Option<&'a DisplayLayout>,
-    fold_state: &'a FoldState,
-    /// Buffer line index, in `usize` for `fold_state` lookups. Equals the
-    /// `buffer_row` passed to `layout.buffer_to_display` (which takes `u32`).
+    layout: &'a DisplayLayout,
     line_idx: usize,
 }
 
-impl<'a> RowMap<'a> {
-    fn buffer_row(&self) -> u32 {
-        self.line_idx as u32
-    }
-
+impl RowMap<'_> {
     /// Resolve `(display_row, byte_in_row)` for a byte offset within the
-    /// buffer line. Fall back to fold-state's display row + raw byte when
-    /// the layout doesn't cover this row.
-    fn locate(&self, byte_in_line: usize) -> (DisplayRow, SourceByte) {
-        self.layout
-            .and_then(|l| l.buffer_to_display(self.buffer_row(), SourceByte(byte_in_line)))
-            .unwrap_or_else(|| {
-                (
-                    DisplayRow(self.fold_state.actual_to_display_line(self.line_idx) as u32),
-                    SourceByte(byte_in_line),
-                )
-            })
+    /// buffer line. A byte on a row above the layout window snaps to the
+    /// start of the line's first laid-out row, so a wrapped line that is
+    /// only partly on screen still gets its visible rows; `None` when none
+    /// of the line is laid out (off screen or folded away).
+    fn locate(&self, byte_in_line: usize) -> Option<(DisplayRow, SourceByte)> {
+        crate::text_view::locate_in_layout(self.layout, self.line_idx, byte_in_line).or_else(|| {
+            self.layout
+                .lines
+                .iter()
+                .find(|r| r.buffer_row.as_usize() == self.line_idx)
+                .filter(|r| r.buffer_byte_offset.0 > byte_in_line)
+                .map(|r| (r.display_row, SourceByte::ZERO))
+        })
     }
 }
 
@@ -289,14 +238,8 @@ impl<'a> RowMap<'a> {
 /// may span multiple display rows; emit one rect per row, extending non-final
 /// rows to the row's right edge so the selection band looks continuous.
 ///
-/// Width-fallback note: when a row isn't in `layout.lines` (i.e. shaped) we
-/// fall back to `sel_end_col * char_width`. For lines that *are* in the
-/// visible buffer-line range but *outside* the layout's narrower shaped
-/// slice — which happens at the visible-window edges and during scroll —
-/// the caller has the actual selection extent in chars and that's a much
-/// better width than a single `char_width`. Without this, boundary lines
-/// get a single-char-wide selection rect while shaped lines get the full
-/// line rect.
+/// The `char_width` fallbacks only apply to rows the layout holds but has
+/// not shaped.
 fn push_selection_for_buffer_range(
     span: SelSpan,
     rows: &RowMap<'_>,
@@ -305,12 +248,15 @@ fn push_selection_for_buffer_range(
     rounded: bool,
     out: &mut Vec<RowRect>,
 ) {
-    let (start_row, start_byte_in_row) = rows.locate(span.s_byte);
-    let (end_row, end_byte_in_row) = rows.locate(span.e_byte);
+    let (Some((start_row, start_byte_in_row)), Some((end_row, end_byte_in_row))) =
+        (rows.locate(span.s_byte), rows.locate(span.e_byte))
+    else {
+        return;
+    };
+    let layout = rows.layout;
 
-    let start_x = rows
-        .layout
-        .and_then(|l| l.x_at_byte(start_row, start_byte_in_row))
+    let start_x = layout
+        .x_at_byte(start_row, start_byte_in_row)
         .unwrap_or(span.sel_start_col as f32 * char_width);
     // Right edge uses `x_after_source_range` (when start and end are on
     // the same row): if a virtual span — an inlay hint, autosuggest ghost
@@ -318,25 +264,16 @@ fn push_selection_for_buffer_range(
     // past it and the selection would visually engulf the virtual
     // decoration. Same-row branch only; multi-row selections fall back to
     // the row-end helper below.
-    let end_x_resolved = rows
-        .layout
-        .and_then(|l| {
-            if start_row == end_row {
-                l.x_after_source_range(end_row, start_byte_in_row, end_byte_in_row)
-            } else {
-                l.x_at_byte(end_row, end_byte_in_row)
-            }
-        })
-        .unwrap_or(span.sel_end_col as f32 * char_width);
+    let end_x_resolved = if start_row == end_row {
+        layout.x_after_source_range(end_row, start_byte_in_row, end_byte_in_row)
+    } else {
+        layout.x_at_byte(end_row, end_byte_in_row)
+    }
+    .unwrap_or(span.sel_end_col as f32 * char_width);
     // Width fallback for unshaped rows: use the selection extent in chars.
     let end_chars_fallback = span.sel_end_col as f32 * char_width;
     let row_end_or_chars = |row: DisplayRow| -> f32 {
-        rows.layout
-            .and_then(|l| {
-                l.find_line(row)
-                    .and_then(|line| l.x_at_byte(row, SourceByte(line.text.len())))
-            })
-            .unwrap_or(end_chars_fallback)
+        crate::text_view::row_text_end(layout, row).unwrap_or(end_chars_fallback)
     };
     // Non-final-line rows extend to the row's text-end so the selection
     // hugs the actual text instead of filling the row to the viewport edge.
@@ -392,7 +329,7 @@ fn selection_rect(
     }
 }
 
-/// Push a 1-px vertical `RowRect` (z = -2) per indent level per
+/// Push a 1-px vertical `RowRect` per indent level per
 /// visible row, so the engine paints indent guides in the same draw
 /// call as the glyphs.
 pub(crate) fn update_indent_guides(
@@ -415,32 +352,29 @@ pub(crate) fn update_indent_guides(
             continue;
         }
 
-        let m = rv.metrics();
-        let indent_size = indentation.tab_size as usize;
+        let Some(layout) = rv.layout else {
+            continue;
+        };
+        let indent_size = (indentation.tab_size as usize).max(1);
 
         let mut new_rects: Vec<RowRect> = Vec::new();
-        for (buffer_line, display_row) in visible_display_rows(
-            rv.fold,
-            rv.buffer.len_lines(),
-            m.line_height,
-            rv.scroll.y,
-            m.viewport_height,
-        ) {
-            let line = rv.buffer.line(buffer_line);
-            let mut leading_spaces = 0;
-            for c in line.chars() {
-                match c {
-                    ' ' => leading_spaces += 1,
-                    '\t' => leading_spaces += indent_size,
-                    _ => break,
-                }
+        for row in layout.lines.iter() {
+            let buffer_line = row.buffer_row.as_usize();
+            if buffer_line >= rv.buffer.len_lines() {
+                continue;
             }
-            let indent_levels = leading_spaces / indent_size;
-
+            let indent_levels =
+                leading_indent_cols(rv.buffer.line(buffer_line), indent_size) / indent_size;
+            // Rect x is relative to the row's `x_offset`, which insets
+            // wrap continuation rows; subtract it so guides stay on their
+            // columns.
             for level in 0..indent_levels {
-                let x = (level * indent_size) as f32 * m.char_width;
+                let x = (level * indent_size) as f32 * layout.char_width - row.x_offset;
+                if x < 0.0 {
+                    continue;
+                }
                 new_rects.push(RowRect {
-                    display_row: DisplayRow::from(display_row as u32),
+                    display_row: row.display_row,
                     horizontal: (x..(x + 1.0)).into(),
                     vertical: RowVertical::FullRow,
                     color: theme.indent_guide,
@@ -470,20 +404,16 @@ pub(crate) fn update_rulers(
             continue;
         }
 
-        let m = rv.metrics();
+        let Some(layout) = rv.layout else {
+            continue;
+        };
 
         let mut new_rects: Vec<RowRect> = Vec::new();
-        for (_buffer_line, display_row) in visible_display_rows(
-            rv.fold,
-            rv.buffer.len_lines(),
-            m.line_height,
-            rv.scroll.y,
-            m.viewport_height,
-        ) {
+        for row in layout.lines.iter() {
             for ruler in &rulers.0 {
-                let x = ruler.column as f32 * m.char_width;
+                let x = ruler.column as f32 * layout.char_width - row.x_offset;
                 new_rects.push(RowRect {
-                    display_row: DisplayRow::from(display_row as u32),
+                    display_row: row.display_row,
                     horizontal: (x..(x + 1.0)).into(),
                     vertical: RowVertical::FullRow,
                     color: ruler.color.unwrap_or(theme.indent_guide),
@@ -540,10 +470,19 @@ pub(crate) fn update_fold_highlights(
         let m = rv.metrics();
 
         let mut new_rects: Vec<RowRect> = Vec::with_capacity(folded_regions.len());
+        let Some(layout) = rv.layout else {
+            continue;
+        };
         for start_line in folded_regions {
-            let display_row = rv.fold.actual_to_display_line(start_line) as u32;
+            // The placeholder line's last display row (it may wrap).
+            let line_end = rv.buffer.line(start_line).len_bytes();
+            let Some((display_row, _)) =
+                crate::text_view::locate_in_layout(layout, start_line, line_end)
+            else {
+                continue;
+            };
             new_rects.push(RowRect {
-                display_row: DisplayRow::from(display_row),
+                display_row,
                 horizontal: (0.0..m.viewport_width).into(),
                 vertical: RowVertical::GlyphBand,
                 color: theme.fold_marker,
@@ -617,11 +556,11 @@ pub(crate) fn update_whitespace_markers(mut editor_query: WhitespaceMarkersQuery
 
         let mut new_rects: Vec<RowRect> = Vec::new();
 
+        let Some(layout) = rv.layout else {
+            continue;
+        };
         if visible.start < visible.end {
             for buffer_line in visible.start..visible.end {
-                if rv.fold.is_line_hidden(buffer_line) {
-                    continue;
-                }
                 let line = rv.buffer.line(buffer_line);
                 let line_start_char = rv.buffer.line_to_char(buffer_line);
                 let line_chars = line.len_chars();
@@ -633,13 +572,14 @@ pub(crate) fn update_whitespace_markers(mut editor_query: WhitespaceMarkersQuery
                 let trim_end_col = line_trim_end_col(&chars);
                 let leading_end_col = line_leading_ws_end_col(&chars);
 
-                let display_row = rv.fold.actual_to_display_line(buffer_line) as u32;
-
                 let mut visual_col = 0usize;
+                let mut byte = 0usize;
                 for (col, ch) in chars.iter().enumerate() {
                     if *ch == '\n' || *ch == '\r' {
                         break;
                     }
+                    let ch_byte = byte;
+                    byte += ch.len_utf8();
                     let is_space = *ch == ' ';
                     let is_tab = *ch == '\t';
                     if !is_space && !is_tab {
@@ -661,13 +601,18 @@ pub(crate) fn update_whitespace_markers(mut editor_query: WhitespaceMarkersQuery
                             sel_ranges.iter().any(|(s, e)| abs >= *s && abs < *e)
                         }
                     };
-                    if show {
-                        let x_start = visual_col as f32 * m.char_width;
+                    // Where the layout drew this char: wrap- and fold-aware,
+                    // tab stops included. `None`: folded away or off screen.
+                    let placed = show
+                        .then(|| crate::text_view::locate_in_layout(layout, buffer_line, ch_byte))
+                        .flatten()
+                        .and_then(|(row, b)| Some((row, b, layout.x_at_byte(row, b)?)));
+                    if let Some((display_row, byte_in_row, x_start)) = placed {
                         if is_space {
                             let dot_half = (m.char_width * 0.07).max(0.4);
                             let center = x_start + m.char_width * 0.5;
                             new_rects.push(RowRect {
-                                display_row: DisplayRow::from(display_row),
+                                display_row,
                                 horizontal: ((center - dot_half)..(center + dot_half)).into(),
                                 vertical: RowVertical::Caret {
                                     height_fraction: 0.1,
@@ -676,10 +621,13 @@ pub(crate) fn update_whitespace_markers(mut editor_query: WhitespaceMarkersQuery
                                 corners: bevy_instanced_text::CornerRadii::ZERO,
                             });
                         } else {
-                            let x_end = (visual_col + tab_advance) as f32 * m.char_width;
+                            let x_end = layout
+                                .x_at_byte(display_row, SourceByte(byte_in_row.0 + 1))
+                                .filter(|&x| x > x_start)
+                                .unwrap_or(x_start + tab_advance as f32 * m.char_width);
                             let pad = m.char_width * 0.25;
                             new_rects.push(RowRect {
-                                display_row: DisplayRow::from(display_row),
+                                display_row,
                                 horizontal: ((x_start + pad)
                                     ..(x_end - pad).max(x_start + pad + 1.0))
                                     .into(),
@@ -763,12 +711,17 @@ pub(crate) fn should_auto_scroll(
 pub(crate) fn auto_scroll_to_cursor(mut editor_query: AutoScrollQuery) {
     for (rv, mut scroll_target) in editor_query.iter_mut() {
         let cursor_pos = scroll_target.cursor.position.0.min(rv.buffer.len_chars());
-        scroll_target.scrolled_to.0 = cursor_pos;
         let m = rv.metrics();
         if m.viewport_height < 1.0 || m.line_height < 1.0 {
+            scroll_target.scrolled_to.0 = cursor_pos;
             continue;
         }
         let line_index = rv.buffer.char_to_line(cursor_pos);
+        let (cursor_content_y, exact) = cursor_content_y(&rv, cursor_pos, line_index);
+        // An estimate runs again next frame, once the row is laid out.
+        if exact {
+            scroll_target.scrolled_to.0 = cursor_pos;
+        }
 
         let mut target = if scroll_target.animator.target == Vec2::ZERO && rv.scroll.0 != Vec2::ZERO
         {
@@ -776,7 +729,7 @@ pub(crate) fn auto_scroll_to_cursor(mut editor_query: AutoScrollQuery) {
         } else {
             scroll_target.animator.target
         };
-        let cursor_y = m.text_area_top - target.y + line_index as f32 * m.line_height;
+        let cursor_y = m.text_area_top - target.y + cursor_content_y;
 
         let margin_vertical = m.line_height * 2.0;
         let visible_top = margin_vertical;
@@ -792,8 +745,10 @@ pub(crate) fn auto_scroll_to_cursor(mut editor_query: AutoScrollQuery) {
         }
 
         if vertical_changed {
-            let line_count = rv.buffer.len_lines();
-            let content_height = line_count as f32 * m.line_height;
+            let content_height = rv.layout.filter(|l| !l.lines.is_empty()).map_or(
+                rv.buffer.len_lines() as f32 * m.line_height,
+                DisplayLayout::total_content_height,
+            );
             let max_scroll = (content_height - m.viewport_height + m.text_area_top).max(0.0);
             target.y = target.y.clamp(0.0, max_scroll);
         }
@@ -829,4 +784,38 @@ pub(crate) fn auto_scroll_to_cursor(mut editor_query: AutoScrollQuery) {
         }
         scroll_target.animator.target = target;
     }
+}
+
+/// Top of the cursor's display row in content coordinates (0 = first row,
+/// scroll not applied), counting folded and wrapped rows.
+///
+/// Exact (`true`) while the row is laid out, or when nothing is laid out
+/// yet. Otherwise the layout's row count is spread evenly over the buffer
+/// lines, like upstream's caret reveal; scrolling there lays the row out, so
+/// the next frame finds it exactly.
+fn cursor_content_y(
+    rv: &crate::settings::EditorRenderViewItem<'_, '_>,
+    cursor_pos: usize,
+    line_index: usize,
+) -> (f32, bool) {
+    let m = rv.metrics();
+    // No layout yet (or an empty one): buffer lines × line height.
+    let Some(layout) = rv.layout.filter(|l| !l.lines.is_empty()) else {
+        return (line_index as f32 * m.line_height, true);
+    };
+    let line_start = rv.buffer.line_to_char(line_index);
+    let byte_in_line = rv
+        .buffer
+        .line(line_index)
+        .slice(..cursor_pos - line_start)
+        .len_bytes();
+    if let Some(row) = crate::text_view::locate_in_layout(layout, line_index, byte_in_line)
+        .and_then(|(row, _)| layout.find_line(row))
+    {
+        // `y_top` is node-local: padding added, scroll subtracted.
+        return (row.y_top + rv.scroll.y - m.text_area_top, true);
+    }
+    let lines = rv.buffer.len_lines().max(1) as u64;
+    let estimated_row = line_index as u64 * u64::from(layout.total_display_rows) / lines;
+    (estimated_row as f32 * layout.line_height, false)
 }

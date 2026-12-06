@@ -111,9 +111,6 @@ pub(crate) fn update_diagnostic_underlines(
             if buffer_line < visible.start || buffer_line >= visible.end {
                 continue;
             }
-            if rv.fold.is_line_hidden(buffer_line) {
-                continue;
-            }
             let rope = rv.buffer.rope();
             if buffer_line >= rope.len_lines() {
                 continue;
@@ -143,11 +140,13 @@ pub(crate) fn update_diagnostic_underlines(
             let s_byte = line.slice(..start_char.min(line.len_chars())).len_bytes();
             let e_byte = line.slice(..end_char.min(line.len_chars())).len_bytes();
 
-            let fallback_row = rv.fold.actual_to_display_line(buffer_line);
-            let (start_row, start_byte_in_row) =
-                locate_in_layout(Some(layout), buffer_line, s_byte, fallback_row);
-            let (end_row, end_byte_in_row) =
-                locate_in_layout(Some(layout), buffer_line, e_byte, fallback_row);
+            let Some((start_row, start_byte_in_row)) =
+                locate_in_layout(layout, buffer_line, s_byte)
+            else {
+                continue;
+            };
+            let (end_row, end_byte_in_row) = locate_in_layout(layout, buffer_line, e_byte)
+                .unwrap_or((start_row, start_byte_in_row));
             let start_x = layout
                 .x_at_byte(start_row, start_byte_in_row)
                 .unwrap_or(start_char as f32 * m.char_width);

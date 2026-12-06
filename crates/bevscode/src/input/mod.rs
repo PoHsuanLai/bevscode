@@ -27,7 +27,7 @@ pub mod key_repeat;
 pub mod keybindings;
 pub mod keyboard;
 pub mod mouse;
-pub mod picking_backend;
+pub mod rope_search;
 pub mod word_boundary;
 
 #[cfg(feature = "leafwing")]

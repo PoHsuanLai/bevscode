@@ -44,6 +44,15 @@ impl Plugin for EditorLspPlugin {
             app.add_plugins(bevy_lsp::LspPlugin);
         }
 
+        app.register_type::<crate::types::events::CompletionApplied>()
+            .register_type::<crate::types::events::CompletionDismissed>()
+            .register_type::<crate::types::events::CompletionRequested>()
+            .register_type::<crate::types::events::HoverRequested>()
+            .register_type::<crate::types::events::RenameRequested>()
+            .register_type::<crate::types::events::SignatureHelpRequested>()
+            .register_type::<crate::settings::LspConfig>()
+            .register_type::<crate::settings::Suggest>();
+
         app.add_message::<NavigateToFile>();
         app.add_message::<MultipleLocations>();
         app.add_message::<WorkspaceEditRequested>();

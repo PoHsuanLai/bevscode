@@ -19,14 +19,11 @@ use crate::text_view::CellPx;
 use crate::text_view::ContentMetrics;
 use crate::types::FoldState;
 
-/// Buffer + fold state. Every overlay producer that reads text and needs
-/// to skip folded lines wants this group. CursorState / SelectionState
-/// are taken as `&'static` next to it on the rare system that needs
-/// them — most systems only need one or the other.
+/// The editor's rope buffer. CursorState / SelectionState are taken as
+/// `&'static` next to it on the systems that need them.
 #[derive(QueryData)]
 pub struct EditorBufferView {
     pub buffer: &'static InstancedText<RopeBuffer>,
-    pub fold: &'static FoldState,
 }
 
 /// Viewport + scroll + mono-cell metrics + optional display layout. The
@@ -86,6 +83,21 @@ impl EditorRenderViewItem<'_, '_> {
             text_area_top: self.computed.content_inset().min_inset.y * inv,
             text_area_left: self.computed.content_inset().min_inset.x * inv,
         }
+    }
+
+    /// The char offset under node-local `local_pos` (see
+    /// [`crate::text_view::char_at_local_pos`]).
+    pub fn char_at(&self, local_pos: bevy::math::Vec2) -> usize {
+        let m = self.metrics();
+        crate::text_view::char_at_local_pos(
+            local_pos,
+            &**self.buffer,
+            self.layout,
+            bevy::math::Vec2::new(m.text_area_left, m.text_area_top),
+            self.scroll.0,
+            m.line_height,
+            m.char_width,
+        )
     }
 }
 

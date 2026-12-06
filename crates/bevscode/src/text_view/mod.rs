@@ -10,20 +10,22 @@ pub use bevy_instanced_text::{
 
 pub use bevy_instanced_text_editor::{copy_selection, RopeBuffer};
 
-use bevy_instanced_text::{DisplayRow, MonoCellWidth, SourceByte};
+use bevy::math::Vec2;
+use bevy_instanced_text::{
+    DisplayRow, HitTestMetrics, LayoutRow, MonoCellWidth, SourceByte, TextContent,
+};
 
 /// Where byte `byte_in_line` of `buffer_line` is drawn: its laid-out
-/// `(display row, byte within the row)`, or `fallback_row` and the raw byte
-/// when the line is outside the layout window.
+/// `(display row, byte within the row)`, or `None` when that part of the line
+/// is outside the layout window (off screen, or hidden by a fold). The
+/// renderer drops anything placed on a row the layout doesn't hold, so callers
+/// skip those.
 pub fn locate_in_layout(
-    layout: Option<&DisplayLayout>,
+    layout: &DisplayLayout,
     buffer_line: usize,
     byte_in_line: usize,
-    fallback_row: usize,
-) -> (DisplayRow, SourceByte) {
-    layout
-        .and_then(|l| l.buffer_to_display(buffer_line as u32, SourceByte(byte_in_line)))
-        .unwrap_or((DisplayRow(fallback_row as u32), SourceByte(byte_in_line)))
+) -> Option<(DisplayRow, SourceByte)> {
+    layout.buffer_to_display(buffer_line as u32, SourceByte(byte_in_line))
 }
 
 /// The right edge of `row`'s text, if the row is laid out.
@@ -31,6 +33,42 @@ pub fn row_text_end(layout: &DisplayLayout, row: DisplayRow) -> Option<f32> {
     layout
         .find_line(row)
         .and_then(|line| layout.x_at_byte(row, SourceByte(line.text.len())))
+}
+
+/// The laid-out row painted at node-local `local_y` (the space
+/// `input::mouse::hit_to_local_px` returns; `LayoutRow::y_top` already
+/// includes padding and scroll). `None` above the first or below the last
+/// laid-out row.
+pub fn row_at_y(layout: &DisplayLayout, local_y: f32) -> Option<&LayoutRow> {
+    let idx = layout.lines.partition_point(|l| l.y_top <= local_y);
+    let row = layout.lines.get(idx.checked_sub(1)?)?;
+    let height = row.line_height.unwrap_or(layout.line_height);
+    (local_y < row.y_top + height).then_some(row)
+}
+
+/// The char offset under node-local `local_pos`, through upstream's
+/// fold-, wrap- and row-height-aware hit test.
+///
+/// `text_area_origin` is the node's content inset (the editor pads its text
+/// to make room for the gutter), in logical px.
+pub fn char_at_local_pos<T: TextContent>(
+    local_pos: Vec2,
+    content: &T,
+    layout: Option<&DisplayLayout>,
+    text_area_origin: Vec2,
+    scroll: Vec2,
+    fallback_line_height: f32,
+    fallback_cell_width: f32,
+) -> usize {
+    let metrics = HitTestMetrics {
+        text_area_origin,
+        scroll,
+        line_height: layout.map_or(fallback_line_height, |l| l.line_height),
+        cell_width: layout.map_or(fallback_cell_width, |l| l.char_width),
+        justify: bevy::text::Justify::Left,
+        content_width: 0.0,
+    };
+    bevy_instanced_text::local_pos_to_char_offset(local_pos, content, layout, metrics).0
 }
 
 /// Font size, in logical pixels, that an unmeasured cell width resolves

@@ -3,7 +3,7 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
-use bevy_instanced_text::MonoCellWidth;
+use bevy_instanced_text::DisplayLayout;
 use bevy_instanced_text_editor::RopeBuffer;
 use lsp_types::*;
 
@@ -27,9 +27,7 @@ type RequestInlayHintsQuery<'w, 's> = Query<
         Ref<'static, ComputedNode>,
         Option<&'static LspDocument>,
         &'static mut LspInlayHints,
-        &'static TextFont,
-        &'static bevy::text::LineHeight,
-        &'static MonoCellWidth,
+        Option<Ref<'static, DisplayLayout>>,
         Option<&'static crate::settings::Suggest>,
         Option<&'static LspDocumentOf>,
     ),
@@ -67,16 +65,16 @@ pub fn request_inlay_hints(
         computed,
         lsp_document,
         mut hint_state,
-        font,
-        lh,
-        _mono,
+        layout,
         suggest,
         document_of,
     )) = query.get_mut(focused)
     else {
         return;
     };
-    let line_height = crate::text_view::line_height_px(*lh, font.font_size);
+    let Some(layout) = layout else {
+        return;
+    };
     if !lsp_ready.is_ready(entity) || !capabilities.supports_inlay_hints() {
         return;
     }
@@ -94,6 +92,7 @@ pub fn request_inlay_hints(
         && !buffer.is_changed()
         && !scroll.is_changed()
         && !computed.is_changed()
+        && !layout.is_changed()
     {
         return;
     }
@@ -106,11 +105,14 @@ pub fn request_inlay_hints(
         return;
     };
 
-    let inv = computed.inverse_scale_factor();
-    let viewport_height = computed.size().y * inv;
-    let visible_start_line = (scroll.y / line_height) as u32;
-    let visible_lines = (viewport_height / line_height) as u32 + 10;
-    let visible_end_line = (visible_start_line + visible_lines).min(buffer.len_lines() as u32);
+    // The buffer lines the layout holds (fold- and wrap-aware), plus some
+    // slack below so a short scroll doesn't need a new request.
+    const SLACK_LINES: u32 = 10;
+    let (Some(first), Some(last)) = (layout.lines.first(), layout.lines.last()) else {
+        return;
+    };
+    let visible_start_line = first.buffer_row.0;
+    let visible_end_line = (last.buffer_row.0 + 1 + SLACK_LINES).min(buffer.len_lines() as u32);
 
     let range = Range {
         start: Position {

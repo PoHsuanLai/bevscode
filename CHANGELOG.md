@@ -42,6 +42,30 @@ enable `render` and `widgets`.
 - **Web:** Ctrl/Cmd+click on a link does nothing on `wasm32` (it failed to
   compile there before).
 
+### Row geometry from the display layout
+
+Everything that maps between buffer lines and screen rows now reads
+`bevy_instanced_text`'s `DisplayLayout`, which accounts for folds, soft wrap
+and per-row heights, instead of counting folded lines × line height. With
+`Wrapping::word_wrap` on, lines after a wrapped line used to get their indent
+guides, rulers, fold highlight, whitespace markers and alt/ctrl-click targets
+on the wrong row.
+
+- Clicks (alt-click, ctrl-click, LSP hover) use upstream's
+  `local_pos_to_char_offset`; the caret uses upstream's `caret_position`, so
+  it follows an IME composition.
+- Rulers and indent guides are drawn on every laid-out row, including wrap
+  continuation rows.
+- The fold highlight sits on the folded line's last display row.
+- Auto-scroll to the cursor counts folded and wrapped rows. A cursor outside
+  the laid-out rows is approached by estimate and settled the next frame.
+- LSP inlay hints are requested for the buffer lines the layout holds (plus
+  10 lines), so folds no longer shrink the requested range.
+- The LSP event types (`CompletionRequested`, `HoverRequested`, …) and
+  `LspConfig` / `Suggest` are registered for reflection by `EditorLspPlugin`,
+  so only with the `lsp` feature. Every other type is registered by the plugin
+  that owns it rather than all by `CursorPlugin`.
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`
@@ -63,3 +87,11 @@ enable `render` and `widgets`.
 - `ScrollConfig`, `ScrollbarConfig` and `ScrollbarVisibility` live in
   `bevscode::settings`; `KeyRepeatSettings` is a per-editor component in
   `bevscode::input::key_repeat` (re-exported from `bevscode::settings`).
+- `FoldState::display_to_actual_line` / `actual_to_display_line` are removed:
+  read rows from the `DisplayLayout` (`buffer_to_display`, `find_line`,
+  `bevscode::text_view::row_at_y`). `EditorBufferView` no longer has a `fold`
+  field.
+- `bevscode::text_view::locate_in_layout` takes a `&DisplayLayout` and returns
+  `Option<(DisplayRow, SourceByte)>` (`None` when the line isn't laid out)
+  instead of taking a fallback row.
+- `bevscode::input::picking_backend` → `bevscode::input::rope_search`.

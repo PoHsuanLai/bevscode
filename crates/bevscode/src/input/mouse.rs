@@ -1,25 +1,25 @@
 //! Editor-specific mouse interactions, observer-driven via `bevy_picking`.
 //!
-//! The plain-click cursor placement, drag-extend selection, and scroll wheel
-//! handling are owned by `bevy_instanced_text_editor`'s picking observers (which apply
-//! to any `TextView` entity). The editor adds **modifier-click** behavior on
-//! top: alt-click adds a secondary cursor, ctrl-click triggers LSP
-//! goto-definition, and the fold-gutter strip toggles fold regions.
+//! Plain-click cursor placement, drag-extend selection and the scroll wheel
+//! are `bevy_instanced_text`'s pointer observers (for every `SelectableText`
+//! view). The editor adds **modifier-click** behaviour on top: alt-click adds
+//! a secondary cursor, ctrl-click triggers LSP goto-definition, and the
+//! fold-gutter strip toggles fold regions.
 //!
-//! Each behavior lives in its own observer; there's no monolithic mouse
-//! handler. Selection state is the unified `SelectionState.selections` —
-//! `bevy_instanced_text_editor::TextViewDragState` is the unified drag-tracking
-//! Component.
+//! Each behaviour lives in its own observer; there's no monolithic mouse
+//! handler. Selection state is `SelectionState.selections`; drag tracking is
+//! upstream's `PointerDragState`.
 //!
 //! LSP hover is similarly an observer on `PointerMove`: when the cursor
 //! lingers on a position long enough, a hover request is sent. Mouse-leave
 //! resets the timer.
 //!
-//! All screen-to-char hit-testing flows through the fold-aware
-//! `screen_to_char_pos` helper so editors with active fold regions see the
-//! click land on the right buffer line.
+//! Screen-to-char hit-testing goes through upstream's
+//! `local_pos_to_char_offset` (`EditorRenderViewItem::char_at`), and
+//! screen-to-row through `text_view::row_at_y`: both read the
+//! `DisplayLayout`, so folds, soft wrap and per-row heights are accounted for.
 
-use crate::settings::GutterConfig;
+use crate::settings::{EditorRenderView, GutterConfig};
 use crate::text_view::InstancedText;
 use crate::types::*;
 use bevy::picking::events::PointerMove;
@@ -28,9 +28,8 @@ use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use bevy::ui::ScrollPosition;
-use bevy_instanced_text::{DisplayLayout, MonoCellWidth};
+use bevy_instanced_text::DisplayLayout;
 use bevy_instanced_text_editor::RopeBuffer;
-use ropey::Rope;
 
 type AltClickQuery<'w, 's> = Query<
     'w,
@@ -38,66 +37,28 @@ type AltClickQuery<'w, 's> = Query<
     (
         &'static mut SelectionState,
         &'static mut CursorState,
-        &'static InstancedText<RopeBuffer>,
-        &'static ScrollPosition,
-        &'static ComputedNode,
-        &'static FoldState,
-        &'static TextFont,
-        &'static bevy::text::LineHeight,
-        &'static MonoCellWidth,
-        Option<&'static DisplayLayout>,
+        EditorRenderView,
     ),
     With<CodeEditor>,
 >;
 
 #[cfg(feature = "lsp")]
-type CtrlClickQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static InstancedText<RopeBuffer>,
-        &'static ScrollPosition,
-        &'static ComputedNode,
-        &'static FoldState,
-        &'static TextFont,
-        &'static bevy::text::LineHeight,
-        &'static MonoCellWidth,
-        Option<&'static DisplayLayout>,
-        &'static crate::plugin::links::LinkRanges,
-    ),
-    With<CodeEditor>,
->;
+type CtrlClickQuery<'w, 's> =
+    Query<'w, 's, (EditorRenderView, &'static crate::plugin::links::LinkRanges), With<CodeEditor>>;
 
 #[cfg(feature = "lsp")]
-type HoverMoveQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static InstancedText<RopeBuffer>,
-        &'static ScrollPosition,
-        &'static ComputedNode,
-        &'static FoldState,
-        &'static TextFont,
-        &'static bevy::text::LineHeight,
-        &'static MonoCellWidth,
-        Option<&'static DisplayLayout>,
-        &'static crate::settings::LspConfig,
-    ),
-    With<CodeEditor>,
->;
+type HoverMoveQuery<'w, 's> =
+    Query<'w, 's, (EditorRenderView, &'static crate::settings::LspConfig), With<CodeEditor>>;
 
 type ClickPastEolQuery<'w, 's> = Query<
     'w,
     's,
     (
         &'static InstancedText<RopeBuffer>,
-        &'static ScrollPosition,
         &'static ComputedNode,
+        &'static ScrollPosition,
         &'static mut FoldState,
-        &'static TextFont,
-        &'static bevy::text::LineHeight,
-        &'static MonoCellWidth,
-        Option<&'static DisplayLayout>,
+        &'static DisplayLayout,
         &'static crate::settings::Folding,
     ),
     With<CodeEditor>,
@@ -129,7 +90,7 @@ use bevy_lsp::{CharOffset, LspOutbound, LspRequest, LspRequestId};
 ///
 /// Mirrors [`bevy_instanced_text::RowMetrics::pick_row_from_hit`]'s
 /// normalization step so every observer in this module agrees on the
-/// coordinate space before doing fold / scroll math.
+/// coordinate space before hit-testing.
 pub(crate) fn hit_to_local_px(
     hit: &bevy::picking::backend::HitData,
     computed: &ComputedNode,
@@ -138,60 +99,6 @@ pub(crate) fn hit_to_local_px(
     let inv = computed.inverse_scale_factor();
     let size = computed.size() * inv;
     Some(Vec2::new((norm.x + 0.5) * size.x, (norm.y + 0.5) * size.y))
-}
-
-/// Read-only context for the fold-aware screen→char hit-test.
-struct HitTestCtx<'a> {
-    rope: &'a Rope,
-    layout: Option<&'a DisplayLayout>,
-    mono: &'a MonoCellWidth,
-    line_height: f32,
-    text_area_left: f32,
-    text_area_top: f32,
-    fold_state: &'a FoldState,
-    scroll_y: f32,
-}
-
-/// Convert a viewport-local pixel position to a character index in the rope,
-/// honoring fold-state's display-row → buffer-line mapping. Used by every
-/// editor mouse observer that needs to know which character was clicked.
-fn screen_to_char_pos(screen_pos: Vec2, ctx: &HitTestCtx<'_>) -> usize {
-    let relative_x = screen_pos.x - ctx.text_area_left;
-    // scroll_y is positive-downward: add to shift content up relative to viewport.
-    let relative_y = screen_pos.y - ctx.text_area_top + ctx.scroll_y;
-
-    let display_row = (relative_y / ctx.line_height).max(0.0) as usize;
-    let buffer_line = ctx.fold_state.display_to_actual_line(display_row);
-
-    let line_count = ctx.rope.len_lines();
-    if buffer_line >= line_count {
-        return ctx.rope.len_chars();
-    }
-
-    let line_start_char = ctx.rope.line_to_char(buffer_line);
-
-    if let Some(layout) = ctx.layout {
-        let display_row = bevy_instanced_text::DisplayRow(display_row as u32);
-        if let Some(byte_in_row) = layout.byte_at_x(display_row, relative_x) {
-            let row = layout.find_line(display_row);
-            let row_buffer_line = row.map(|r| r.buffer_row.as_usize()).unwrap_or(buffer_line);
-            let buffer_byte_offset = row.map(|r| r.buffer_byte_offset.0).unwrap_or(0);
-            let line_start_byte = ctx.rope.line_to_byte(row_buffer_line);
-            let line_end_byte = if row_buffer_line + 1 < line_count {
-                ctx.rope.line_to_byte(row_buffer_line + 1)
-            } else {
-                ctx.rope.len_bytes()
-            };
-            let abs_byte =
-                (line_start_byte + buffer_byte_offset + byte_in_row.0).min(line_end_byte);
-            return ctx.rope.byte_to_char(abs_byte);
-        }
-    }
-
-    let col = (relative_x / ctx.mono.px()).max(0.0) as usize;
-    let line_len = ctx.rope.line(buffer_line).len_chars().saturating_sub(1);
-    let char_in_line = col.min(line_len);
-    line_start_char + char_in_line
 }
 
 /// Fold-gutter click observer: toggle fold regions when the click lands in
@@ -270,7 +177,7 @@ pub fn on_click_past_eol_unfold(
         return;
     }
     let entity = trigger.event().entity;
-    let Ok((buffer, scroll, computed, mut fold_state, font, lh, mono, layout, folding)) =
+    let Ok((buffer, computed, scroll, mut fold_state, layout, folding)) =
         editor_query.get_mut(entity)
     else {
         return;
@@ -281,30 +188,29 @@ pub fn on_click_past_eol_unfold(
     let Some(local_pos) = hit_to_local_px(&trigger.event().hit, computed) else {
         return;
     };
-    let inv = computed.inverse_scale_factor();
-    let line_height = crate::text_view::line_height_px(*lh, font.font_size);
-    let text_area_top = computed.content_inset().min_inset.y * inv;
-    let text_area_left = computed.content_inset().min_inset.x * inv;
-    let relative_y = local_pos.y - text_area_top + scroll.y;
-    if relative_y < 0.0 || line_height <= 0.0 {
+    let Some(row) = crate::text_view::row_at_y(layout, local_pos.y) else {
+        return;
+    };
+    let buffer_line = row.buffer_row.as_usize();
+    if buffer_line >= buffer.rope().len_lines() || !fold_state.is_foldable_line(buffer_line) {
         return;
     }
-    let display_row = (relative_y / line_height) as usize;
-    let buffer_line = fold_state.display_to_actual_line(display_row);
-    if buffer_line >= buffer.rope().len_lines() {
+    // Only the line's last display row reaches its end of line.
+    let line_bytes = buffer.line(buffer_line).len_bytes();
+    let Some((last_row, byte_in_row)) =
+        crate::text_view::locate_in_layout(layout, buffer_line, line_bytes)
+    else {
+        return;
+    };
+    if last_row != row.display_row {
         return;
     }
-    let line_chars = buffer.line(buffer_line).len_chars().saturating_sub(1);
-    let last_x = layout
-        .and_then(|l| {
-            l.x_at_byte(
-                bevy_instanced_text::DisplayRow(display_row as u32),
-                bevy_instanced_text::SourceByte(buffer.line(buffer_line).len_bytes()),
-            )
-        })
-        .unwrap_or(line_chars as f32 * mono.px());
-    let relative_x = local_pos.x - text_area_left;
-    if relative_x > last_x + mono.px() && fold_state.is_foldable_line(buffer_line) {
+    let Some(last_x) = layout.x_at_byte(last_row, byte_in_row) else {
+        return;
+    };
+    let text_area_left = computed.content_inset().min_inset.x * computed.inverse_scale_factor();
+    let relative_x = local_pos.x - text_area_left + scroll.x - row.x_offset;
+    if relative_x > last_x + layout.char_width {
         if let Some(region) = fold_state
             .regions
             .iter_mut()
@@ -317,9 +223,9 @@ pub fn on_click_past_eol_unfold(
 
 /// Alt+click observer: add a secondary cursor at the clicked character.
 ///
-/// `bevy_instanced_text_interaction::on_pointer_press` already skips writing
-/// selection when Alt is held, so this observer owns the alt-click semantic
-/// exclusively — no fight with the plain-click path.
+/// Upstream's `on_pointer_press` also handles this press: with Alt held
+/// (`TextInteractionBindings::block_select`) it starts a block selection at
+/// the clicked character.
 pub fn on_alt_click(
     trigger: On<PointerPress>,
     mut editor_query: AltClickQuery,
@@ -339,31 +245,15 @@ pub fn on_alt_click(
         return;
     }
     let entity = trigger.event().entity;
-    let Ok((mut sel, mut cursor, buffer, scroll, computed, fold_state, font, lh, mono, layout)) =
-        editor_query.get_mut(entity)
-    else {
+    let Ok((mut sel, mut cursor, view)) = editor_query.get_mut(entity) else {
         return;
     };
-    let Some(local_pos) = hit_to_local_px(&trigger.event().hit, computed) else {
+    let Some(local_pos) = hit_to_local_px(&trigger.event().hit, view.computed) else {
         return;
     };
+    let char_pos = view.char_at(local_pos);
 
-    let inv = computed.inverse_scale_factor();
-    let char_pos = screen_to_char_pos(
-        local_pos,
-        &HitTestCtx {
-            rope: buffer.rope(),
-            layout,
-            mono,
-            line_height: crate::text_view::line_height_px(*lh, font.font_size),
-            text_area_left: computed.content_inset().min_inset.x * inv,
-            text_area_top: computed.content_inset().min_inset.y * inv,
-            fold_state,
-            scroll_y: scroll.y,
-        },
-    );
-
-    sel.add_selection_cursor_at(&**buffer, char_pos);
+    sel.add_selection_cursor_at(&**view.buffer, char_pos);
     sel.refresh_primary_cursor(&mut cursor);
 
     #[cfg(feature = "lsp")]
@@ -404,35 +294,21 @@ pub fn on_ctrl_click_goto_definition(
         return;
     }
     let entity = trigger.event().entity;
-    let Ok((buffer, scroll, computed, fold_state, font, lh, mono, layout, link_ranges)) =
-        editor_query.get(entity)
-    else {
+    let Ok((view, link_ranges)) = editor_query.get(entity) else {
         return;
     };
+    let buffer = view.buffer;
     let Ok((lsp_document, document_of, capabilities)) = lsp_query.get(entity) else {
         return;
     };
     let Some(doc) = lsp_document else {
         return;
     };
-    let Some(local_pos) = hit_to_local_px(&trigger.event().hit, computed) else {
+    let Some(local_pos) = hit_to_local_px(&trigger.event().hit, view.computed) else {
         return;
     };
 
-    let inv = computed.inverse_scale_factor();
-    let char_pos = screen_to_char_pos(
-        local_pos,
-        &HitTestCtx {
-            rope: buffer.rope(),
-            layout,
-            mono,
-            line_height: crate::text_view::line_height_px(*lh, font.font_size),
-            text_area_left: computed.content_inset().min_inset.x * inv,
-            text_area_top: computed.content_inset().min_inset.y * inv,
-            fold_state,
-            scroll_y: scroll.y,
-        },
-    );
+    let char_pos = view.char_at(local_pos);
 
     let click_line = buffer.rope().char_to_line(char_pos);
     let click_col = char_pos - buffer.rope().line_to_char(click_line);
@@ -481,11 +357,10 @@ pub fn on_pointer_move_for_hover(
     >,
 ) {
     let entity = trigger.event().entity;
-    let Ok((buffer, scroll, computed, fold_state, font, lh, mono, layout, hover_settings)) =
-        editor_query.get(entity)
-    else {
+    let Ok((view, hover_settings)) = editor_query.get(entity) else {
         return;
     };
+    let (buffer, computed, mono) = (view.buffer, view.computed, view.mono);
     if !hover_settings.hover.enabled {
         return;
     }
@@ -529,21 +404,7 @@ pub fn on_pointer_move_for_hover(
     }
     hover_state.last_pointer_pos = Some(local_pos);
 
-    let inv = computed.inverse_scale_factor();
-    let line_height = crate::text_view::line_height_px(*lh, font.font_size);
-    let char_pos = screen_to_char_pos(
-        local_pos,
-        &HitTestCtx {
-            rope: buffer.rope(),
-            layout,
-            mono,
-            line_height,
-            text_area_left: computed.content_inset().min_inset.x * inv,
-            text_area_top: computed.content_inset().min_inset.y * inv,
-            fold_state,
-            scroll_y: scroll.y,
-        },
-    );
+    let char_pos = view.char_at(local_pos);
 
     // Sticky hover: while a popup is up and the cursor is still inside
     // the LSP range the response describes, do nothing. Re-arming the

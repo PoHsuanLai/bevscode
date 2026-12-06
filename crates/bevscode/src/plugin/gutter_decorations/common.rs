@@ -90,39 +90,14 @@ where
     by_editor
 }
 
-/// Inverse of `RowGeometry::compute`: given an editor-local y in
-/// screen pixels (the same coordinate space as a UI pointer's
-/// `local_pos.y`), return the buffer line the renderer painted at
-/// that y. Returns `None` when the y falls outside any shaped row
-/// (off-screen / before-first-row / after-last-row / layout not yet
-/// produced).
-///
-/// This is what every click / hover hit-test should use instead of
-/// `(y / line_height) as usize` + `FoldState::display_to_actual_line`.
-/// The arithmetic-only path ignores soft-wrap continuation rows; the
-/// renderer's `DisplayLayout` is the only place that knows where each
-/// buffer line landed after fold + wrap + per-row line-height
-/// overrides.
-///
-/// `local_y` should be in the editor's own logical px coordinate
-/// frame — what `mouse::hit_to_local_px` returns. `ShapedLine::y_top`
-/// is already in that frame (it's `text_area_top - scroll +
-/// display_row * line_height`), so no caller-side padding / scroll
-/// adjustment is needed.
+/// The buffer line painted at editor-local `local_y` (what
+/// `mouse::hit_to_local_px` returns), or `None` outside every laid-out row.
+/// Fold-, wrap- and row-height-aware: see [`crate::text_view::row_at_y`].
 pub fn buffer_line_at_y(
     layout: &bevy_instanced_text::DisplayLayout,
     local_y: f32,
 ) -> Option<usize> {
-    for line in layout.lines.iter() {
-        let row_h = line.line_height.unwrap_or(layout.line_height);
-        if local_y < line.y_top {
-            return None;
-        }
-        if local_y < line.y_top + row_h {
-            return Some(line.buffer_row.as_usize());
-        }
-    }
-    None
+    crate::text_view::row_at_y(layout, local_y).map(|row| row.buffer_row.as_usize())
 }
 
 /// Diff-write a position-and-size update onto a Node, only touching
