@@ -1,5 +1,4 @@
 use crate::text_view::CellPx;
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
 use bevy_instanced_text_editor::RopeBuffer;
@@ -11,7 +10,7 @@ use crate::types::{CodeEditor, CursorState};
 use super::super::components::SignatureHelpPopupData;
 use super::super::state::LspSignatureHelpPopup;
 use super::{
-    buffer_position, despawn_popups_except, despawn_popups_for_editor, has_popup_for_editor,
+    buffer_position, despawn_orphan_popups, despawn_popups_for_editor, has_popup_for_editor,
     upsert_popup,
 };
 
@@ -64,76 +63,68 @@ pub fn sync_signature_help_popup(
     mut commands: Commands,
     query: SignatureHelpSyncQuery,
     existing: Query<(Entity, &SignatureHelpPopupData)>,
-    input_focus: Res<InputFocus>,
 ) {
-    let focused = input_focus.get();
-    despawn_popups_except(&mut commands, &existing, focused);
+    despawn_orphan_popups(&mut commands, &existing, |editor| query.contains(editor));
+    for (editor, sig_state, cursor_state, buffer, font, mono) in &query {
+        let Some(signature) = sig_state.current_signature() else {
+            despawn_popups_for_editor(&mut commands, &existing, editor);
+            continue;
+        };
 
-    let Some(focused) = focused else {
-        return;
-    };
-    let Ok((editor, sig_state, cursor_state, buffer, font, mono)) = query.get(focused) else {
-        return;
-    };
+        let already_exists = has_popup_for_editor(&existing, editor);
+        if already_exists
+            && !sig_state.is_changed()
+            && !cursor_state.is_changed()
+            && !buffer.is_changed()
+            && !font.is_changed()
+            && !mono.is_changed()
+        {
+            continue;
+        }
 
-    let Some(signature) = sig_state.current_signature() else {
-        despawn_popups_for_editor(&mut commands, &existing, editor);
-        return;
-    };
+        let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.position.0));
 
-    let already_exists = has_popup_for_editor(&existing, editor);
-    if already_exists
-        && !sig_state.is_changed()
-        && !cursor_state.is_changed()
-        && !buffer.is_changed()
-        && !font.is_changed()
-        && !mono.is_changed()
-    {
-        return;
+        let font_size = crate::text_view::font_size_px(font.font_size) * 0.9;
+        let padding = 8.0;
+
+        let sig_label = &signature.label;
+        let box_width = (sig_label.chars().count() as f32 * mono.px() * 0.9 + padding * 2.0)
+            .clamp(100.0, 600.0);
+        let box_height = font_size * 1.4 + padding * 2.0;
+
+        let parameter_ranges = signature
+            .parameters
+            .as_ref()
+            .map(|params| {
+                params
+                    .iter()
+                    .filter_map(|p| match &p.label {
+                        lsp_types::ParameterLabel::LabelOffsets(offsets) => {
+                            utf16_range_to_utf8_bytes(sig_label, offsets[0], offsets[1])
+                        }
+                        lsp_types::ParameterLabel::Simple(s) => sig_label
+                            .find(s.as_str())
+                            .map(|start| (start, start + s.len())),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let popup_data = SignatureHelpPopupData {
+            editor,
+            line,
+            character,
+            label: sig_label.clone(),
+            active_parameter: sig_state.active_parameter,
+            parameter_ranges,
+            total_signatures: sig_state.signatures.len(),
+            current_index: sig_state.active_signature,
+            width: box_width,
+            height: box_height,
+        };
+
+        upsert_popup(&mut commands, &existing, popup_data, "SignatureHelpPopup");
     }
-
-    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.position.0));
-
-    let font_size = crate::text_view::font_size_px(font.font_size) * 0.9;
-    let padding = 8.0;
-
-    let sig_label = &signature.label;
-    let box_width =
-        (sig_label.chars().count() as f32 * mono.px() * 0.9 + padding * 2.0).clamp(100.0, 600.0);
-    let box_height = font_size * 1.4 + padding * 2.0;
-
-    let parameter_ranges = signature
-        .parameters
-        .as_ref()
-        .map(|params| {
-            params
-                .iter()
-                .filter_map(|p| match &p.label {
-                    lsp_types::ParameterLabel::LabelOffsets(offsets) => {
-                        utf16_range_to_utf8_bytes(sig_label, offsets[0], offsets[1])
-                    }
-                    lsp_types::ParameterLabel::Simple(s) => sig_label
-                        .find(s.as_str())
-                        .map(|start| (start, start + s.len())),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let popup_data = SignatureHelpPopupData {
-        editor,
-        line,
-        character,
-        label: sig_label.clone(),
-        active_parameter: sig_state.active_parameter,
-        parameter_ranges,
-        total_signatures: sig_state.signatures.len(),
-        current_index: sig_state.active_signature,
-        width: box_width,
-        height: box_height,
-    };
-
-    upsert_popup(&mut commands, &existing, popup_data, "SignatureHelpPopup");
 }
 
 #[cfg(test)]

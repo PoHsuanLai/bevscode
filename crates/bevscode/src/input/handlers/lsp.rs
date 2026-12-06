@@ -1,8 +1,5 @@
 //! LSP command observers: RenameSymbol. (RequestCompletion is
 //! `completion::on_request_completion`.)
-//!
-//! Goto-definition is mouse-driven (`input::mouse::on_ctrl_click_goto_definition`);
-//! there is no keyboard handler.
 
 use crate::input::commands::RenameSymbol;
 use crate::types::*;

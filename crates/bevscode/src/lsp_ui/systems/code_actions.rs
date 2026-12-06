@@ -1,7 +1,6 @@
-//! Code actions: handle responses, request, and execute code actions.
+//! Code actions: answers into the popup state, and running an action.
 
 use bevy::prelude::*;
-use lsp_types::*;
 
 use crate::types::CodeEditor;
 
@@ -9,7 +8,7 @@ use super::super::state::{CodeActionsLifecycle, LspCodeActionsPopup};
 use crate::lsp_ui::workspace_edit::{is_empty, WorkspaceEditRequested, WorkspaceEdits};
 use bevy_lsp::{
     CodeActionOrCommand, LspCodeActionsResponse, LspDocumentOf, LspOutbound, LspRequest,
-    LspRequestId, LspServerCapabilities,
+    LspRequestId,
 };
 
 pub fn on_lsp_code_actions(
@@ -31,33 +30,6 @@ pub fn on_lsp_code_actions(
     }
     action_state.actions = ev.actions.clone();
     action_state.selected_index = 0;
-}
-
-/// Send `textDocument/codeAction`, stamped onto [`CodeActionsLifecycle`].
-#[allow(clippy::too_many_arguments)]
-pub fn request_code_actions(
-    entity: Entity,
-    document_of: Option<&LspDocumentOf>,
-    capabilities: &LspServerCapabilities,
-    uri: &Url,
-    range: Range,
-    diagnostics: Vec<Diagnostic>,
-    actions_lifecycle: &mut CodeActionsLifecycle,
-    lsp_requests: &mut MessageWriter<LspRequest>,
-) {
-    if capabilities.supports_code_actions() {
-        let id = actions_lifecycle.new_request();
-        lsp_requests.write(LspRequest::routed(
-            entity,
-            document_of,
-            LspOutbound::CodeAction {
-                uri: uri.clone(),
-                range,
-                diagnostics,
-                id,
-            },
-        ));
-    }
 }
 
 /// Execute a code action (emitting workspace edits if present, then dispatching

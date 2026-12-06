@@ -1,6 +1,7 @@
 //! Editor-coupled LSP UI adapter.
 
 pub mod capabilities;
+pub mod commands;
 pub mod completion;
 pub mod components;
 pub mod event_listeners;
@@ -46,9 +47,8 @@ pub mod prelude {
         sync_inlay_hints, sync_rename_input, sync_signature_help_popup,
     };
     pub use super::systems::{
-        execute_code_action, handle_lsp_diagnostics, request_code_actions, request_inlay_hints,
-        request_signature_help, sync_lsp_document, DiagnosticMarker, LocationType,
-        MultipleLocations, NavigateToFile,
+        execute_code_action, handle_lsp_diagnostics, request_inlay_hints, sync_lsp_document,
+        DiagnosticMarker, LocationType, MultipleLocations, NavigateToFile,
     };
     pub use super::workspace_edit::{WorkspaceEditRequested, WorkspaceEdits};
 }

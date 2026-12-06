@@ -128,9 +128,9 @@ pub struct RenameSymbol {
 }
 
 /// Request hover information for the character at `char_index`, after the
-/// editor's hover delay ([`LspConfig::hover`](crate::settings::LspConfig)),
-/// for example from a "show hover" key. Hovering with the pointer doesn't
-/// need it: the editor runs that itself.
+/// editor's hover delay ([`LspConfig::hover`](crate::settings::LspConfig)).
+/// Past the end of a line, the line's last char. Resting the pointer on a
+/// char triggers this; a "show hover" key can too.
 #[cfg(feature = "lsp")]
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]
@@ -177,6 +177,79 @@ pub struct DismissCompletion {
     pub entity: Entity,
 }
 
+/// Go to the definition of the symbol at `char_index`, or at the primary
+/// caret when `None`. Ctrl+click triggers this. A definition in the same
+/// file moves the caret there; one elsewhere triggers
+/// [`NavigateToFile`](crate::lsp_ui::NavigateToFile), and several trigger
+/// [`MultipleLocations`](crate::lsp_ui::MultipleLocations), for the app.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct GotoDefinition {
+    /// The editor the command is for.
+    pub entity: Entity,
+    /// Char index into the editor's text; `None` for the primary caret.
+    pub char_index: Option<usize>,
+}
+
+/// Find the references to the symbol at `char_index`, or at the primary
+/// caret when `None`. The answer arrives as
+/// [`MultipleLocations`](crate::lsp_ui::MultipleLocations) for the app to
+/// list.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct FindReferences {
+    /// The editor the command is for.
+    pub entity: Entity,
+    /// Char index into the editor's text; `None` for the primary caret.
+    pub char_index: Option<usize>,
+}
+
+/// Format the whole document with the language server, using the editor's
+/// [`Indentation`](crate::settings::Indentation). Ignored when the editor
+/// is read-only.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct FormatDocument {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Ask the language server for code actions at the primary selection,
+/// passing the diagnostics that overlap it, and list them in the code
+/// actions popup. Ignored when the editor is read-only.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct RequestCodeActions {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Apply the code action at `index` in the code actions popup, resolving
+/// it with the server first when it comes without an edit. Enter and a
+/// click on a row apply through this.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ApplyCodeAction {
+    /// The editor the command is for.
+    pub entity: Entity,
+    /// Position in the popup's actions.
+    pub index: usize,
+}
+
+/// Close the code actions popup without applying an action.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct DismissCodeActions {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
 pub(crate) fn register(app: &mut App) {
     app.register_type::<ToggleFold>()
         .register_type::<Fold>()
@@ -194,5 +267,11 @@ pub(crate) fn register(app: &mut App) {
         .register_type::<RequestHover>()
         .register_type::<RequestSignatureHelp>()
         .register_type::<ApplyCompletion>()
-        .register_type::<DismissCompletion>();
+        .register_type::<DismissCompletion>()
+        .register_type::<GotoDefinition>()
+        .register_type::<FindReferences>()
+        .register_type::<FormatDocument>()
+        .register_type::<RequestCodeActions>()
+        .register_type::<ApplyCodeAction>()
+        .register_type::<DismissCodeActions>();
 }
