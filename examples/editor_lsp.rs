@@ -11,8 +11,8 @@
 //! `rust-analyzer` on `PATH` (`rustup component add rust-analyzer`).
 
 use bevscode::lsp_ui::{attach_lsp, spawn_language_service, LspClient, LspRequest};
-use bevscode::prelude::{BufferAnchorParam, RopeBuffer, *};
-use bevscode::types::{CodeEditor, CursorState};
+use bevscode::prelude::*;
+use bevscode::types::CodeEditor;
 use bevy::prelude::*;
 use bevy_lsp::messages::{LspLogReceived, LspShowMessageReceived};
 
@@ -55,14 +55,7 @@ fn main() {
 
     app.add_systems(Startup, (setup_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor)
-        .add_systems(
-            Update,
-            (
-                display_lsp_info,
-                auto_request_completion,
-                log_lsp_server_messages,
-            ),
-        )
+        .add_systems(Update, (display_lsp_info, log_lsp_server_messages))
         .run();
 }
 
@@ -199,27 +192,4 @@ fn display_lsp_info(query: Query<&LspClient, Changed<LspClient>>) {
     if !query.is_empty() {
         debug!("LSP client state changed");
     }
-}
-
-/// Auto-trigger completion requests after typing.
-fn auto_request_completion(
-    editor_query: Query<(&CursorState, Ref<InstancedText<RopeBuffer>>), With<CodeEditor>>,
-    mut writer: MessageWriter<bevscode::types::events::CompletionRequested>,
-    _anchors: BufferAnchorParam<RopeBuffer>,
-) {
-    let Ok((cursor, buffer)) = editor_query.single() else {
-        return;
-    };
-
-    if !buffer.is_changed() {
-        return;
-    }
-
-    let cursor_pos = cursor.position.0.min(buffer.rope().len_chars());
-    if cursor_pos == 0 {
-        return;
-    }
-    writer.write(bevscode::types::events::CompletionRequested::new(
-        cursor_pos,
-    ));
 }

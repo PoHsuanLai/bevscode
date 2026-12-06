@@ -944,12 +944,19 @@ fn rename_failure_surfaces_even_with_unrelated_request_id() {
 #[test]
 fn rename_applies_current_document_locally_and_forwards_only_other_files() {
     use bevscode::lsp_ui::WorkspaceEditRequested;
-    use bevy::ecs::message::Messages;
     use bevy_lsp::LspRenameResponse;
     use lsp_types::{Position, Range, TextEdit, WorkspaceEdit};
     use std::collections::HashMap;
 
+    #[derive(Resource, Default)]
+    struct Forwarded(Vec<WorkspaceEditRequested>);
+
     let mut app = make_editor_lsp_app();
+    app.init_resource::<Forwarded>().add_observer(
+        |ev: On<WorkspaceEditRequested>, mut seen: ResMut<Forwarded>| {
+            seen.0.push(ev.event().clone());
+        },
+    );
     let (_, editor, uri) = attach_editor_with_encoding(&mut app, "let x = 1;", None);
     let other = Url::parse("file:///tmp/lsp_integration/other.rs").unwrap();
     let edit_at = |new_text: &str| TextEdit {
@@ -971,16 +978,40 @@ fn rename_applies_current_document_locally_and_forwards_only_other_files() {
     app.update();
 
     assert_eq!(editor_text(&app, editor), "let renamed = 1;");
-    let forwarded: Vec<_> = app
-        .world_mut()
-        .resource_mut::<Messages<WorkspaceEditRequested>>()
-        .drain()
-        .collect();
+    let forwarded = &app.world().resource::<Forwarded>().0;
     assert_eq!(forwarded.len(), 1);
+    assert_eq!(forwarded[0].entity, editor, "triggered on the editor");
     let changes = forwarded[0].edit.changes.as_ref().unwrap();
     assert!(
         !changes.contains_key(&uri),
         "current doc was already applied locally"
     );
     assert!(changes.contains_key(&other));
+}
+
+/// The completion commands act on the editor they name, focused or not.
+#[test]
+fn dismiss_completion_targets_the_named_editor() {
+    use bevscode::input::commands::DismissCompletion;
+    use bevscode::lsp_ui::completion::LspCompletionPopup;
+
+    let mut app = make_editor_lsp_app();
+    let (_, editor, _) = attach_editor_with_encoding(&mut app, "let x = 1;", None);
+    app.world_mut()
+        .resource_mut::<bevy::input_focus::InputFocus>()
+        .clear();
+    app.world_mut()
+        .get_mut::<LspCompletionPopup>(editor)
+        .unwrap()
+        .visible = true;
+
+    app.world_mut()
+        .trigger(DismissCompletion { entity: editor });
+    assert!(
+        !app.world()
+            .get::<LspCompletionPopup>(editor)
+            .unwrap()
+            .visible,
+        "the named editor's popup closes without focus"
+    );
 }

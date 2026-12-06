@@ -237,7 +237,7 @@ impl Plugin for EditorUiPlugin {
         // The editor's `EntityCursor` only reaches the window through Bevy's
         // `CursorIconPlugin` (Feathers adds it; `DefaultPlugins` does not).
         // Optional, so a warning rather than a panic.
-        if app.is_plugin_added::<bevy::winit::WinitPlugin>()
+        if app.is_plugin_added::<bevy::window::WindowPlugin>()
             && !app.is_plugin_added::<bevy::picking::cursor::CursorIconPlugin>()
         {
             warn!(

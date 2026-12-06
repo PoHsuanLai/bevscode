@@ -5,8 +5,8 @@ use bevy_instanced_text_editor::{
 };
 use bevy_lsp::{LspDocumentOf, LspOutbound, LspRequest, LspRequestId, LspServerCapabilities};
 
+use crate::input::commands::{ApplyCompletion, DismissCompletion};
 use crate::text_view::InstancedText;
-use crate::types::events::{CompletionApplied, CompletionDismissed};
 use crate::types::{CodeEditor, CursorState};
 
 use super::super::completion::{CompletionResolveState, LspCompletionPopup, UnifiedCompletionItem};
@@ -41,21 +41,18 @@ type DismissCompletionQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-pub fn listen_dismiss_completion(
-    mut events: MessageReader<CompletionDismissed>,
+/// Close the completion popup for a [`DismissCompletion`].
+pub fn on_dismiss_completion(
+    trigger: On<DismissCompletion>,
     mut query: Query<(&mut LspCompletionPopup, &mut CompletionLifecycle), With<CodeEditor>>,
-    input_focus: Res<InputFocus>,
 ) {
-    let Some(focused) = input_focus.get() else {
+    let Ok((mut completion_state, mut completion_lifecycle)) =
+        query.get_mut(trigger.event().entity)
+    else {
         return;
     };
-    let Ok((mut completion_state, mut completion_lifecycle)) = query.get_mut(focused) else {
-        return;
-    };
-    for _event in events.read() {
-        completion_state.dismiss();
-        completion_lifecycle.dismiss();
-    }
+    completion_state.dismiss();
+    completion_lifecycle.dismiss();
 }
 
 /// Selection-change driver for `completionItem/resolve`. Owns the `&mut`
@@ -157,19 +154,13 @@ pub fn dismiss_completion_on_cursor_move(
     }
 }
 
-/// Listens to CompletionApplied. Applies the edit synchronously via
+/// Accepts the item an [`ApplyCompletion`] names. Applies the edit synchronously via
 /// `EditHistoryState::replace_range` (rather than emitting
 /// `ReplaceRangeRequested`) so that, when the inserted item carries
 /// snippet syntax, we can immediately create anchors for the tabstops
 /// from the post-edit rope and start a `TabstopSession`.
-pub fn listen_apply_completion(
-    mut events: MessageReader<CompletionApplied>,
-    mut query: ApplyCompletionQuery,
-    input_focus: Res<InputFocus>,
-) {
-    let Some(focused) = input_focus.get() else {
-        return;
-    };
+pub fn on_apply_completion(trigger: On<ApplyCompletion>, mut query: ApplyCompletionQuery) {
+    let event = trigger.event();
     let Ok((
         mut sel,
         mut hist,
@@ -178,91 +169,88 @@ pub fn listen_apply_completion(
         mut completion_state,
         mut completion_lifecycle,
         mut session,
-    )) = query.get_mut(focused)
+    )) = query.get_mut(event.entity)
     else {
         return;
     };
-    for event in events.read() {
-        let filtered = completion_state.filtered_items();
-        if event.item_index >= filtered.len() {
-            continue;
+    let filtered = completion_state.filtered_items();
+    if event.item_index >= filtered.len() {
+        return;
+    }
+    let item = &filtered[event.item_index];
+
+    let cursor_pos = cursor_state.position.0.min(buffer.len_chars());
+    let line = buffer.char_to_line(cursor_pos);
+    let line_start = buffer.line_to_char(line);
+    let start_pos = completion_state
+        .start_char_index
+        .max(line_start)
+        .min(cursor_pos);
+
+    // Decide whether the item carries snippet syntax. LSP marks this
+    // explicitly via `insert_text_format`; we only treat snippet items
+    // (rust-analyzer marks function calls / for-loops / etc.) — word
+    // completions go through verbatim.
+    let parsed = match item {
+        UnifiedCompletionItem::Lsp(lsp_item)
+            if lsp_item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET) =>
+        {
+            Some(snippet::parse(
+                lsp_item.insert_text.as_deref().unwrap_or(&lsp_item.label),
+            ))
         }
-        let item = &filtered[event.item_index];
+        _ => None,
+    };
+    let plain_text = match &parsed {
+        Some(p) => p.text.clone(),
+        None => item.insert_text().to_string(),
+    };
 
-        let cursor_pos = cursor_state.position.0.min(buffer.len_chars());
-        let line = buffer.char_to_line(cursor_pos);
-        let line_start = buffer.line_to_char(line);
-        let start_pos = completion_state
-            .start_char_index
-            .max(line_start)
-            .min(cursor_pos);
+    let outcome = hist.replace_range(
+        &mut buffer,
+        start_pos,
+        cursor_pos,
+        &plain_text,
+        EditKind::Other,
+        true,
+    );
 
-        // Decide whether the item carries snippet syntax. LSP marks this
-        // explicitly via `insert_text_format`; we only treat snippet items
-        // (rust-analyzer marks function calls / for-loops / etc.) — word
-        // completions go through verbatim.
-        let parsed = match item {
-            UnifiedCompletionItem::Lsp(lsp_item)
-                if lsp_item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET) =>
-            {
-                Some(snippet::parse(
-                    lsp_item.insert_text.as_deref().unwrap_or(&lsp_item.label),
-                ))
+    // Build a tabstop session from the parsed snippet.
+    if let Some(parsed) = parsed {
+        if parsed.has_tabstops() {
+            session.end();
+            let mut stops_sorted = parsed.tabstops.clone();
+            // LSP semantics: walk in ascending id, with `0` (final
+            // stop) at the end.
+            stops_sorted.sort_by_key(|t| if t.id == 0 { u32::MAX } else { t.id });
+            let inserted_start = outcome.start;
+            let mut session_stops = Vec::with_capacity(stops_sorted.len());
+            for stop in stops_sorted {
+                let abs_start = inserted_start + stop.start;
+                let abs_end = inserted_start + stop.end;
+                let start_anchor = hist.create_anchor(buffer.rope(), abs_start, AnchorBias::Left);
+                let end_anchor = hist.create_anchor(buffer.rope(), abs_end, AnchorBias::Right);
+                session_stops.push(SessionTabstop {
+                    id: stop.id,
+                    start: start_anchor,
+                    end: end_anchor,
+                });
             }
-            _ => None,
-        };
-        let plain_text = match &parsed {
-            Some(p) => p.text.clone(),
-            None => item.insert_text().to_string(),
-        };
-
-        let outcome = hist.replace_range(
-            &mut buffer,
-            start_pos,
-            cursor_pos,
-            &plain_text,
-            EditKind::Other,
-            true,
-        );
-
-        // Build a tabstop session from the parsed snippet.
-        if let Some(parsed) = parsed {
-            if parsed.has_tabstops() {
-                session.end();
-                let mut stops_sorted = parsed.tabstops.clone();
-                // LSP semantics: walk in ascending id, with `0` (final
-                // stop) at the end.
-                stops_sorted.sort_by_key(|t| if t.id == 0 { u32::MAX } else { t.id });
-                let inserted_start = outcome.start;
-                let mut session_stops = Vec::with_capacity(stops_sorted.len());
-                for stop in stops_sorted {
-                    let abs_start = inserted_start + stop.start;
-                    let abs_end = inserted_start + stop.end;
-                    let start_anchor =
-                        hist.create_anchor(buffer.rope(), abs_start, AnchorBias::Left);
-                    let end_anchor = hist.create_anchor(buffer.rope(), abs_end, AnchorBias::Right);
-                    session_stops.push(SessionTabstop {
-                        id: stop.id,
-                        start: start_anchor,
-                        end: end_anchor,
-                    });
-                }
-                session.stops = session_stops;
-                session.current = 0;
-                // Move cursor to first tabstop and select its placeholder
-                // range (if any).
-                if let Some(first) = session.stops.first() {
-                    focus_tabstop(&mut sel, &mut cursor_state, &hist, &buffer, first);
-                }
-            } else {
-                cursor_state.position.0 = outcome.new_cursor_pos;
-                sel.apply_primary_cursor(&cursor_state);
+            session.stops = session_stops;
+            session.current = 0;
+            // Move cursor to first tabstop and select its placeholder
+            // range (if any).
+            if let Some(first) = session.stops.first() {
+                focus_tabstop(&mut sel, &mut cursor_state, &hist, &buffer, first);
             }
         } else {
             cursor_state.position.0 = outcome.new_cursor_pos;
             sel.apply_primary_cursor(&cursor_state);
         }
-        completion_state.dismiss();
-        completion_lifecycle.dismiss();
+    } else {
+        cursor_state.position.0 = outcome.new_cursor_pos;
+        sel.apply_primary_cursor(&cursor_state);
     }
+    completion_state.dismiss();
+    completion_lifecycle.dismiss();
 }

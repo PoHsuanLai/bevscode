@@ -10,12 +10,9 @@ pub mod tabstops;
 pub mod triggers;
 
 pub use completion_apply::{
-    dismiss_completion_on_cursor_move, drive_completion_resolve, listen_apply_completion,
-    listen_dismiss_completion,
+    dismiss_completion_on_cursor_move, drive_completion_resolve, on_apply_completion,
+    on_dismiss_completion,
 };
 pub use edits::listen_text_edit_events;
 pub use tabstops::{advance_tabstop_session, end_tabstop_session_on_cursor_leave};
-pub use triggers::{
-    listen_completion_requests, listen_hover_requests, listen_rename_requests,
-    listen_signature_help_requests, tick_lsp_debounce_timers,
-};
+pub use triggers::{on_request_hover, on_request_signature_help, tick_lsp_debounce_timers};

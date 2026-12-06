@@ -13,9 +13,12 @@ use bevy_lsp::{
     LspServerCapabilities, PositionEncoding,
 };
 
-/// Message emitted when navigation to a different file is requested.
-#[derive(bevy::prelude::Message, Clone, Debug)]
+/// Triggered on the editor when go-to-definition lands in another file.
+/// Opening it is the app's job.
+#[derive(EntityEvent, Clone, Debug)]
 pub struct NavigateToFile {
+    /// The editor the request came from.
+    pub entity: Entity,
     pub uri: Url,
     pub line: usize,
     /// Column in LSP code units of [`Self::encoding`], not a char index. The target
@@ -26,9 +29,12 @@ pub struct NavigateToFile {
     pub encoding: PositionEncoding,
 }
 
-/// Message emitted when there are multiple definition/reference locations.
-#[derive(bevy::prelude::Message, Clone, Debug)]
+/// Triggered on the editor when a definition or references request returns
+/// several locations, for the app to list.
+#[derive(EntityEvent, Clone, Debug)]
 pub struct MultipleLocations {
+    /// The editor the request came from.
+    pub entity: Entity,
     pub locations: Vec<Location>,
     pub location_type: LocationType,
 }
@@ -51,8 +57,7 @@ pub struct DefinitionResponseRow {
 pub fn on_lsp_definition(
     trigger: On<LspDefinitionResponse>,
     mut q: Query<DefinitionResponseRow, With<CodeEditor>>,
-    mut navigate_events: MessageWriter<NavigateToFile>,
-    mut multi_location_events: MessageWriter<MultipleLocations>,
+    mut commands: Commands,
 ) {
     let ev = trigger.event();
     let Ok(row) = q.get_mut(ev.entity) else {
@@ -72,7 +77,8 @@ pub fn on_lsp_definition(
     debug!("[LSP] Definition: {} location(s)", ev.locations.len());
 
     if ev.locations.len() > 1 {
-        multi_location_events.write(MultipleLocations {
+        commands.trigger(MultipleLocations {
+            entity: ev.entity,
             locations: ev.locations.clone(),
             location_type: LocationType::Definition,
         });
@@ -89,7 +95,8 @@ pub fn on_lsp_definition(
         cursor_state.position.0 =
             lsp_position_to_rope_char(buffer.rope(), location.range.start, encoding).get();
     } else {
-        navigate_events.write(NavigateToFile {
+        commands.trigger(NavigateToFile {
+            entity: ev.entity,
             uri: location.uri.clone(),
             line: location.range.start.line as usize,
             character: location.range.start.character as usize,
@@ -101,7 +108,7 @@ pub fn on_lsp_definition(
 pub fn on_lsp_references(
     trigger: On<LspReferencesResponse>,
     editors: Query<Entity, With<CodeEditor>>,
-    mut multi_location_events: MessageWriter<MultipleLocations>,
+    mut commands: Commands,
 ) {
     let ev = trigger.event();
     if editors.get(ev.entity).is_err() {
@@ -110,7 +117,8 @@ pub fn on_lsp_references(
     #[cfg(debug_assertions)]
     debug!("[LSP] References: {} location(s)", ev.locations.len());
     if !ev.locations.is_empty() {
-        multi_location_events.write(MultipleLocations {
+        commands.trigger(MultipleLocations {
+            entity: ev.entity,
             locations: ev.locations.clone(),
             location_type: LocationType::References,
         });

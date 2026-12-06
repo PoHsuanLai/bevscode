@@ -14,7 +14,6 @@
 //! web, copies stay plain text.
 
 use crate::input::CopyRequested;
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::InstancedText;
 use bevy_instanced_text_editor::{RopeBuffer, SelectionState};
@@ -40,14 +39,11 @@ type CopyHighlightQuery<'w, 's> = Query<
 
 pub(crate) fn handle_copy_with_highlighting(
     mut events: MessageReader<CopyRequested>,
-    input_focus: Res<InputFocus>,
     mut html_clipboard: HtmlClipboard,
     q: CopyHighlightQuery,
 ) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
+    // The clipboard holds one copy: the last one wins.
+    let Some(&CopyRequested { entity }) = events.read().last() else {
         return;
     };
     let Ok((sel, buffer, cfg, syntax_colors, theme, syntax_tree, mut syntax_state)) =

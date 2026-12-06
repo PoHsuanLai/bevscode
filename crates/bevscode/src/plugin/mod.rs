@@ -116,9 +116,7 @@ impl Plugin for CodeEditorPlugin {
                 .before(bevy_instanced_text::TextViewRenderSystems),
         );
 
-        app.add_message::<crate::types::events::FoldStateChanged>();
         app.register_type::<crate::types::events::FoldStateChanged>();
-        app.add_message::<crate::types::events::SetLanguageRequested>();
         app.add_message::<crate::input::CopyRequested>();
         app.init_resource::<crate::input::queue_filter::EscapePressed>();
         app.add_observer(crate::input::queue_filter::note_escape);
@@ -148,7 +146,7 @@ impl Plugin for CodeEditorPlugin {
         app.add_observer(crate::plugin::links::on_ctrl_click_open_url);
         app.add_observer(crate::plugin::links::on_pointer_move_for_link_hover);
         app.add_observer(crate::plugin::gutter_decorations::on_glyph_margin_press);
-        app.add_message::<crate::plugin::gutter_decorations::GlyphMarginClicked>();
+        app.register_type::<crate::plugin::gutter_decorations::GlyphMarginClicked>();
         #[cfg(feature = "lsp")]
         {
             app.add_observer(crate::input::on_ctrl_click_goto_definition);
@@ -259,14 +257,7 @@ fn register_handler_systems(app: &mut App) {
         .add_observer(folding::on_fold_all)
         .add_observer(folding::on_unfold_all);
 
-    app.add_systems(
-        Update,
-        (
-            folding::emit_fold_state_changed,
-            crate::syntax::language_swap::handle_set_language,
-        )
-            .in_set(InputSet),
-    );
+    app.add_systems(Update, (folding::emit_fold_state_changed,).in_set(InputSet));
 
     #[cfg(feature = "lsp")]
     app.add_observer(lsp::on_request_completion)
