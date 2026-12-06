@@ -307,3 +307,56 @@ fn escape_with_several_carets_keeps_only_the_primary() {
     app.update();
     assert_eq!(heads(&app, e), vec![1]);
 }
+
+#[test]
+fn complete_word_covers_a_letter_typed_in_the_same_frame() {
+    let mut app = app();
+    let e = spawn(&mut app, "fo", &[2]);
+    // Typed `o`, then accepted a completion computed for `fo`, in one frame.
+    queue(&mut app, e, &[TextEdit::Insert("o".into())]);
+    code(
+        &mut app,
+        e,
+        CodeEdit::CompleteWord {
+            start: 0,
+            text: "foobar".into(),
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "foobar");
+    assert_eq!(heads(&app, e), vec![6]);
+}
+
+#[test]
+fn complete_word_keeps_a_word_ending_char_typed_in_the_same_frame() {
+    let mut app = app();
+    let e = spawn(&mut app, "fo", &[2]);
+    queue(&mut app, e, &[TextEdit::Insert("(".into())]);
+    code(
+        &mut app,
+        e,
+        CodeEdit::CompleteWord {
+            start: 0,
+            text: "foo".into(),
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "foo(");
+    assert_eq!(heads(&app, e), vec![4]);
+}
+
+#[test]
+fn complete_word_before_its_start_does_nothing() {
+    let mut app = app();
+    let e = spawn(&mut app, "abc", &[1]);
+    code(
+        &mut app,
+        e,
+        CodeEdit::CompleteWord {
+            start: 2,
+            text: "x".into(),
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "abc");
+}

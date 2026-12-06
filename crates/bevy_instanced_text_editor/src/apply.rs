@@ -23,7 +23,7 @@ use bevy_instanced_text::{
     TextEditFilter, TextEditQueue, TextEditable,
 };
 
-use crate::commands::{CodeEdit, CodeEditQueue, Command, PendingPaste};
+use crate::commands::{CodeEdit, CodeEditQueue, Command, MultiCopy, PendingPaste};
 use crate::editing::operation_of;
 use crate::history::EditKind;
 use crate::rewrite::{indent_unit, rewrite, AutoEdits, Rewrite};
@@ -110,6 +110,7 @@ pub fn apply_editor_commands(
         let layout_fresh = !e.content.is_changed();
         let preedit_before = e.preedit.clone();
         let journal_start = e.content.journal().len();
+        let mut multi_copy = e.paste.multi_copy.take();
         let mut ed = Editor {
             content: e.content.bypass_change_detection(),
             sel: e.sel.bypass_change_detection(),
@@ -122,6 +123,7 @@ pub fn apply_editor_commands(
             journal_start,
             auto: e.auto.unwrap_or(&default_auto),
             indent: e.indent.copied().unwrap_or_default(),
+            multi_copy: &mut multi_copy,
             moved: false,
         };
 
@@ -136,6 +138,7 @@ pub fn apply_editor_commands(
             }
         }
         let moved = ed.moved;
+        e.paste.multi_copy = multi_copy;
         let text_changed = e.content.journal().len() > journal_start;
 
         if text_changed {
@@ -198,6 +201,7 @@ struct Editor<'a> {
     journal_start: usize,
     auto: &'a AutoEdits,
     indent: IndentConfig,
+    multi_copy: &'a mut Option<MultiCopy>,
     moved: bool,
 }
 
@@ -310,6 +314,22 @@ impl Editor<'_> {
                 self.sel.selections = SelectionCollection::with_cursor(head.min(self.len()));
                 self.moved = true;
             }
+            CodeEdit::CompleteWord { start, text } => {
+                let head = self.head();
+                if start > head {
+                    return;
+                }
+                let word = self
+                    .content
+                    .slice_chars(start..head)
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .count();
+                self.apply_code(CodeEdit::Replace {
+                    range: start..start + word,
+                    text,
+                });
+            }
             CodeEdit::Replace { range, text } => {
                 let before = self.head();
                 let journaled = self.content.journal().len();
@@ -373,6 +393,16 @@ impl Editor<'_> {
         kind: EditKind,
         mut f: impl FnMut(&mut Self, &Selection) -> Selection,
     ) {
+        self.each_selection_at(kind, |ed, _, s| f(ed, s));
+    }
+
+    /// [`each_selection`](Self::each_selection), also passing each
+    /// selection's index in document order.
+    fn each_selection_at(
+        &mut self,
+        kind: EditKind,
+        mut f: impl FnMut(&mut Self, usize, &Selection) -> Selection,
+    ) {
         let before = self.head();
         let command_start = self.content.journal().len();
         let mut sels: Vec<Selection> = self.sel.selections.iter().cloned().collect();
@@ -382,7 +412,7 @@ impl Editor<'_> {
                 continue;
             }
             let journaled = self.content.journal().len();
-            let moved = f(self, &sels[i]);
+            let moved = f(self, i, &sels[i]);
             for edit in &self.content.journal()[journaled..] {
                 let delta = edit.char_delta();
                 for (j, s) in sels.iter_mut().enumerate() {
@@ -500,9 +530,19 @@ impl Editor<'_> {
         self.moved |= outcome.selection_changed;
     }
 
+    /// Insert `text` at every selection. Pasting this editor's own
+    /// multi-caret copy onto as many selections puts each piece back,
+    /// in document order.
     fn paste(&mut self, text: &str) {
-        let insert = TextEdit::Insert(text.into());
-        self.each_selection(EditKind::Paste, |ed, s| ed.upstream(&insert, s));
+        let count = self.sel.selections.len();
+        if let Some(parts) = pieces_for(self.multi_copy.as_ref(), text, count) {
+            self.each_selection_at(EditKind::Paste, |ed, i, s| {
+                ed.upstream(&TextEdit::Insert(parts[i].as_str().into()), s)
+            });
+        } else {
+            let insert = TextEdit::Insert(text.into());
+            self.each_selection(EditKind::Paste, |ed, s| ed.upstream(&insert, s));
+        }
     }
 
     /// Put the selected text on the clipboard, one line per selection.
@@ -514,13 +554,22 @@ impl Editor<'_> {
             .selections
             .iter()
             .map(|s| range_of(s, len))
-            .filter(|(start, end)| start < end)
             .map(|(start, end)| self.content.slice_chars(start..end))
             .collect();
-        if parts.is_empty() {
+        let selected: Vec<&str> = parts
+            .iter()
+            .filter(|p| !p.is_empty())
+            .map(String::as_str)
+            .collect();
+        if selected.is_empty() {
             return false;
         }
-        match self.clipboard.set_text(parts.join("\n")) {
+        let text = selected.join("\n");
+        *self.multi_copy = (parts.len() > 1).then(|| MultiCopy {
+            text: text.clone(),
+            parts,
+        });
+        match self.clipboard.set_text(text) {
             Ok(()) => true,
             Err(err) => {
                 warn!("clipboard copy failed: {err}");
@@ -668,4 +717,40 @@ fn accepts(constraints: &EditConstraints, text: &str, len_after_removal: usize) 
         && constraints
             .max_characters
             .is_none_or(|max| len_after_removal + text.chars().count() <= max)
+}
+
+/// Each selection's piece of `text`, when it is this editor's own
+/// multi-caret copy and goes back onto as many selections.
+fn pieces_for(copy: Option<&MultiCopy>, text: &str, selections: usize) -> Option<Vec<String>> {
+    copy.filter(|copy| selections > 1 && copy.text == text && copy.parts.len() == selections)
+        .map(|copy| copy.parts.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pieces_for, MultiCopy};
+
+    fn copy() -> MultiCopy {
+        // Three selections: `a\nb`, a caret, `c`.
+        MultiCopy {
+            text: "a\nb\nc".into(),
+            parts: vec!["a\nb".into(), String::new(), "c".into()],
+        }
+    }
+
+    #[test]
+    fn own_multi_caret_copy_goes_back_piece_by_piece() {
+        assert_eq!(
+            pieces_for(Some(&copy()), "a\nb\nc", 3),
+            Some(vec!["a\nb".into(), String::new(), "c".into()])
+        );
+    }
+
+    #[test]
+    fn other_text_or_another_caret_count_is_pasted_whole() {
+        // Same line count as selections, but not our copy.
+        assert_eq!(pieces_for(Some(&copy()), "x\ny\nz", 3), None);
+        assert_eq!(pieces_for(None, "a\nb\nc", 3), None);
+        assert_eq!(pieces_for(Some(&copy()), "a\nb\nc", 2), None);
+    }
 }

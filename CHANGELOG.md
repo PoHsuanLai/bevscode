@@ -99,7 +99,8 @@ Behaviour changes:
   the OS key repeat rather than `KeyRepeatSettings`. A key event must carry
   `KeyboardInput::text` to type (winit always fills it in).
 - `AutoEdit::auto_closing_delete` is honoured (it was ignored).
-- With several selections, copy and cut join them with newlines.
+- With several selections, copy and cut join them with newlines. Pasting that
+  copy back onto as many carets puts each caret's piece back.
 - `CodeEdit::SetText` (formerly `SetTextRequested`) clears the undo history.
 - `Misc::read_only` maps onto Bevy's `TextReadWriteMode`. It gates the
   user's edits only: host commands (`CodeEdit::SetText`, `CodeEdit::Replace`,
@@ -150,6 +151,9 @@ Behaviour changes:
   `CodeEditQueue`:
   `queue.push(CodeEdit::SetText(text))`, `CodeEdit::Replace { range, text }`
   (was `ReplaceRangeRequested`), `CodeEdit::Undo`.
+  `CodeEdit::CompleteWord { start, text }` replaces the identifier chars from
+  `start` toward the caret once the frame's typing is applied (bevscode
+  accepts completions with it).
   `InstancedTextEditPlugin` is a unit struct.
 - `TextEdited` (bevscode), `SnapshotPreEdit`, `pre_edit_rope`,
   `EditApplySet` and `EditEmitSet` are removed. Observe `On<OnEdit>`: its

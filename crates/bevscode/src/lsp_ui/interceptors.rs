@@ -49,7 +49,6 @@ impl CompletionPopupConfig {
 
 pub fn completion_popup_intercept(
     action: EditorAction,
-    cursor_pos: usize,
     completion_state: &mut Mut<'_, LspCompletionPopup>,
     completion_lifecycle: &mut Mut<'_, CompletionLifecycle>,
     config: &CompletionPopupConfig,
@@ -91,13 +90,7 @@ pub fn completion_popup_intercept(
             if !accept {
                 return false;
             }
-            apply_selected(
-                cursor_pos,
-                completion_state,
-                completion_lifecycle,
-                &filtered,
-                queue,
-            );
+            apply_selected(completion_state, completion_lifecycle, &filtered, queue);
 
             true
         }
@@ -112,13 +105,7 @@ pub fn completion_popup_intercept(
             if !accept {
                 return false;
             }
-            apply_selected(
-                cursor_pos,
-                completion_state,
-                completion_lifecycle,
-                &filtered,
-                queue,
-            );
+            apply_selected(completion_state, completion_lifecycle, &filtered, queue);
 
             true
         }
@@ -132,7 +119,6 @@ pub fn completion_popup_intercept(
 }
 
 fn apply_selected(
-    cursor_pos: usize,
     completion_state: &mut Mut<'_, LspCompletionPopup>,
     completion_lifecycle: &mut Mut<'_, CompletionLifecycle>,
     filtered: &[UnifiedCompletionItem],
@@ -143,7 +129,7 @@ fn apply_selected(
         let filter = completion_state.filter.clone();
         completion_state.remember_acceptance(&label, &filter);
     }
-    actions::apply_completion(cursor_pos, completion_state, completion_lifecycle, queue);
+    actions::apply_completion(completion_state, completion_lifecycle, queue);
 }
 
 fn is_snippet(item: &UnifiedCompletionItem) -> bool {

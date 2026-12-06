@@ -20,21 +20,17 @@ use bevy_lsp::{
 
 #[cfg(feature = "lsp")]
 pub fn apply_completion(
-    cursor_pos: usize,
     completion_state: &mut LspCompletionPopup,
     completion_lifecycle: &mut crate::lsp_ui::state::CompletionLifecycle,
     queue: &mut bevy_instanced_text_editor::CodeEditQueue,
 ) {
     let filtered = completion_state.filtered_items();
     if let Some(item) = filtered.get(completion_state.selected_index) {
-        let start = completion_state.start_char_index;
-        let end = cursor_pos;
-        if start <= end {
-            queue.push(bevy_instanced_text_editor::CodeEdit::Replace {
-                range: start..end,
-                text: item.insert_text().to_string(),
-            });
-        }
+        // The editor resolves the end once this frame's typing is applied.
+        queue.push(bevy_instanced_text_editor::CodeEdit::CompleteWord {
+            start: completion_state.start_char_index,
+            text: item.insert_text().to_string(),
+        });
     }
     completion_state.dismiss();
     completion_lifecycle.dismiss();
