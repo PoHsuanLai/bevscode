@@ -254,3 +254,56 @@ fn single_caret_matches_upstream_apply_text_edit_queue() {
     assert_eq!(text(&ours, e), text(&upstream, u));
     assert_eq!(heads(&ours, e), heads(&upstream, u));
 }
+
+#[test]
+fn an_edit_reaching_back_past_its_caret_merges_the_caret_it_covers() {
+    let mut app = app();
+    // `foo b|ar|`: the word backspace at 7 deletes `bar`, covering the caret
+    // at 5; that caret must not run again from its stale offset.
+    let e = spawn(&mut app, "foo bar", &[5, 7]);
+    queue(&mut app, e, &[TextEdit::BackspaceWord]);
+    app.update();
+    assert_eq!(text(&app, e), "foo ");
+    assert_eq!(heads(&app, e), vec![4]);
+}
+
+#[test]
+fn a_line_command_shifts_carets_before_it_on_the_same_line() {
+    let mut app = app();
+    // Two carets on line 0; indenting the line for the later one must move
+    // the earlier one with its text.
+    let e = spawn(&mut app, "ab\ncd\n", &[1, 2]);
+    code(&mut app, e, CodeEdit::Indent);
+    app.update();
+    assert_eq!(text(&app, e), "    ab\ncd\n");
+    assert_eq!(heads(&app, e), vec![5, 6]);
+}
+
+#[test]
+fn host_set_text_and_replace_apply_in_read_only_mode() {
+    let mut app = app();
+    let e = spawn(&mut app, "", &[0]);
+    app.world_mut()
+        .entity_mut(e)
+        .insert(bevy::text::TextReadWriteMode::ReadOnly);
+    code(&mut app, e, CodeEdit::SetText("hello\n".into()));
+    code(
+        &mut app,
+        e,
+        CodeEdit::Replace {
+            range: 0..1,
+            text: "j".into(),
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "jello\n");
+}
+
+#[test]
+fn escape_with_several_carets_keeps_only_the_primary() {
+    let mut app = app();
+    let e = spawn(&mut app, "ab\ncd\n", &[1, 4]);
+    queue(&mut app, e, &[TextEdit::CollapseSelection]);
+    app.update();
+    assert_eq!(heads(&app, e), vec![1]);
+}

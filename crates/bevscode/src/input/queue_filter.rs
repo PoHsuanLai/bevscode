@@ -44,7 +44,8 @@ type FilterLspQuery<'w, 's> = Query<
 >;
 
 /// Filter the focused editor's queued `TextEdit`s:
-/// - a visible rename popup owns the keyboard: drop everything;
+/// - a visible rename popup owns the keyboard: drop everything, including
+///   the key that closed it;
 /// - a visible completion popup takes Up, Down and Enter;
 /// - Ctrl+Alt+Up/Down add cursors, so their plain caret motion is dropped;
 /// - a queued `Copy` also requests the syntax-highlighted copy;
@@ -55,10 +56,17 @@ pub fn filter_focused_queue(
     mut queues: Query<&mut TextEditQueue, With<CodeEditor>>,
     mut copy: MessageWriter<CopyRequested>,
     #[cfg(feature = "lsp")] mut lsp: FilterLspQuery,
+    #[cfg(feature = "lsp")] mut rename_keys: ResMut<crate::input::keyboard::RenameOwnedKeys>,
     #[cfg(feature = "lsp")] mut pending: ResMut<
         crate::input::handlers::lsp_followup::PendingActionFollowup,
     >,
 ) {
+    #[cfg(feature = "lsp")]
+    for entity in rename_keys.0.drain(..) {
+        if let Ok(mut queue) = queues.get_mut(entity) {
+            queue.clear();
+        }
+    }
     let Some(focused) = input_focus.get() else {
         return;
     };

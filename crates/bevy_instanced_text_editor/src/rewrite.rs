@@ -309,13 +309,11 @@ fn close_brace_dedent(
         return None;
     }
     let line_start = rope.line_to_char(rope.char_to_line(pos));
-    let prefix_len = pos - line_start;
-    let all_ws = rope
-        .slice(line_start..pos)
-        .chars()
-        .all(|ch| ch == ' ' || ch == '\t');
-    let width = indent.tab_width;
-    (all_ws && width > 0 && prefix_len >= width).then_some(width)
+    let prefix: String = rope.slice(line_start..pos).chars().collect();
+    let all_ws = prefix.chars().all(|ch| ch == ' ' || ch == '\t');
+    // One indent unit, and only when the indentation ends with one.
+    let unit = indent_unit(indent);
+    (all_ws && !unit.is_empty() && prefix.ends_with(&unit)).then(|| unit.chars().count())
 }
 
 #[cfg(test)]
@@ -417,6 +415,40 @@ mod tests {
                 range: 4..8,
                 text: "}".into(),
                 selection: 5..5
+            }
+        );
+    }
+
+    #[test]
+    fn closing_brace_dedents_one_tab_with_tab_indentation() {
+        let tabs = IndentConfig {
+            use_spaces: false,
+            ..default()
+        };
+        let dedent = |line: &str| {
+            let len = line.chars().count();
+            rewrite(
+                &insert("}"),
+                &Selection::cursor(len),
+                &Rope::from_str(line),
+                &code(),
+                &tabs,
+            )
+        };
+        assert_eq!(
+            dedent("\t"),
+            Rewrite::Replace {
+                range: 0..1,
+                text: "}".into(),
+                selection: 1..1
+            }
+        );
+        assert_eq!(
+            dedent("\t\t\t"),
+            Rewrite::Replace {
+                range: 2..3,
+                text: "}".into(),
+                selection: 3..3
             }
         );
     }

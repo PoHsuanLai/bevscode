@@ -101,7 +101,16 @@ Behaviour changes:
 - `AutoEdit::auto_closing_delete` is honoured (it was ignored).
 - With several selections, copy and cut join them with newlines.
 - `CodeEdit::SetText` (formerly `SetTextRequested`) clears the undo history.
-- `Misc::read_only` maps onto Bevy's `TextReadWriteMode`.
+- `Misc::read_only` maps onto Bevy's `TextReadWriteMode`. It gates the
+  user's edits only: host commands (`CodeEdit::SetText`, `CodeEdit::Replace`,
+  so LSP formatting and rename too) still apply.
+- Escape with several carets leaves only the primary one.
+- Word motion and word delete (Ctrl+Left/Right, Ctrl+Backspace/Delete) use
+  upstream's Unicode word boundaries, not `SelectionConfig::word_separators`,
+  which still drives double-click, word highlight and add-cursor-at-next-
+  occurrence.
+- Typing `}` on a blank line removes one indent unit (one tab with tab
+  indentation; it used to need `tab_width` tabs and remove that many).
 
 ### Migration
 

@@ -213,6 +213,7 @@ impl Plugin for CodeEditorPlugin {
         {
             app.init_resource::<crate::input::handlers::lsp_followup::PendingActionFollowup>();
             app.init_resource::<crate::input::keyboard::TypedChars>();
+            app.init_resource::<crate::input::keyboard::RenameOwnedKeys>();
             app.add_systems(
                 PostUpdate,
                 (

@@ -51,6 +51,7 @@ pub fn on_focused_keyboard(
     mut lsp_query: KeyboardLspQuery,
     mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
     mut typed: ResMut<TypedChars>,
+    mut rename_keys: ResMut<RenameOwnedKeys>,
     keyboard: Res<ButtonInput<KeyCode>>,
 ) {
     let entity = trigger.event().focused_entity;
@@ -78,6 +79,9 @@ pub fn on_focused_keyboard(
     )) = lsp_state
     {
         if rename_state.is_visible() {
+            // The editor queued this key too; `filter_focused_queue` drops it
+            // even after the popup closes on it (Enter, Escape).
+            rename_keys.0.push(entity);
             match &event.logical_key {
                 Key::Character(text) => {
                     if let Some(new_name) = rename_state.new_name_mut() {
@@ -155,6 +159,11 @@ pub fn on_focused_keyboard(
         _ => {}
     }
 }
+
+/// Editors whose rename popup took a key this frame: the key must not
+/// also edit the text.
+#[derive(Resource, Default)]
+pub struct RenameOwnedKeys(pub(crate) Vec<Entity>);
 
 /// Characters typed into an editor this frame, for completion to react to
 /// after the editor applied them.

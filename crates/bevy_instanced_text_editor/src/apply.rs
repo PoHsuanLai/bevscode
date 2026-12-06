@@ -112,7 +112,7 @@ pub fn apply_editor_commands(
         let journal_start = e.content.journal().len();
         let mut ed = Editor {
             content: e.content.bypass_change_detection(),
-            sel: &mut e.sel,
+            sel: e.sel.bypass_change_detection(),
             preedit: e.preedit.bypass_change_detection(),
             hist: &mut e.hist,
             clipboard: &mut clipboard,
@@ -144,9 +144,15 @@ pub fn apply_editor_commands(
         if *e.preedit != preedit_before {
             e.preedit.set_changed();
         }
+        if moved {
+            e.sel.set_changed();
+        }
         if text_changed || moved {
             commands.trigger(TextEditApplied { entity: e.entity });
-            e.cursor.position = e.sel.selections.primary().head_offset();
+            let head = e.sel.selections.primary().head_offset();
+            if e.cursor.position != head {
+                e.cursor.position = head;
+            }
             if let (Some(blink), Some(settings)) = (e.blink.as_deref_mut(), e.settings) {
                 blink.reset_on_move(settings);
             }
@@ -266,6 +272,12 @@ impl Editor<'_> {
                 let insert = TextEdit::Insert(value.clone());
                 self.each_selection(kind, |ed, s| ed.upstream(&insert, s));
             }
+            // Several carets: Escape leaves only the primary one.
+            TextEdit::CollapseSelection if self.sel.selections.len() > 1 => {
+                let mut primary = self.sel.selections.primary().clone();
+                primary.collapse_to_head();
+                self.set_selections(vec![primary]);
+            }
             TextEdit::CollapseSelection => {
                 self.each_selection(kind, |_, s| {
                     let mut s = s.clone();
@@ -289,7 +301,8 @@ impl Editor<'_> {
             CodeEdit::Redo if editable => {
                 self.moved |= self.hist.redo(self.sel, self.content);
             }
-            CodeEdit::SetText(text) if editable => {
+            // Host commands: read-only gates the user, not the host.
+            CodeEdit::SetText(text) => {
                 let head = self.head();
                 self.content.set_text(&text);
                 self.hist.history.clear();
@@ -297,7 +310,7 @@ impl Editor<'_> {
                 self.sel.selections = SelectionCollection::with_cursor(head.min(self.len()));
                 self.moved = true;
             }
-            CodeEdit::Replace { range, text } if editable => {
+            CodeEdit::Replace { range, text } => {
                 let before = self.head();
                 let journaled = self.content.journal().len();
                 self.content.replace(range, &text);
@@ -348,9 +361,13 @@ impl Editor<'_> {
         }
     }
 
-    /// Run `f` for every selection, last in the document first, shifting the
-    /// selections already handled by the edits each call makes; then record
-    /// one undo step for everything the command changed.
+    /// Run `f` for every selection, last in the document first, shifting
+    /// every other selection by the edits each call makes; then record one
+    /// undo step for everything the command changed.
+    ///
+    /// An edit can reach back past its own selection (word backspace, smart
+    /// backspace, line commands). A selection it deletes into is merged: it
+    /// moves to the edit and is not run again.
     fn each_selection(
         &mut self,
         kind: EditKind,
@@ -359,12 +376,26 @@ impl Editor<'_> {
         let before = self.head();
         let command_start = self.content.journal().len();
         let mut sels: Vec<Selection> = self.sel.selections.iter().cloned().collect();
+        let mut merged = vec![false; sels.len()];
         for i in (0..sels.len()).rev() {
+            if merged[i] {
+                continue;
+            }
             let journaled = self.content.journal().len();
             let moved = f(self, &sels[i]);
             for edit in &self.content.journal()[journaled..] {
                 let delta = edit.char_delta();
-                sels[i + 1..].iter_mut().for_each(|s| s.adjust(&delta));
+                for (j, s) in sels.iter_mut().enumerate() {
+                    if j == i {
+                        continue;
+                    }
+                    let head = s.head_offset().0;
+                    let (start, old_end) = (edit.start_char, edit.old_end_char);
+                    if j < i && old_end > start && head > start && head <= old_end {
+                        merged[j] = true;
+                    }
+                    s.adjust(&delta);
+                }
             }
             sels[i] = moved;
         }
@@ -380,10 +411,15 @@ impl Editor<'_> {
         for s in sels {
             collection.add_selection(s);
         }
-        if collection != self.sel.selections {
+        let ranges = |c: &SelectionCollection| -> Vec<(CharOffset, CharOffset)> {
+            c.iter()
+                .map(|s| (s.head_offset(), s.anchor_offset()))
+                .collect()
+        };
+        if ranges(&collection) != ranges(&self.sel.selections) {
             self.sel.selections = collection;
+            self.moved = true;
         }
-        self.moved = true;
     }
 
     /// One undo step for the journal entries since `from`.
@@ -414,7 +450,8 @@ impl Editor<'_> {
                 selection,
             } => {
                 let removed = range.end.min(self.len()) - range.start.min(self.len());
-                if !accepts(&self.constraints, &text, self.len() - removed) {
+                let shrinks = text.chars().count() <= removed;
+                if !shrinks && !accepts(&self.constraints, &text, self.len() - removed) {
                     return s.clone();
                 }
                 self.content.replace(range, &text);
