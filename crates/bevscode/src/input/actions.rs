@@ -20,22 +20,17 @@ use bevy_lsp::{
 
 #[cfg(feature = "lsp")]
 pub fn apply_completion(
-    cursor_pos: usize,
     completion_state: &mut LspCompletionPopup,
     completion_lifecycle: &mut crate::lsp_ui::state::CompletionLifecycle,
     queue: &mut bevy_instanced_text_editor::CodeEditQueue,
 ) {
     let filtered = completion_state.filtered_items();
     if let Some(item) = filtered.get(completion_state.selected_index) {
-        // Up to the caret as the editor applies it, so a char typed in the
-        // same frame is covered too.
-        let start = completion_state.start_char_index;
-        if start <= cursor_pos {
-            queue.push(bevy_instanced_text_editor::CodeEdit::ReplaceToCaret {
-                start,
-                text: item.insert_text().to_string(),
-            });
-        }
+        // The editor resolves the end once this frame's typing is applied.
+        queue.push(bevy_instanced_text_editor::CodeEdit::CompleteWord {
+            start: completion_state.start_char_index,
+            text: item.insert_text().to_string(),
+        });
     }
     completion_state.dismiss();
     completion_lifecycle.dismiss();

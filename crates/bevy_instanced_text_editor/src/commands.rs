@@ -31,11 +31,13 @@ pub enum CodeEdit {
         range: Range<usize>,
         text: String,
     },
-    /// Replace from `start` (a char offset) up to the primary caret, where
-    /// the caret is once this frame's `TextEdit`s are applied: a completion
-    /// accepted in the frame a char was typed still covers that char.
-    /// Nothing happens if the caret is before `start`. Applied once.
-    ReplaceToCaret {
+    /// Accept a completion: replace the identifier chars (alphanumeric and
+    /// `_`) from `start` (a char offset) toward the primary caret with
+    /// `text`. Applied once, after this frame's `TextEdit`s, so a letter
+    /// typed in the same frame is covered while a `(` or space that ended
+    /// the word stays after the completion. Nothing happens if the primary
+    /// caret is before `start`.
+    CompleteWord {
         start: usize,
         text: String,
     },
@@ -84,10 +86,22 @@ pub(crate) enum Command {
 
 /// An async clipboard read that a `Paste` is waiting on. Commands queued
 /// behind it wait too, so their order is kept.
+///
+/// Also remembers this editor's last multi-caret copy, so pasting it back
+/// onto as many carets puts each caret's piece back.
 #[derive(Component, Default)]
 pub struct PendingPaste {
     pub(crate) read: Option<ClipboardRead>,
     pub(crate) waiting: Vec<Command>,
+    pub(crate) multi_copy: Option<MultiCopy>,
+}
+
+/// What a copy with several selections put on the clipboard, and each
+/// selection's piece of it (empty for a caret).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MultiCopy {
+    pub(crate) text: String,
+    pub(crate) parts: Vec<String>,
 }
 
 impl PendingPaste {

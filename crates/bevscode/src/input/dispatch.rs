@@ -440,14 +440,9 @@ pub fn execute_editor_action(
     {
         let popup_cfg =
             crate::lsp_ui::interceptors::CompletionPopupConfig::new(lsp_settings, suggest);
-        let cursor_pos = editor_query
-            .get(focused)
-            .map(|(cursor, _, _)| cursor.position.0)
-            .unwrap_or_default();
         if let Ok((_, mut code_queue)) = params.queues.get_mut(focused) {
             if crate::lsp_ui::interceptors::completion_popup_intercept(
                 action,
-                cursor_pos,
                 &mut completion_state,
                 &mut completion_lifecycle,
                 &popup_cfg,

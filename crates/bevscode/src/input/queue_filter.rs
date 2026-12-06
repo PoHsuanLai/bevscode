@@ -14,8 +14,6 @@ use bevy_instanced_text_editor::TextEditQueue;
 
 use crate::input::action_events::CopyRequested;
 use crate::types::CodeEditor;
-#[cfg(feature = "lsp")]
-use crate::types::CursorState;
 
 /// Runs in `PostUpdate`, before the editor applies its queue
 /// ([`EditorSystems::Apply`](bevy_instanced_text_editor::EditorSystems)).
@@ -32,7 +30,6 @@ type FilterLspQuery<'w, 's> = Query<
     'w,
     's,
     (
-        &'static CursorState,
         Option<&'static mut crate::lsp_ui::completion::LspCompletionPopup>,
         Option<&'static mut crate::lsp_ui::state::CompletionLifecycle>,
         Option<&'static crate::lsp_ui::state::LspRenamePopup>,
@@ -83,7 +80,7 @@ pub fn filter_focused_queue(
     #[cfg(feature = "lsp")]
     if lsp
         .as_ref()
-        .and_then(|row| row.3)
+        .and_then(|row| row.2)
         .is_some_and(|rename| rename.is_visible())
     {
         queue.clear();
@@ -98,15 +95,8 @@ pub fn filter_focused_queue(
             continue;
         }
         #[cfg(feature = "lsp")]
-        if let Some((
-            cursor,
-            Some(completion),
-            Some(lifecycle),
-            _,
-            lsp_settings,
-            suggest,
-            code_queue,
-        )) = lsp.as_mut()
+        if let Some((Some(completion), Some(lifecycle), _, lsp_settings, suggest, code_queue)) =
+            lsp.as_mut()
         {
             let action = match &edit {
                 TextEdit::Up(false) => Some(super::EditorAction::MoveCursorUp),
@@ -120,12 +110,7 @@ pub fn filter_focused_queue(
                 crate::lsp_ui::interceptors::CompletionPopupConfig::new(lsp_settings, *suggest);
             if action.is_some_and(|action| {
                 crate::lsp_ui::interceptors::completion_popup_intercept(
-                    action,
-                    cursor.position.0,
-                    completion,
-                    lifecycle,
-                    &config,
-                    code_queue,
+                    action, completion, lifecycle, &config, code_queue,
                 )
             }) {
                 continue;
