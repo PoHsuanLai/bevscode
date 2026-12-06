@@ -18,6 +18,7 @@ pub mod decorations;
 pub mod plugin;
 pub mod rows;
 pub mod styling;
+pub mod visible_lines;
 
 #[cfg(test)]
 mod plugin_tests;
@@ -28,3 +29,4 @@ pub use decorations::{
 };
 pub use plugin::{DisplayMapPlugin, LayoutSyncSet};
 pub use rows::{compose_row_decorations, set_row_layer, RowDecorations, RowLayer, RowPlacement};
+pub use visible_lines::{publish_visible_lines, VisibleLine, VisibleLines};

@@ -360,3 +360,34 @@ fn the_current_line_band_is_drawn_behind_the_carets_row() {
         .rects(RowPlacement::Under, RowLayer::CurrentLine)
         .is_empty());
 }
+
+#[test]
+fn line_numbers_skip_the_rows_a_wrapped_line_continues_on() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    let layout = layout(&app, entity);
+    assert_line_0_wraps(&layout);
+    let continuations = layout.lines.iter().filter(|r| r.buffer_row.0 == 0).count() - 1;
+
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(bevy_instanced_text::MonoFontFaces::default());
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    app.world_mut()
+        .run_system_once(crate::plugin::line_numbers::setup_gutter_text_view)
+        .unwrap();
+    app.world_mut()
+        .run_system_once(crate::plugin::line_numbers::sync_gutter_text_view)
+        .unwrap();
+
+    let mut views = app
+        .world_mut()
+        .query::<(&crate::types::GutterTextView, &InstancedText<String>)>();
+    let (_, text) = views.single(app.world()).unwrap();
+    let mut expected = vec!["1"];
+    expected.extend(std::iter::repeat_n("", continuations));
+    expected.extend(["2", "3", "4"]);
+    assert_eq!(text.split('\n').collect::<Vec<_>>(), expected);
+}

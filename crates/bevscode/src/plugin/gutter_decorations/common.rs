@@ -10,10 +10,8 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use bevy::text::LineHeight;
-use bevy_instanced_text::DisplayLayout;
 
-use crate::settings::Padding;
+use crate::display_map::VisibleLines;
 
 /// Resolved per-row vertical placement in the gutter container's
 /// logical px space.
@@ -23,46 +21,19 @@ pub(crate) struct RowGeometry {
 }
 
 impl RowGeometry {
-    /// Compute the top-edge px for `buffer_line` by **reading the
-    /// renderer's own `DisplayLayout`** — the same shaped-line array
-    /// the code text view paints from. This naturally accounts for
-    /// folding, soft-wrap, and any per-row `line_height` override the
-    /// layout producer applied. Returns `None` when `buffer_line` does
-    /// not appear in the layout (off-screen / hidden by a fold / layout
-    /// hasn't run yet).
-    ///
-    /// The returned `top_px` is **relative to the
-    /// [`GutterContainer`](crate::types::GutterContainer)'s content
-    /// box**, which `sync_gutter_container` aligns to the code area's
-    /// text row 0 via `Node::top = Padding::top`. So we strip the
-    /// renderer's `text_area_top` (= `padding.top`) — and the scroll —
-    /// from `y_top` here, since both will be re-applied by the
-    /// container's own `top` and Bevy's scroll mechanism.
+    /// Where `buffer_line`'s first row is, from the editor's
+    /// [`VisibleLines`] at its current scroll `scroll_y`, in px from the
+    /// editor's (and the gutter container's) top edge. `None` when the line
+    /// isn't laid out (off screen or folded away).
     pub(crate) fn compute(
         buffer_line: usize,
-        font: &TextFont,
-        line_height: &LineHeight,
-        padding: &Padding,
-        layout: &DisplayLayout,
+        visible: &VisibleLines,
+        scroll_y: f32,
     ) -> Option<Self> {
-        let default_line_height = crate::text_view::line_height_px(*line_height, font.font_size);
-        if default_line_height <= 0.0 {
-            return None;
-        }
-        let shaped = layout
-            .lines
-            .iter()
-            .find(|l| l.buffer_row.as_usize() == buffer_line)?;
-        let line_height_px = shaped.line_height.unwrap_or(default_line_height);
-        // `y_top` in the renderer's frame is `text_area_top - scroll +
-        // display_row * line_height`. We want a value in
-        // GutterContainer-local coords with scroll re-applied later by
-        // the gutter's ScrollPosition mirror; subtract `padding.top`
-        // here to undo the renderer's own padding offset.
-        let top_px = (shaped.y_top - padding.top).round();
+        let row = visible.first_row_of(buffer_line as u32, scroll_y)?;
         Some(Self {
-            top_px,
-            line_height_px,
+            top_px: row.y.round(),
+            line_height_px: row.height,
         })
     }
 }

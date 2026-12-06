@@ -608,6 +608,26 @@ the way span decorations are.
   over the gutter), and isn't drawn under a selection.
 - The selection producer no longer marks its layer changed on every run.
 
+### Visible lines
+
+- `VisibleLines` (required by `CodeEditor`, published after each layout):
+  the rows the editor laid out, each with its buffer line, `y` and
+  `height` (px from the editor's top edge), whether it continues a wrapped
+  line, and whether a fold starts there or is folded. `rows_at(scroll_y)`
+  moves them to a scroll newer than the layout; `first_row_of` and
+  `line_at_y` look rows up. Parts beside the text draw from it.
+- **Line numbers follow wrapping:** the number column has one row per
+  visible row (blank where a wrapped line continues), so numbers no longer
+  drift below a wrapped line. Before, it held one row per buffer line.
+- Fold chevrons, glyph-margin icons and change bars are placed from
+  `VisibleLines`; the gutter container spans the editor's full height.
+- `GutterLayoutView` holds the editor's `VisibleLines`, `ScrollPosition`
+  and `GutterConfig` (was font, line height, padding, layout).
+- A plain `cargo run --example <name>` from the workspace root works again:
+  `examples/wasm_lsp` (which turns on `bevscode/lsp`) is no longer a
+  default member, so examples built without their `lsp` feature don't get
+  bevscode's LSP layer without `LspPlugin`.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
