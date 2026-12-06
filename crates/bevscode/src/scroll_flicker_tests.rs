@@ -240,12 +240,15 @@ fn full_code_editor_plugin_does_not_move_scroll_target_on_idle_frames() {
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     add_input_manager(&mut app);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
+    crate::test_support::add_editor_prerequisites(&mut app);
     app.add_plugins(crate::plugin::CursorPlugin);
     app.add_plugins(crate::plugin::SyntaxPlugin);
+    app.add_plugins(bevy_tree_sitter::TreeSitterPlugin);
     app.add_plugins(crate::plugin::FoldingPlugin);
     app.add_plugins(crate::plugin::BracketPlugin);
     app.add_plugins(crate::display_map::DisplayMapPlugin);
 
+    crate::test_support::finish(&mut app);
     let entity = spawn_editor(&mut app, "fn main() {\n    println!(\"hi\");\n}\n");
 
     let mut history: Vec<f32> = vec![0.0];
@@ -282,12 +285,14 @@ fn pointer_scroll_event_accumulates_into_target() {
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     add_input_manager(&mut app);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
+    crate::test_support::add_editor_prerequisites(&mut app);
 
     // 200-line buffer so there's room to scroll.
     let mut text = String::new();
     for i in 0..200 {
         text.push_str(&format!("line {i}\n"));
     }
+    crate::test_support::finish(&mut app);
     let entity = spawn_editor(&mut app, &text);
     app.update();
 
@@ -338,9 +343,12 @@ fn animator_drives_current_to_target_within_duration() {
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     add_input_manager(&mut app);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
+    crate::test_support::add_editor_prerequisites(&mut app);
     app.add_plugins(crate::plugin::EditorUiPlugin);
+    app.add_plugins(bevy_resvg::plugin::SvgPlugin);
     app.add_plugins(crate::plugin::ScrollAnimatorPlugin);
 
+    crate::test_support::finish(&mut app);
     let entity = spawn_editor(&mut app, "fn main() {}\n");
     app.update();
 

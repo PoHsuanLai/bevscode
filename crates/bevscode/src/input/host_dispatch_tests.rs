@@ -86,7 +86,9 @@ fn make_app() -> App {
     // frontend, and the whole point is that a host works without it. Using the
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
+    crate::test_support::add_editor_prerequisites(&mut app);
     app.add_systems(Update, host_dispatch_system);
+    crate::test_support::finish(&mut app);
     app
 }
 

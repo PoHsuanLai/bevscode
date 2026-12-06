@@ -161,16 +161,6 @@ pub struct CodeEditorPlugin;
 impl Plugin for CodeEditorPlugin {
     fn build(&self, app: &mut App) {
         register_editor_types(app);
-        // Bevy 0.19 split the `InputFocus` resource init out of
-        // `InputDispatchPlugin` into `InputFocusPlugin`; ensure both exist.
-        // `DefaultPlugins` already carries them under its `bevy_input_focus`
-        // feature, so guard rather than add unconditionally.
-        if !app.is_plugin_added::<bevy::input_focus::InputFocusPlugin>() {
-            app.add_plugins(bevy::input_focus::InputFocusPlugin);
-        }
-        if !app.is_plugin_added::<bevy::input_focus::InputDispatchPlugin>() {
-            app.add_plugins(bevy::input_focus::InputDispatchPlugin);
-        }
 
         app.configure_sets(Update, (InputSet, ApplyStateSet).chain());
         // The editor applies queued commands in `PostUpdate`: bevscode takes
@@ -222,16 +212,6 @@ impl Plugin for CodeEditorPlugin {
                 )
                     .in_set(crate::input::queue_filter::AfterEditSet),
             );
-            // Ensure `LspRequest` is registered even when `bevy_lsp::LspPlugin`
-            // isn't installed — `CodeEditorPlugin`'s LSP-feature systems
-            // write this message and Bevy 0.18 panics on unregistered
-            // message types.
-            if !app
-                .world()
-                .contains_resource::<bevy::ecs::message::Messages<bevy_lsp::LspRequest>>()
-            {
-                app.add_message::<bevy_lsp::LspRequest>();
-            }
             app.add_observer(crate::input::on_focused_keyboard);
         }
 
@@ -272,18 +252,61 @@ impl Plugin for CodeEditorPlugin {
                 .in_set(ApplyStateSet),
         );
     }
+
+    fn finish(&self, app: &mut App) {
+        require_plugin::<bevy::input_focus::InputFocusPlugin>(
+            app,
+            "CodeEditorPlugin",
+            "`DefaultPlugins` (or `InputFocusPlugin`)",
+        );
+        require_plugin::<bevy::input_focus::InputDispatchPlugin>(
+            app,
+            "CodeEditorPlugin",
+            "`DefaultPlugins` (or `InputDispatchPlugin`)",
+        );
+        require_plugin::<bevy_instanced_text::InstancedTextPlugin>(
+            app,
+            "CodeEditorPlugin",
+            "`bevy_instanced_text::InstancedTextPlugins`",
+        );
+        require_plugin::<bevy_instanced_text_editor::InstancedTextEditPlugin>(
+            app,
+            "CodeEditorPlugin",
+            "`bevy_instanced_text_editor::InstancedTextEditPlugin`",
+        );
+        #[cfg(feature = "lsp")]
+        require_plugin::<bevy_lsp::LspPlugin>(
+            app,
+            "CodeEditorPlugin (with the `lsp` feature)",
+            "`bevy_lsp::LspPlugin`",
+        );
+    }
 }
 
-/// Full editor plugin group -- all sub-plugins in one add.
+/// The editor's own plugins, and only those (D2): the app adds what they
+/// need, and each plugin's `finish` names anything missing.
+///
+/// ```rust,no_run
+/// use bevy::prelude::*;
+/// use bevscode::deps::{bevy_resvg::plugin::SvgPlugin, tempera::TemperaPlugins};
+/// use bevscode::prelude::*;
+///
+/// App::new()
+///     .add_plugins(DefaultPlugins)
+///     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
+///     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
+///     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+///     .add_plugins((TemperaPlugins, SvgPlugin))
+///     // With the `lsp` feature: `bevy_lsp::LspPlugin` and
+///     // `bevy_markdown::BevyMarkdownPlugin` too.
+///     .add_plugins(CodeEditorPlugins)
+///     .run();
+/// ```
 pub struct CodeEditorPlugins;
 
 impl PluginGroup for CodeEditorPlugins {
     fn build(self) -> PluginGroupBuilder {
         let group = PluginGroupBuilder::start::<Self>()
-            .add(bevy_instanced_text::GlyphAtlasPlugin)
-            .add(bevy_instanced_text::InstancedTextRenderPlugin)
-            .add(bevy_instanced_text::InstancedTextPlugin)
-            .add(bevy_instanced_text_editor::InstancedTextEditPlugin)
             .add(CodeEditorPlugin)
             .add(CursorPlugin)
             .add(syntax_highlighting::SyntaxPlugin)
@@ -292,9 +315,7 @@ impl PluginGroup for CodeEditorPlugins {
             .add(EditorUiPlugin)
             .add(ScrollAnimatorPlugin)
             .add(crate::display_map::DisplayMapPlugin);
-        let group = group
-            .add(crate::ui_kit::EditorTemperaPlugin)
-            .add(crate::ui_kit::BevscodePalettePlugin);
+        let group = group.add(crate::ui_kit::BevscodePalettePlugin);
         // The keybinding frontend. Added last among the input plugins so a host
         // that keeps the feature can still `.disable::<EditorDispatchPlugin>()`
         // without disturbing the rest of the group.
@@ -433,4 +454,15 @@ fn register_editor_types(app: &mut App) {
         .register_type::<StickyScroll>()
         .register_type::<SyntaxColors>()
         .register_type::<Wrapping>();
+}
+
+/// Panic from a plugin's `finish` when `P`, which it needs, isn't in the
+/// app. bevscode adds no other crate's plugins (D2), so the message names
+/// what the app should add.
+pub(crate) fn require_plugin<P: Plugin>(app: &App, needed_by: &str, add: &str) {
+    assert!(
+        app.is_plugin_added::<P>(),
+        "{needed_by} needs `{}`: add {add} to the app. bevscode adds no other crate's plugins.",
+        std::any::type_name::<P>(),
+    );
 }

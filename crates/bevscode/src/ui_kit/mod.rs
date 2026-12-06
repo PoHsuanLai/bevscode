@@ -9,8 +9,8 @@
 //!
 //! Pieces:
 //!
-//! - [`BevscodePalettePlugin`] installs tempera's [`ThemePlugin`] (idempotent)
-//!   and runs `sync_palette_into_editor_theme` every time the palette
+//! - [`BevscodePalettePlugin`] needs tempera's [`ThemePlugin`] (from
+//!   `TemperaPlugins`; it panics in `finish` without it) and runs `sync_palette_into_editor_theme` every time the palette
 //!   changes, mapping the shadcn-aligned tokens onto each `EditorTheme`.
 //! - [`palette_to_editor_theme`] is the single mapping function. Editor-
 //!   specific fields (selection background, line numbers, bracket pair
@@ -102,15 +102,12 @@ impl Default for GutterTokens {
     }
 }
 
-/// Installs tempera's theme resources and keeps every `EditorTheme` in sync
-/// with the active [`ColorPalette`].
+/// Keeps every `EditorTheme` in sync with tempera's active [`ColorPalette`].
+/// Needs tempera's `ThemePlugin` (in `TemperaPlugins`).
 pub struct BevscodePalettePlugin;
 
 impl Plugin for BevscodePalettePlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<ThemePlugin>() {
-            app.add_plugins(ThemePlugin);
-        }
         app.init_resource::<GutterTokens>()
             .add_systems(Update, sync_palette_into_editor_theme);
         #[cfg(feature = "lsp")]
@@ -119,24 +116,13 @@ impl Plugin for BevscodePalettePlugin {
             app.add_systems(Update, sync_diagnostic_tokens_into_editor_colors);
         }
     }
-}
 
-/// Gated adapter for [`tempera::TemperaPlugins`].
-///
-/// Adding [`tempera::TemperaPlugins`] twice panics, so re-adding it would
-/// break a downstream app that already installed tempera itself.
-/// `PluginGroupBuilder::add` can't be made conditional from inside a
-/// `PluginGroup`, so [`CodeEditorPlugins`] adds this thin wrapper instead —
-/// it adds the group only when its `TemperaCorePlugin` isn't installed yet.
-///
-/// [`CodeEditorPlugins`]: crate::plugin::CodeEditorPlugins
-pub struct EditorTemperaPlugin;
-
-impl Plugin for EditorTemperaPlugin {
-    fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<tempera::TemperaCorePlugin>() {
-            app.add_plugins(tempera::TemperaPlugins);
-        }
+    fn finish(&self, app: &mut App) {
+        crate::plugin::require_plugin::<ThemePlugin>(
+            app,
+            "BevscodePalettePlugin",
+            "`bevscode::deps::tempera::TemperaPlugins`",
+        );
     }
 }
 

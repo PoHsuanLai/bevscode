@@ -30,13 +30,9 @@ pub struct LspUiTemperaPlugin;
 
 impl Plugin for LspUiTemperaPlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<crate::ui_kit::BevscodePalettePlugin>() {
-            app.add_plugins(crate::ui_kit::BevscodePalettePlugin);
-        }
-
-        if !app.is_plugin_added::<bevy_markdown::BevyMarkdownPlugin>() {
-            app.add_plugins(bevy_markdown::BevyMarkdownPlugin);
-        }
+        // Code blocks in hover docs are highlighted with tree-sitter unless
+        // the app inserted a highlighter already; one it inserts later
+        // replaces this default.
         if !app
             .world()
             .contains_resource::<bevy_markdown::MarkdownHighlighter>()
@@ -91,6 +87,24 @@ impl Plugin for LspUiTemperaPlugin {
                 tick_popup_dismiss::<RenameLifecycle, LspRenamePopup>,
             )
                 .before(LspUiViewSet),
+        );
+    }
+
+    fn finish(&self, app: &mut App) {
+        crate::plugin::require_plugin::<crate::ui_kit::BevscodePalettePlugin>(
+            app,
+            "LspUiTemperaPlugin",
+            "`bevscode::ui_kit::BevscodePalettePlugin` (in `CodeEditorPlugins`)",
+        );
+        crate::plugin::require_plugin::<tempera::TemperaCorePlugin>(
+            app,
+            "LspUiTemperaPlugin",
+            "`bevscode::deps::tempera::TemperaPlugins`",
+        );
+        crate::plugin::require_plugin::<bevy_markdown::BevyMarkdownPlugin>(
+            app,
+            "LspUiTemperaPlugin",
+            "`bevy_markdown::BevyMarkdownPlugin`",
         );
     }
 }

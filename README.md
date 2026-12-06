@@ -29,11 +29,20 @@ Embeddable text editing and rendering plugins for Bevy. Drop them into any app a
 
 ```rust
 use bevy::prelude::*;
+use bevscode::deps::{bevy_resvg::plugin::SvgPlugin, tempera::TemperaPlugins};
 use bevscode::prelude::*;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
+        // bevscode adds no other crate's plugins; the app adds what it
+        // needs, and a missing one is named when the app starts.
+        .add_plugins(bevy_instanced_text::InstancedTextPlugins)
+        .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
+        .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+        .add_plugins((TemperaPlugins, SvgPlugin))
+        // With the `lsp` feature, also `bevy_lsp::LspPlugin` and
+        // `bevy_markdown::BevyMarkdownPlugin`.
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);
@@ -61,13 +70,11 @@ Pick the plugin set that matches your use case:
 // Just GPU text rendering (labels, HUDs)
 .add_plugins(InstancedTextPlugins)
 
-// Rendering + selection / clipboard / scroll-wheel
-.add_plugins((
-    InstancedTextPlugins,
-    InstancedTextInteractionPlugin::<TextSpan>::default(),
-))
+// Plus an editable, rope-backed text view
+.add_plugins((InstancedTextPlugins, InstancedTextEditPlugin))
 
-// Full code editor (cursor, edits, syntax, folding, LSP UI)
+// Full code editor (cursor, edits, syntax, folding, LSP UI): the above,
+// its prerequisites (see Quick start), then
 .add_plugins(CodeEditorPlugins)
 ```
 

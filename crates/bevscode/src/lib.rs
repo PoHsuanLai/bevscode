@@ -56,8 +56,16 @@
 //! use bevy::prelude::*;
 //! use bevscode::prelude::*;
 //!
+//! use bevscode::deps::{bevy_resvg::plugin::SvgPlugin, tempera::TemperaPlugins};
+//!
 //! App::new()
 //!     .add_plugins(DefaultPlugins)
+//!     // bevscode adds no other crate's plugins: the app adds what it needs
+//!     // (each plugin's `finish` names anything missing).
+//!     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
+//!     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
+//!     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+//!     .add_plugins((TemperaPlugins, SvgPlugin))
 //!     .add_plugins(CodeEditorPlugins)
 //!     .add_systems(Startup, setup)
 //!     .run();
@@ -152,6 +160,15 @@ pub mod syntax;
 pub mod text_view;
 pub mod types;
 pub mod ui_kit;
+
+/// Crates whose plugins bevscode needs and the app adds, re-exported so the
+/// app adds the very versions bevscode was built against (two copies of
+/// `bevy_resvg` would make their handle types disjoint). Both go with
+/// tempera (design D1).
+pub mod deps {
+    pub use bevy_resvg;
+    pub use tempera;
+}
 
 #[cfg(feature = "lsp")]
 pub mod lsp_ui;

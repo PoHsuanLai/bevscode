@@ -23,6 +23,15 @@ fn main() {
                     ..default()
                 }),
         )
+        // bevscode adds no other crate's plugins: these are what it needs.
+        .add_plugins(bevy_instanced_text::InstancedTextPlugins)
+        .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
+        .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+        .add_plugins((
+            bevscode::deps::tempera::TemperaPlugins,
+            bevscode::deps::bevy_resvg::plugin::SvgPlugin,
+        ))
+        .add_plugins(lsp_prerequisites)
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, (setup_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor_with_treesitter)
@@ -199,4 +208,11 @@ fn main() {
         bevy_tree_sitter::arborium::lang_rust::language().into(),
         bevy_tree_sitter::arborium::lang_rust::HIGHLIGHTS_QUERY,
     ));
+}
+
+/// The examples' `lsp` feature compiles bevscode's LSP layer in, which needs
+/// these too.
+fn lsp_prerequisites(_app: &mut App) {
+    #[cfg(feature = "lsp")]
+    _app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
 }
