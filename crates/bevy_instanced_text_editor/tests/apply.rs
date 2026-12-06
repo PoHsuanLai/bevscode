@@ -401,55 +401,65 @@ fn escape_with_several_carets_keeps_only_the_primary() {
     assert_eq!(heads(&app, e), vec![1]);
 }
 
+fn complete(app: &App, e: Entity, range: std::ops::Range<usize>, text: &str) -> CodeEdit {
+    CodeEdit::Complete {
+        at: revision(app, e),
+        range,
+        text: text.into(),
+        additional: Vec::new(),
+    }
+}
+
 #[test]
-fn complete_word_covers_a_letter_typed_in_the_same_frame() {
+fn complete_covers_a_letter_typed_in_the_same_frame() {
     let mut app = app();
     let e = spawn(&mut app, "fo", &[2]);
     // Typed `o`, then accepted a completion computed for `fo`, in one frame.
+    let edit = complete(&app, e, 0..2, "foobar");
     queue(&mut app, e, &[TextEdit::Insert("o".into())]);
-    code(
-        &mut app,
-        e,
-        CodeEdit::CompleteWord {
-            start: 0,
-            text: "foobar".into(),
-        },
-    );
+    code(&mut app, e, edit);
     app.update();
     assert_eq!(text(&app, e), "foobar");
     assert_eq!(heads(&app, e), vec![6]);
 }
 
 #[test]
-fn complete_word_keeps_a_word_ending_char_typed_in_the_same_frame() {
+fn complete_keeps_a_word_ending_char_typed_in_the_same_frame() {
     let mut app = app();
     let e = spawn(&mut app, "fo", &[2]);
+    let edit = complete(&app, e, 0..2, "foo");
     queue(&mut app, e, &[TextEdit::Insert("(".into())]);
-    code(
-        &mut app,
-        e,
-        CodeEdit::CompleteWord {
-            start: 0,
-            text: "foo".into(),
-        },
-    );
+    code(&mut app, e, edit);
     app.update();
     assert_eq!(text(&app, e), "foo(");
     assert_eq!(heads(&app, e), vec![4]);
 }
 
 #[test]
-fn complete_word_before_its_start_does_nothing() {
+fn complete_before_its_start_does_nothing() {
     let mut app = app();
     let e = spawn(&mut app, "abc", &[1]);
-    code(
-        &mut app,
-        e,
-        CodeEdit::CompleteWord {
-            start: 2,
-            text: "x".into(),
-        },
-    );
+    let edit = complete(&app, e, 2..3, "x");
+    code(&mut app, e, edit);
     app.update();
     assert_eq!(text(&app, e), "abc");
+}
+
+#[test]
+fn complete_applies_additional_edits_and_undoes_as_one_step() {
+    let mut app = app();
+    let e = spawn(&mut app, "\nfo", &[3]);
+    let edit = CodeEdit::Complete {
+        at: revision(&app, e),
+        range: 1..3,
+        text: "foo".into(),
+        additional: vec![(0..0, "use foo;".into())],
+    };
+    code(&mut app, e, edit);
+    app.update();
+    assert_eq!(text(&app, e), "use foo;\nfoo");
+    assert_eq!(heads(&app, e), vec![12]);
+    code(&mut app, e, CodeEdit::Undo);
+    app.update();
+    assert_eq!(text(&app, e), "\nfo");
 }

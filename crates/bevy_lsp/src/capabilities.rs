@@ -277,6 +277,16 @@ impl LspServerCapabilities {
             .unwrap_or(&[])
     }
 
+    /// Characters that accept any completion item, from
+    /// `completionProvider.allCommitCharacters`.
+    pub fn completion_commit_characters(&self) -> &[String] {
+        self.inner
+            .as_ref()
+            .and_then(|c| c.completion_provider.as_ref())
+            .and_then(|p| p.all_commit_characters.as_deref())
+            .unwrap_or(&[])
+    }
+
     /// Returns `true` if the server supports `textDocument/prepareRename`.
     pub fn supports_prepare_rename(&self) -> bool {
         self.cap(|c| match &c.rename_provider {

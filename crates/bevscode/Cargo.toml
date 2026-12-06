@@ -61,7 +61,10 @@ default = ["clipboard"]
 # holds text and images only).
 clipboard = ["bevy_instanced_text_editor/arboard", "dep:arboard"]
 clipboard-wasm = ["bevy_instanced_text_editor/clipboard-wasm"]
-lsp = ["dep:bevy_lsp", "dep:bevy_markdown", "lsp-types", "serde_json", "fuzzy-matcher"]
+lsp = ["dep:bevy_lsp", "dep:bevy_markdown", "lsp-types", "serde_json"]
+# `completion::FuzzyMatcher`: rank completions by fuzzy score instead of
+# keeping the server's order.
+fuzzy = ["lsp", "dep:fuzzy-matcher"]
 # Dynamic linking for fast dev iteration (not for release builds)
 dynamic_linking = ["bevy/dynamic_linking"]
 # Tracy-based performance profiling

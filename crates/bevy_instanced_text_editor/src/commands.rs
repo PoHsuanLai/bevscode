@@ -43,15 +43,20 @@ pub enum CodeEdit {
         at: crate::TextRevision,
         edits: Vec<(Range<usize>, String)>,
     },
-    /// Accept a completion: replace the identifier chars (alphanumeric and
-    /// `_`) from `start` (a char offset) toward the primary caret with
-    /// `text`. Applied once, after this frame's `TextEdit`s, so a letter
-    /// typed in the same frame is covered while a `(` or space that ended
-    /// the word stays after the completion. Nothing happens if the primary
-    /// caret is before `start`.
-    CompleteWord {
-        start: usize,
+    /// Accept a completion, as one undoable step: replace `range` with
+    /// `text` and apply `additional` (edits elsewhere, such as an import),
+    /// all in char offsets of the text at revision `at`, mapped through the
+    /// edits made since as for [`ReplaceMany`](Self::ReplaceMany). The end
+    /// of `range` also takes in the identifier chars (alphanumeric and `_`)
+    /// typed after it before the primary caret, so a letter typed in the
+    /// same frame is replaced while a `(` or space that ended the word stays
+    /// after the completion. Nothing happens if the primary caret is before
+    /// the start of `range`. Applied once.
+    Complete {
+        at: crate::TextRevision,
+        range: Range<usize>,
         text: String,
+        additional: Vec<(Range<usize>, String)>,
     },
     /// Replace the whole text without history, collapsing the selection to
     /// one caret (clamped to the new length). Applied once.

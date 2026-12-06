@@ -5,13 +5,14 @@ use bevy::prelude::*;
 
 use crate::types::CodeEditor;
 
-use super::super::completion::{CompletionResolveState, LspCompletionPopup};
+use super::super::completion::LspCompletionItems;
 use super::super::state::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, LspCodeActionsPopup,
     LspDebounceTimers, LspDocumentHighlights, LspHoverPopup, LspInlayHints, LspRenamePopup,
     LspSignatureHelpPopup, RenameLifecycle, SignatureLifecycle,
 };
 use super::diagnostics::DiagnosticMarker;
+use crate::completion::CompletionMenu;
 use bevy_lsp::{
     LspAttachedDocuments, LspMethod, LspRequestFailed, LspServerCrashed, LspServerInitFailed,
     LspServerInitialized, LspServerShutdown,
@@ -20,7 +21,7 @@ use bevy_lsp::{
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub struct CrashedServerRow {
-    completion_state: &'static mut LspCompletionPopup,
+    completion_state: &'static mut CompletionMenu,
     hover_state: &'static mut LspHoverPopup,
     signature_state: &'static mut LspSignatureHelpPopup,
     action_state: &'static mut LspCodeActionsPopup,
@@ -38,7 +39,8 @@ pub struct CrashedServerRow {
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub struct FailedRequestRow {
-    completion_state: &'static mut LspCompletionPopup,
+    completion_state: &'static mut CompletionMenu,
+    completion_items: &'static mut LspCompletionItems,
     hover_state: &'static mut LspHoverPopup,
     signature_state: &'static mut LspSignatureHelpPopup,
     action_state: &'static mut LspCodeActionsPopup,
@@ -93,16 +95,9 @@ pub fn on_lsp_request_failed(
         LspMethod::InlayHint => {
             row.inlay_hints.fail_request(ev.id);
         }
-        LspMethod::ResolveCompletionItem => {
-            if matches!(
-                &row.completion_state.resolve_state,
-                CompletionResolveState::InFlight { request_id, .. } if *request_id == ev.id
-            ) {
-                row.completion_state.resolve_state = CompletionResolveState::Idle;
-            }
-        }
+        LspMethod::ResolveCompletionItem => row.completion_items.fail_resolve(ev.id),
         LspMethod::Completion if row.completion_lifecycle.fail_request(ev.id) => {
-            row.completion_state.dismiss();
+            row.completion_state.close();
         }
         LspMethod::Hover if row.hover_lifecycle.fail_request(ev.id) => {
             row.hover_state.dismiss();
@@ -158,7 +153,7 @@ pub fn on_lsp_server_crashed(
         let Ok(mut row) = query.get_mut(target) else {
             continue;
         };
-        row.completion_state.dismiss();
+        row.completion_state.close();
         row.completion_lifecycle.dismiss();
         row.hover_state.dismiss();
         row.hover_lifecycle.dismiss();

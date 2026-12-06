@@ -7,7 +7,6 @@
 //! before the editor applies them in `PostUpdate`. Every other command is an
 //! [`commands`] event the app triggers on an editor from its own keymap.
 
-pub mod actions;
 mod command_tests;
 pub mod commands;
 mod edit_core_tests;

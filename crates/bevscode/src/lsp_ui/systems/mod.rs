@@ -6,7 +6,6 @@
 //! requires host action.
 
 pub mod code_actions;
-pub mod completion;
 pub mod diagnostics;
 pub mod dismiss;
 pub mod document;
@@ -20,7 +19,6 @@ pub mod server;
 pub mod signature_help;
 
 pub use code_actions::*;
-pub use completion::*;
 pub use diagnostics::*;
 pub use dismiss::*;
 pub use document::*;

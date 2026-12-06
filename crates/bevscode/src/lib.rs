@@ -168,6 +168,10 @@ pub mod deps {
     pub use tempera;
 }
 
+// The completion model has no LSP in it, but no other provider fills it
+// yet; it leaves the feature with the adapter crate (PR 21).
+#[cfg(feature = "lsp")]
+pub mod completion;
 #[cfg(feature = "lsp")]
 pub mod lsp_ui;
 #[cfg(feature = "lsp")]
@@ -211,6 +215,8 @@ pub mod prelude {
 
     pub use crate::settings::{EditorTheme, GutterConfig};
 
+    #[cfg(feature = "lsp")]
+    pub use crate::completion::{CompletionFilter, CompletionMenu, WordCompletion};
     #[cfg(feature = "lsp")]
     pub use crate::lsp_ui_tempera::{LspPopupRoot, LspUiTemperaPlugin, LspUiViewSet};
     pub use crate::settings::{

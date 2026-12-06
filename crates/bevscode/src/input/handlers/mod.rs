@@ -7,9 +7,6 @@ pub mod goto_line;
 pub mod lsp;
 pub mod multi_cursor;
 
-#[cfg(feature = "lsp")]
-pub mod lsp_followup;
-
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 

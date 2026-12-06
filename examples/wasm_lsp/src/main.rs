@@ -127,7 +127,7 @@ fn main() {
             service,
             LspOutbound::Initialize {
                 root_uri,
-                capabilities: Box::new(lsp_types::ClientCapabilities::default()),
+                capabilities: Box::new(bevscode::lsp_ui::client_capabilities()),
             },
         ));
         attach_lsp(

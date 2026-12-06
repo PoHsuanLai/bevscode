@@ -314,21 +314,37 @@ impl Editor<'_> {
                 self.sel.selections = SelectionCollection::with_cursor(head.min(self.len()));
                 self.moved = true;
             }
-            CodeEdit::CompleteWord { start, text } => {
+            CodeEdit::Complete {
+                at,
+                range,
+                text,
+                additional,
+            } => {
+                let Some(since) = self.content.edits_since(at) else {
+                    warn!(
+                        "Complete dropped: the text changed past the revision its ranges refer to"
+                    );
+                    return;
+                };
+                let (mut start, mut end) = (range.start, range.end);
+                for edit in since {
+                    start = crate::map_char_offset(start, edit, false);
+                    end = crate::map_char_offset(end, edit, false);
+                }
                 let head = self.head();
                 if start > head {
                     return;
                 }
-                let word = self
+                let end = end.clamp(start, self.content.len_chars());
+                let typed = self
                     .content
-                    .slice_chars(start..head)
+                    .slice_chars(end..head.max(end))
                     .chars()
                     .take_while(|c| c.is_alphanumeric() || *c == '_')
                     .count();
-                self.apply_code(CodeEdit::Replace {
-                    range: start..start + word,
-                    text,
-                });
+                let mut edits = map_ranges(since, additional);
+                edits.push((usize::MAX, start..end + typed, text));
+                self.replace_many(edits);
             }
             CodeEdit::Replace { range, text } => {
                 let before = self.head();
@@ -350,34 +366,8 @@ impl Editor<'_> {
                     warn!("ReplaceMany dropped: the text changed past the revision its ranges refer to");
                     return;
                 };
-                let mut edits: Vec<(usize, Range<usize>, String)> = edits
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (range, text))| {
-                        let (mut start, mut end) = (range.start, range.end);
-                        for edit in since {
-                            start = crate::map_char_offset(start, edit, false);
-                            end = crate::map_char_offset(end, edit, true);
-                        }
-                        (i, start..end.max(start), text)
-                    })
-                    .collect();
-                // Last range first, so each earlier range is still valid; at
-                // one offset the later entry first, so inserts keep list order.
-                edits.sort_by_key(|(i, range, _)| std::cmp::Reverse((range.start, *i)));
-                let edits = edits.into_iter().map(|(_, range, text)| (range, text));
-                let before = self.head();
-                let journaled = self.content.journal().len();
-                for (range, text) in edits {
-                    self.content.replace(range, &text);
-                }
-                let mut sels: Vec<Selection> = self.sel.selections.iter().cloned().collect();
-                for edit in &self.content.journal()[journaled..] {
-                    let delta = edit.char_delta();
-                    sels.iter_mut().for_each(|s| s.adjust(&delta));
-                }
-                self.set_selections(sels);
-                self.record(journaled, EditKind::Other, before);
+                let edits = map_ranges(since, edits);
+                self.replace_many(edits);
             }
             CodeEdit::Tab if editable => {
                 let indent = self.indent;
@@ -487,6 +477,29 @@ impl Editor<'_> {
             self.sel.selections = collection;
             self.moved = true;
         }
+    }
+
+    /// Apply `(order, range, text)` edits, ranges in today's offsets, as one
+    /// undo step; at one offset the lower `order` lands first.
+    fn replace_many(&mut self, mut edits: Vec<(usize, Range<usize>, String)>) {
+        if edits.is_empty() {
+            return;
+        }
+        // Last range first, so each earlier range is still valid; at one
+        // offset the later entry first, so inserts keep list order.
+        edits.sort_by_key(|(i, range, _)| std::cmp::Reverse((range.start, *i)));
+        let before = self.head();
+        let journaled = self.content.journal().len();
+        for (_, range, text) in edits {
+            self.content.replace(range, &text);
+        }
+        let mut sels: Vec<Selection> = self.sel.selections.iter().cloned().collect();
+        for edit in &self.content.journal()[journaled..] {
+            let delta = edit.char_delta();
+            sels.iter_mut().for_each(|s| s.adjust(&delta));
+        }
+        self.set_selections(sels);
+        self.record(journaled, EditKind::Other, before);
     }
 
     /// One undo step for the journal entries since `from`.
@@ -761,6 +774,26 @@ fn accepts(constraints: &EditConstraints, text: &str, len_after_removal: usize) 
 fn pieces_for(copy: Option<&MultiCopy>, text: &str, selections: usize) -> Option<Vec<String>> {
     copy.filter(|copy| selections > 1 && copy.text == text && copy.parts.len() == selections)
         .map(|copy| copy.parts.clone())
+}
+
+/// Carry ranges read at an older revision across `since`, numbering them in
+/// list order.
+fn map_ranges(
+    since: &[crate::ByteEdit],
+    edits: Vec<(Range<usize>, String)>,
+) -> Vec<(usize, Range<usize>, String)> {
+    edits
+        .into_iter()
+        .enumerate()
+        .map(|(i, (range, text))| {
+            let (mut start, mut end) = (range.start, range.end);
+            for edit in since {
+                start = crate::map_char_offset(start, edit, false);
+                end = crate::map_char_offset(end, edit, true);
+            }
+            (i, start..end.max(start), text)
+        })
+        .collect()
 }
 
 #[cfg(test)]

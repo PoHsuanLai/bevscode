@@ -5,7 +5,6 @@ use bevy::prelude::*;
 
 use crate::types::CodeEditor;
 
-use super::super::completion::LspCompletionPopup;
 use super::super::state::{
     LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup, PopupLifecycle,
     PopupLifecycleData,
@@ -44,9 +43,9 @@ impl DismissiblePopup for LspHoverPopup {
     }
 }
 
-impl DismissiblePopup for LspCompletionPopup {
+impl DismissiblePopup for crate::completion::CompletionMenu {
     fn dismiss(&mut self) {
-        LspCompletionPopup::dismiss(self);
+        self.close();
     }
 }
 

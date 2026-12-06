@@ -124,17 +124,24 @@ impl Plugin for CodeEditorPlugin {
 
         #[cfg(feature = "lsp")]
         {
-            app.init_resource::<crate::input::handlers::lsp_followup::PendingActionFollowup>();
             app.init_resource::<crate::input::keyboard::TypedChars>();
             app.init_resource::<crate::input::keyboard::RenameOwnedKeys>();
             app.add_systems(
                 PostUpdate,
                 (
-                    crate::input::handlers::lsp_followup::lsp_followup,
                     crate::input::keyboard::complete_after_typing,
+                    crate::completion::follow_completion_query,
+                    crate::completion::start_snippet_tabstops,
                 )
+                    .chain()
                     .in_set(crate::input::queue_filter::AfterEditSet),
             );
+            app.add_systems(Update, crate::completion::close_completion_on_blur);
+            app.add_observer(crate::completion::on_request_completion)
+                .add_observer(crate::completion::on_apply_completion)
+                .add_observer(crate::completion::on_dismiss_completion);
+            app.register_type::<crate::completion::CompletionAccepted>()
+                .register_type::<crate::completion::WordCompletion>();
             app.add_observer(crate::input::on_focused_keyboard);
         }
 
@@ -260,8 +267,7 @@ fn register_handler_systems(app: &mut App) {
     app.add_systems(Update, (folding::emit_fold_state_changed,).in_set(InputSet));
 
     #[cfg(feature = "lsp")]
-    app.add_observer(lsp::on_request_completion)
-        .add_observer(lsp::on_rename_symbol);
+    app.add_observer(lsp::on_rename_symbol);
 }
 
 /// Reflection for the editor entity, its events and the behaviour settings

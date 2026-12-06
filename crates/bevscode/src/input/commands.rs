@@ -105,8 +105,10 @@ pub struct ToggleGotoLine {
     pub entity: Entity,
 }
 
-/// Open completion at the primary caret. Ignored when the editor is
-/// read-only.
+/// Open the [`CompletionMenu`](crate::completion::CompletionMenu) for the
+/// word at the primary caret, asking its providers for entries. The editor
+/// triggers this itself after a trigger character or a long enough word.
+/// Ignored when the editor is read-only.
 #[cfg(feature = "lsp")]
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]
@@ -153,19 +155,20 @@ pub struct RequestSignatureHelp {
     pub char_index: usize,
 }
 
-/// Accept the completion item at `item_index` of the open popup's filtered
-/// list.
+/// Accept the entry at position `item_index` of the completion menu's
+/// [`visible`](crate::completion::CompletionMenu::visible) entries. Enter,
+/// Tab, a commit character and a click on a row all accept through this.
 #[cfg(feature = "lsp")]
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]
 pub struct ApplyCompletion {
     /// The editor the command is for.
     pub entity: Entity,
-    /// Index into the popup's filtered items.
+    /// Position in the menu's visible entries.
     pub item_index: usize,
 }
 
-/// Close the completion popup without accepting an item.
+/// Close the completion menu without accepting an entry.
 #[cfg(feature = "lsp")]
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]

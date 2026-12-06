@@ -6,7 +6,6 @@
 //! Typing, bracket auto-close, auto-indent and the rest are the editor's
 //! (`bevy_instanced_text_editor`'s apply loop and its `AutoEdits` rewrite).
 
-use super::actions::{find_word_start, request_completion, update_completion_filter};
 use crate::settings::LspConfig;
 use crate::types::*;
 use bevy::input::keyboard::Key;
@@ -177,11 +176,8 @@ type CompleteAfterTypingQuery<'w, 's> = Query<
     (
         &'static CursorState,
         &'static crate::text_view::InstancedText<RopeBuffer>,
-        Option<&'static mut bevy_lsp::LspDocument>,
-        Option<&'static bevy_lsp::LspDocumentOf>,
         Option<&'static bevy_lsp::LspServerCapabilities>,
-        Option<&'static mut crate::lsp_ui::completion::LspCompletionPopup>,
-        Option<&'static mut crate::lsp_ui::state::CompletionLifecycle>,
+        Option<&'static crate::completion::CompletionMenu>,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
         &'static LspConfig,
         Option<&'static crate::settings::Suggest>,
@@ -189,194 +185,106 @@ type CompleteAfterTypingQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-/// Request, refilter or dismiss completion for each typed char, against the
-/// text the editor produced. Runs after the editor applied this frame's
-/// commands.
+/// Open completion or signature help for the chars typed this frame,
+/// against the text the editor produced: completion after a trigger
+/// character, or once the typed word is long enough. The open menu follows
+/// the typing itself (`completion::follow_completion_query`).
 pub fn complete_after_typing(
     mut typed: ResMut<TypedChars>,
-    mut editors: CompleteAfterTypingQuery,
-    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
+    editors: CompleteAfterTypingQuery,
     mut commands: Commands,
 ) {
+    let mut opened = Vec::new();
     for (entity, c) in std::mem::take(&mut typed.0) {
-        let Ok((
-            cursor,
-            buffer,
-            mut lsp_document,
-            document_of,
-            capabilities,
-            completion_state,
-            completion_lifecycle,
-            syntax_tree,
-            lsp,
-            suggest,
-        )) = editors.get_mut(entity)
-        else {
-            continue;
-        };
-        let (Some(capabilities), Some(mut completion_state), Some(mut completion_lifecycle)) =
-            (capabilities, completion_state, completion_lifecycle)
+        let Ok((cursor, buffer, capabilities, menu, syntax_tree, lsp, suggest)) =
+            editors.get(entity)
         else {
             continue;
         };
         let mut utf8 = [0; 4];
         let typed_str: &str = c.encode_utf8(&mut utf8);
-        if capabilities
-            .signature_help_triggers()
-            .iter()
-            .any(|t| t == typed_str)
-        {
-            commands.trigger(crate::input::commands::RequestSignatureHelp {
-                entity,
-                char_index: cursor.position.0,
-            });
+        if let Some(capabilities) = capabilities {
+            if capabilities
+                .signature_help_triggers()
+                .iter()
+                .any(|t| t == typed_str)
+            {
+                commands.trigger(crate::input::commands::RequestSignatureHelp {
+                    entity,
+                    char_index: cursor.position.0,
+                });
+            }
         }
-        if c == ' ' {
-            completion_state.dismiss();
-            completion_lifecycle.dismiss();
+        let Some(menu) = menu else {
+            continue;
+        };
+        if !lsp.completion.enabled || opened.contains(&entity) {
             continue;
         }
-        typed_char_completion(
+        if opens_completion(
             c,
-            entity,
             cursor,
             buffer,
-            &mut InsertCharLspCtx {
-                lsp,
-                document_of,
-                capabilities,
-                completion_state: &mut completion_state,
-                completion_lifecycle: &mut completion_lifecycle,
-                lsp_document: lsp_document.as_deref_mut(),
-                syntax_tree,
-                lsp_requests: &mut lsp_requests,
-                suggest,
-            },
-        );
-    }
-}
-
-struct InsertCharLspCtx<'a, 'w> {
-    lsp: &'a LspConfig,
-    document_of: Option<&'a bevy_lsp::LspDocumentOf>,
-    capabilities: &'a bevy_lsp::LspServerCapabilities,
-    completion_state: &'a mut crate::lsp_ui::completion::LspCompletionPopup,
-    completion_lifecycle: &'a mut crate::lsp_ui::state::CompletionLifecycle,
-    lsp_document: Option<&'a mut bevy_lsp::LspDocument>,
-    syntax_tree: Option<&'a bevy_tree_sitter::SyntaxTree>,
-    lsp_requests: &'a mut MessageWriter<'w, bevy_lsp::LspRequest>,
-    suggest: Option<&'a crate::settings::Suggest>,
-}
-
-fn typed_char_completion(
-    c: char,
-    entity: Entity,
-    cursor: &CursorState,
-    buffer: &crate::text_view::InstancedText<RopeBuffer>,
-    ctx: &mut InsertCharLspCtx<'_, '_>,
-) {
-    let InsertCharLspCtx {
-        lsp,
-        document_of,
-        capabilities,
-        completion_state,
-        completion_lifecycle,
-        lsp_document,
-        syntax_tree,
-        lsp_requests,
-        suggest,
-    } = ctx;
-    {
-        if lsp.completion.enabled {
-            let cursor_pos = cursor.position.0;
-
-            let context = match syntax_tree.and_then(|st| st.tree.as_ref()) {
-                Some(tree) => {
-                    let byte = buffer.char_to_byte(cursor_pos);
-                    crate::plugin::syntax_highlighting::syntax_context(tree, byte)
-                }
-                _ => crate::plugin::syntax_highlighting::SyntaxContext::Other,
-            };
-            let quick = suggest.map(|s| s.quick_suggestions).unwrap_or_default();
-            let context_allows = match context {
-                crate::plugin::syntax_highlighting::SyntaxContext::Other => {
-                    !matches!(quick.other, crate::settings::QuickSuggestion::Off)
-                }
-                crate::plugin::syntax_highlighting::SyntaxContext::Comment => {
-                    !matches!(quick.comments, crate::settings::QuickSuggestion::Off)
-                }
-                crate::plugin::syntax_highlighting::SyntaxContext::String => {
-                    !matches!(quick.strings, crate::settings::QuickSuggestion::Off)
-                }
-            };
-            let in_completion_context = context_allows;
-            let on_triggers_allowed = suggest.is_none_or(|s| s.on_trigger_characters);
-
-            let server_triggers = capabilities.completion_triggers();
-            let triggers: &[String] = if !server_triggers.is_empty() {
-                server_triggers
-            } else {
-                &lsp.completion.trigger_characters
-            };
-
-            let mut is_trigger = false;
-            if on_triggers_allowed {
-                for trigger in triggers {
-                    if trigger.len() == 1 {
-                        if c.to_string() == *trigger {
-                            is_trigger = true;
-                            break;
-                        }
-                    } else if cursor_pos >= trigger.len() {
-                        let start = cursor_pos - trigger.len();
-                        let recent_text: String = buffer.slice(start..cursor_pos).chars().collect();
-                        if recent_text == *trigger {
-                            is_trigger = true;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if is_trigger && in_completion_context {
-                completion_state.dismiss();
-                completion_lifecycle.dismiss();
-                request_completion(
-                    entity,
-                    *document_of,
-                    Some(*capabilities),
-                    cursor,
-                    buffer.rope(),
-                    completion_state,
-                    completion_lifecycle,
-                    lsp_document.as_deref(),
-                    lsp_requests,
-                );
-            } else if (c.is_alphanumeric() || c == '_') && in_completion_context {
-                if completion_state.visible {
-                    update_completion_filter(cursor, buffer.rope(), completion_state);
-                } else {
-                    let word_start = find_word_start(buffer.rope(), cursor.position.0);
-                    let word_len = cursor.position.0 - word_start;
-                    if word_len >= lsp.completion.min_word_length {
-                        completion_state.start_char_index = word_start;
-                        request_completion(
-                            entity,
-                            *document_of,
-                            Some(*capabilities),
-                            cursor,
-                            buffer.rope(),
-                            completion_state,
-                            completion_lifecycle,
-                            lsp_document.as_deref(),
-                            lsp_requests,
-                        );
-                    }
-                }
-            } else if completion_state.visible {
-                completion_state.dismiss();
-                completion_lifecycle.dismiss();
-            }
+            capabilities,
+            menu,
+            syntax_tree,
+            lsp,
+            suggest,
+        ) {
+            opened.push(entity);
+            commands.trigger(crate::input::commands::RequestCompletion { entity });
         }
     }
+}
+
+/// Whether typing `c` (already in `buffer`, before the caret) opens
+/// completion.
+#[allow(clippy::too_many_arguments)]
+fn opens_completion(
+    c: char,
+    cursor: &CursorState,
+    buffer: &crate::text_view::InstancedText<RopeBuffer>,
+    capabilities: Option<&bevy_lsp::LspServerCapabilities>,
+    menu: &crate::completion::CompletionMenu,
+    syntax_tree: Option<&bevy_tree_sitter::SyntaxTree>,
+    lsp: &LspConfig,
+    suggest: Option<&crate::settings::Suggest>,
+) -> bool {
+    use crate::plugin::syntax_highlighting::{syntax_context, SyntaxContext};
+    use crate::settings::QuickSuggestion;
+
+    let caret = cursor.position.0.min(buffer.len_chars());
+    let context = match syntax_tree.and_then(|st| st.tree.as_ref()) {
+        Some(tree) => syntax_context(tree, buffer.char_to_byte(caret)),
+        None => SyntaxContext::Other,
+    };
+    let quick = suggest.map(|s| s.quick_suggestions).unwrap_or_default();
+    let allowed = match context {
+        SyntaxContext::Other => quick.other,
+        SyntaxContext::Comment => quick.comments,
+        SyntaxContext::String => quick.strings,
+    } != QuickSuggestion::Off;
+    if !allowed {
+        return false;
+    }
+
+    let server_triggers = capabilities.map_or(&[][..], |c| c.completion_triggers());
+    let triggers: &[String] = if server_triggers.is_empty() {
+        &lsp.completion.trigger_characters
+    } else {
+        server_triggers
+    };
+    let is_trigger = suggest.is_none_or(|s| s.on_trigger_characters)
+        && triggers.iter().any(|trigger| {
+            let len = trigger.chars().count();
+            caret >= len && buffer.slice(caret - len..caret) == trigger.as_str()
+        });
+    if is_trigger {
+        return true;
+    }
+    if menu.is_open() || !crate::completion::is_word_char(c) {
+        return false;
+    }
+    let word_start = crate::completion::word_start(buffer, caret);
+    caret - word_start >= lsp.completion.min_word_length
 }
