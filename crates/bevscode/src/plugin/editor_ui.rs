@@ -286,7 +286,7 @@ fn run_detect_indentation(
 }
 
 /// Keep the editor's own `EntityCursor` in step with what the pointer is
-/// over: an arrow over the gutter, a hand over a link while Ctrl/Cmd is held,
+/// over: a hand over a link while Ctrl/Cmd is held,
 /// otherwise the text cursor. The host's `CursorIconPlugin` (or Feathers)
 /// copies the hovered entity's `EntityCursor` to the window; the editor never
 /// touches a window.

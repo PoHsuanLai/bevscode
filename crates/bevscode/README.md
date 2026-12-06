@@ -32,11 +32,13 @@ fn main() {
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);
-            // The editor is a UI node: size it like any other.
-            commands.spawn((
-                CodeEditor,
+            // A row of gutter parts and the editor; size the row like any
+            // other UI node.
+            spawn_code_editor(
+                &mut commands,
                 Node { width: percent(100), height: percent(100), ..default() },
-            ));
+                CodeEditor,
+            );
         })
         .run();
 }
@@ -45,11 +47,14 @@ fn main() {
 The editor never reads the window: the host lays its `Node` out. A fixed-size pane just sets explicit sizes:
 
 ```rust
-commands.spawn((
-    CodeEditor,
+spawn_code_editor(
+    &mut commands,
     Node { width: Val::Px(800.0), height: Val::Px(600.0), ..default() },
-));
+    CodeEditor,
+);
 ```
+
+The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `ChangeBars`, `GutterSeparator` in `bevscode::gutter`), each a UI node linked to its editor by `EditorPartOf(editor)`. `spawn_code_editor` places the standard set left of the text; spawn them yourself to reorder, drop or move them. A bare `CodeEditor` has no gutter.
 
 ## Features
 

@@ -18,7 +18,7 @@
 //! spawns the standard row: glyph margin, numbers, fold chevrons, change
 //! bars, separator, then the editor.
 
-use bevy::picking::events::{PointerLeave, PointerMove, PointerPress};
+use bevy::picking::events::{PointerLeave, PointerMove, PointerPress, PointerScroll};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::ScrollPosition;
@@ -30,8 +30,11 @@ use crate::text_view::{CellPx, InstancedText};
 use crate::types::{CodeEditor, FoldState, HoveredGutterLine};
 
 /// Links a gutter part to the editor it shows. When the editor despawns the
-/// part loses the link and draws nothing; it isn't despawned with it, since
-/// the host placed it.
+/// part loses the link and is emptied (no text, no markers, zero width); it
+/// isn't despawned with it, since the host placed it.
+///
+/// An entity holds one part component: a [`GlyphMargin`] and
+/// [`ChangeBars`] on one node would be sized as the first and draw both.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Component, Debug, PartialEq)]
 #[relationship(relationship_target = EditorParts)]
@@ -71,7 +74,7 @@ pub enum LineNumbersMode {
 #[derive(Component, Clone, Debug, PartialEq, Reflect)]
 #[reflect(Component, Default, Debug)]
 #[require(
-    Node,
+    Node = Node { overflow: Overflow::clip(), ..default() },
     InstancedText<String>,
     bevy_instanced_text::LineStyles,
     bevy::text::TextLayout = bevy::text::TextLayout::no_wrap().with_justify(bevy::text::Justify::Right),
@@ -97,14 +100,14 @@ impl Default for LineNumbers {
 /// show). A press on a foldable line toggles its fold.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug)]
-#[require(Node)]
+#[require(Node = Node { overflow: Overflow::clip(), ..default() })]
 pub struct FoldGutter;
 
 /// The glyph-margin column: the editor's `GlyphMarkers` as icons, and
 /// deleted-line marks from its `GutterDecorations`.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Default, Debug)]
-#[require(Node)]
+#[require(Node = Node { overflow: Overflow::clip(), ..default() })]
 pub struct GlyphMargin {
     /// At least this wide; it grows with the line height.
     pub min_width: f32,
@@ -119,7 +122,7 @@ impl Default for GlyphMargin {
 /// The change-bar column: the editor's `GutterDecorations` as thin bars.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Default, Debug)]
-#[require(Node)]
+#[require(Node = Node { overflow: Overflow::clip(), ..default() })]
 pub struct ChangeBars {
     pub width: f32,
 }
@@ -145,7 +148,8 @@ pub struct CodeEditorRow {
 }
 
 /// Spawn the standard assembly: a row node (`row`, typically the host's
-/// `Node` sizing it and its `RenderLayers`) holding a [`GlyphMargin`],
+/// `Node` sizing it and its `RenderLayers`; its flex direction and
+/// alignment are set to a stretched row) holding a [`GlyphMargin`],
 /// [`LineNumbers`], [`FoldGutter`], [`ChangeBars`] and a
 /// [`GutterSeparator`] linked to the editor (`editor`, a [`CodeEditor`] and
 /// its settings), which fills the rest of the row. The editor gets 10 px of
@@ -157,16 +161,14 @@ pub fn spawn_code_editor(
     editor: impl Bundle,
 ) -> CodeEditorRow {
     let row = commands
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Stretch,
-                ..default()
-            },
-            Name::new("CodeEditorRow"),
-        ))
+        .spawn((Node::default(), Name::new("CodeEditorRow")))
         .insert(row)
         .id();
+    // The parts align with the editor only in a stretched row.
+    commands.entity(row).entry::<Node>().and_modify(|mut node| {
+        node.flex_direction = FlexDirection::Row;
+        node.align_items = AlignItems::Stretch;
+    });
     let editor = commands
         .spawn((
             Node {
@@ -249,18 +251,23 @@ type SizedParts<'w, 's> = Query<
 >;
 
 /// Size each part's width from its editor's font, line height and line
-/// count, plus the part's own horizontal `Px` padding.
+/// count (a [`LineNumbers`] part's horizontal `Px` padding added). The
+/// plugin owns parts' `Node::width`.
 pub(crate) fn size_gutter_parts(editors: EditorMetrics, mut parts: SizedParts) {
     for (part_of, mut node, numbers, fold, glyph, bars) in &mut parts {
         let Ok((font, line_height, mono, buffer, folding)) = editors.get(part_of.0) else {
             continue;
         };
         let line_height = editor_line_height(font, line_height);
+        // Box sizing is border-box: the numbers' horizontal padding adds to
+        // their text. Icon parts centre their markers in the whole node and
+        // take no padding.
+        let px = |v: Val| if let Val::Px(v) = v { v } else { 0.0 };
         let width = if let Some(numbers) = numbers {
             let chars = digit_count(buffer.len_lines())
                 .max(numbers.min_chars)
                 .max(1);
-            mono.px() * chars as f32
+            mono.px() * chars as f32 + px(node.padding.left) + px(node.padding.right)
         } else if fold.is_some() {
             fold_gutter_width(folding, line_height)
         } else if let Some(glyph) = glyph {
@@ -270,14 +277,9 @@ pub(crate) fn size_gutter_parts(editors: EditorMetrics, mut parts: SizedParts) {
         } else {
             continue;
         };
-        // Box sizing is border-box: a host's padding adds to the content.
-        let px = |v: Val| if let Val::Px(v) = v { v } else { 0.0 };
-        let width = Val::Px(width + px(node.padding.left) + px(node.padding.right));
+        let width = Val::Px(width);
         if node.width != width {
             node.width = width;
-        }
-        if node.overflow != Overflow::clip() {
-            node.overflow = Overflow::clip();
         }
     }
 }
@@ -455,6 +457,92 @@ pub(crate) fn on_glyph_margin_press(
     });
 }
 
+/// A wheel over a part scrolls its editor.
+pub(crate) fn forward_part_scroll(
+    mut trigger: On<PointerScroll>,
+    parts: Query<&EditorPartOf>,
+    mut commands: Commands,
+) {
+    let Ok(part_of) = parts.get(trigger.event().entity) else {
+        return;
+    };
+    trigger.propagate(false);
+    let mut scroll = trigger.event().clone();
+    scroll.entity = part_of.0;
+    commands.trigger(scroll);
+}
+
+type CaretEditors<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static VisibleLines,
+        &'static ScrollPosition,
+        &'static InstancedText<RopeBuffer>,
+        &'static mut crate::types::SelectionState,
+    ),
+    With<CodeEditor>,
+>;
+
+/// A primary press on a [`LineNumbers`] part puts the caret at the start
+/// of the line beside it and focuses the editor.
+pub(crate) fn on_line_numbers_press(
+    trigger: On<PointerPress>,
+    parts: Query<(&EditorPartOf, &ComputedNode), With<LineNumbers>>,
+    mut editors: CaretEditors,
+    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
+) {
+    let event = trigger.event();
+    if event.button != PointerButton::Primary {
+        return;
+    }
+    let Ok((part_of, computed)) = parts.get(event.entity) else {
+        return;
+    };
+    let Some(local) = crate::input::mouse::hit_to_local_px(&event.hit, computed) else {
+        return;
+    };
+    let Ok((visible, scroll, buffer, mut sel)) = editors.get_mut(part_of.0) else {
+        return;
+    };
+    let Some(line) = visible.line_at_y(local.y, scroll.y) else {
+        return;
+    };
+    let line = (line as usize).min(buffer.len_lines().saturating_sub(1));
+    sel.selections.set_cursor(buffer.line_to_char(line));
+    if let Some(mut focus) = focus {
+        focus.set(part_of.0, bevy::input_focus::FocusCause::Navigated);
+    }
+}
+
+type UnlinkedParts<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Node,
+        Option<&'static Children>,
+        Option<&'static mut InstancedText<String>>,
+    ),
+>;
+
+/// A part that lost its editor (the editor despawned) is emptied.
+pub(crate) fn on_part_unlinked(
+    trigger: On<Remove<EditorPartOf>>,
+    mut parts: UnlinkedParts,
+    mut commands: Commands,
+) {
+    let Ok((mut node, children, text)) = parts.get_mut(trigger.event().entity) else {
+        return;
+    };
+    node.width = Val::Px(0.0);
+    if let Some(mut text) = text {
+        text.clear();
+    }
+    for child in children.into_iter().flatten() {
+        commands.entity(*child).try_despawn();
+    }
+}
+
 /// Registers the parts and their systems.
 pub struct GutterPlugin;
 
@@ -485,7 +573,10 @@ impl Plugin for GutterPlugin {
         app.add_observer(on_part_hover)
             .add_observer(on_part_out)
             .add_observer(on_fold_gutter_press)
-            .add_observer(on_glyph_margin_press);
+            .add_observer(on_glyph_margin_press)
+            .add_observer(on_line_numbers_press)
+            .add_observer(forward_part_scroll)
+            .add_observer(on_part_unlinked);
     }
 }
 

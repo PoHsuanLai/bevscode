@@ -560,17 +560,20 @@ fn parts_are_sized_from_their_editor() {
     let margin = spawn_part(&mut app, entity, crate::gutter::GlyphMargin::default());
     let fold = spawn_part(&mut app, entity, crate::gutter::FoldGutter);
     let bars = spawn_part(&mut app, entity, crate::gutter::ChangeBars { width: 3.0 });
-    app.world_mut().get_mut::<Node>(bars).unwrap().padding.left = Val::Px(2.0);
+    app.world_mut()
+        .get_mut::<Node>(numbers)
+        .unwrap()
+        .padding
+        .left = Val::Px(2.0);
     app.world_mut()
         .run_system_once(crate::gutter::size_gutter_parts)
         .unwrap();
     let width = |part| app.world().get::<Node>(part).unwrap().width;
-    // Four lines: one digit, padded to `min_chars` (2).
-    assert_eq!(width(numbers), Val::Px(2.0 * CELL_W));
+    // Four lines: one digit, padded to `min_chars` (2), plus the padding.
+    assert_eq!(width(numbers), Val::Px(2.0 * CELL_W + 2.0));
     assert_eq!(width(margin), Val::Px(LINE_H));
     assert_eq!(width(fold), Val::Px(LINE_H));
-    // Padding adds to the content width.
-    assert_eq!(width(bars), Val::Px(5.0));
+    assert_eq!(width(bars), Val::Px(3.0));
     assert_eq!(
         app.world().get::<Node>(numbers).unwrap().overflow,
         Overflow::clip()
@@ -606,7 +609,16 @@ fn spawn_code_editor_puts_the_parts_before_the_editor() {
     let spawned = app
         .world_mut()
         .run_system_once(|mut commands: Commands| {
-            crate::gutter::spawn_code_editor(&mut commands, Node::default(), CodeEditor)
+            crate::gutter::spawn_code_editor(
+                &mut commands,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    width: Val::Px(300.0),
+                    ..default()
+                },
+                CodeEditor,
+            )
         })
         .unwrap();
     let world = app.world();
@@ -632,6 +644,113 @@ fn spawn_code_editor_puts_the_parts_before_the_editor() {
         .get::<crate::gutter::EditorParts>(spawned.editor)
         .unwrap();
     assert_eq!(parts.parts(), &children[..5]);
+    // The host's row `Node` keeps its size but is made a stretched row.
+    let row_node = world.get::<Node>(spawned.row).unwrap();
+    assert_eq!(row_node.width, Val::Px(300.0));
+    assert_eq!(row_node.flex_direction, FlexDirection::Row);
+    assert_eq!(row_node.align_items, AlignItems::Stretch);
     let editor_node = world.get::<Node>(spawned.editor).unwrap();
     assert_eq!(editor_node.flex_grow, 1.0);
+}
+
+#[test]
+fn a_press_on_a_line_number_puts_the_caret_on_that_line() {
+    let mut app = app();
+    app.add_observer(crate::gutter::on_line_numbers_press);
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    let numbers = spawn_part(&mut app, entity, crate::gutter::LineNumbers::default());
+    let y = row_y(&app, entity, 2) + LINE_H / 2.0;
+
+    press(&mut app, numbers, PART, Vec2::new(5.0, y));
+    let head = app
+        .world()
+        .get::<SelectionState>(entity)
+        .unwrap()
+        .selections
+        .primary()
+        .head_offset()
+        .0;
+    let line_2: usize = WRAPPED_THEN_INDENTED
+        .split('\n')
+        .take(2)
+        .map(|l| l.len() + 1)
+        .sum();
+    assert_eq!(head, line_2);
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(entity));
+}
+
+#[test]
+fn a_wheel_over_a_part_scrolls_its_editor() {
+    use bevy::picking::events::PointerScroll;
+    #[derive(Resource, Default)]
+    struct Scrolled(Vec<Entity>);
+    let mut app = app();
+    app.init_resource::<Scrolled>()
+        .add_observer(crate::gutter::forward_part_scroll)
+        .add_observer(|scroll: On<PointerScroll>, mut seen: ResMut<Scrolled>| {
+            seen.0.push(scroll.entity);
+        });
+    let entity = spawn_wrapped_editor(&mut app, "a\n");
+    let part = spawn_part(&mut app, entity, crate::gutter::LineNumbers::default());
+    let camera = app.world_mut().spawn_empty().id();
+    let window = app.world_mut().spawn_empty().id();
+    let target = bevy::window::WindowRef::Entity(window)
+        .normalize(None)
+        .unwrap();
+    app.world_mut().trigger(PointerScroll {
+        entity: part,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(target),
+                position: Vec2::ZERO,
+            },
+        ),
+        unit: bevy::input::mouse::MouseScrollUnit::Line,
+        x: 0.0,
+        y: -1.0,
+        phase: bevy::input::touch::TouchPhase::Moved,
+        hit: HitData::new(camera, 0.0, None, None),
+    });
+    app.world_mut().flush();
+    assert!(app.world().resource::<Scrolled>().0.contains(&entity));
+}
+
+#[test]
+fn a_part_whose_editor_despawns_is_emptied() {
+    let mut app = app();
+    app.add_observer(crate::gutter::on_part_unlinked);
+    let entity = spawn_wrapped_editor(&mut app, "a\nb\n");
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(bevy_instanced_text::MonoFontFaces::default());
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    let numbers = spawn_part(&mut app, entity, crate::gutter::LineNumbers::default());
+    let marker = app.world_mut().spawn(ChildOf(numbers)).id();
+    app.world_mut()
+        .run_system_once(crate::plugin::line_numbers::sync_line_numbers)
+        .unwrap();
+    assert!(!app
+        .world()
+        .get::<InstancedText<String>>(numbers)
+        .unwrap()
+        .is_empty());
+
+    app.world_mut().despawn(entity);
+    app.world_mut().flush();
+    assert!(app
+        .world()
+        .get::<InstancedText<String>>(numbers)
+        .unwrap()
+        .is_empty());
+    assert!(app.world().get_entity(marker).is_err());
+    assert_eq!(
+        app.world().get::<Node>(numbers).unwrap().width,
+        Val::Px(0.0)
+    );
 }
