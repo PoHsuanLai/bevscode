@@ -6,7 +6,7 @@ use lsp_types::*;
 use crate::types::CodeEditor;
 
 use super::super::state::{CodeActionsLifecycle, LspCodeActionsPopup};
-use super::rename::WorkspaceEditRequested;
+use crate::lsp_ui::workspace_edit::{is_empty, WorkspaceEditRequested, WorkspaceEdits};
 use bevy_lsp::{
     CodeActionOrCommand, LspCodeActionsResponse, LspDocumentOf, LspOutbound, LspRequest,
     LspRequestId, LspServerCapabilities,
@@ -67,15 +67,24 @@ pub fn execute_code_action(
     document_of: Option<&LspDocumentOf>,
     action: &CodeActionOrCommand,
     lsp_requests: &mut MessageWriter<LspRequest>,
+    edits: &mut WorkspaceEdits,
     commands: &mut Commands,
 ) {
     match action {
         CodeActionOrCommand::Action(action) => {
             if let Some(edit) = &action.edit {
-                commands.trigger(WorkspaceEditRequested {
-                    entity,
-                    edit: edit.clone(),
-                });
+                match edits.apply(document_of.map_or(entity, |l| l.0), edit) {
+                    Ok(rest) if is_empty(&rest) => {}
+                    Ok(rest) => commands.trigger(WorkspaceEditRequested {
+                        entity,
+                        edit: rest,
+                        reply: None,
+                    }),
+                    Err(err) => {
+                        warn!("bevscode: code action not applied: {err}");
+                        return;
+                    }
+                }
             }
 
             if let Some(command) = &action.command {

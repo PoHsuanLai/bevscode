@@ -207,6 +207,99 @@ fn host_replace_shifts_carets_after_it() {
     assert_eq!(heads(&app, e), vec![9]);
 }
 
+fn revision(app: &App, entity: Entity) -> bevy_instanced_text_editor::TextRevision {
+    app.world()
+        .get::<InstancedText<RopeBuffer>>(entity)
+        .unwrap()
+        .revision()
+}
+
+#[test]
+fn replace_many_applies_against_the_original_text_and_undoes_as_one_step() {
+    let mut app = app();
+    let e = spawn(&mut app, "let x = x + 1;\n", &[14]);
+    let at = revision(&app, e);
+    // Unsorted, and every range is in the original text.
+    code(
+        &mut app,
+        e,
+        CodeEdit::ReplaceMany {
+            at,
+            edits: vec![(4..5, "total".into()), (8..9, "total".into())],
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "let total = total + 1;\n");
+    assert_eq!(
+        heads(&app, e),
+        vec![22],
+        "the caret after both edits shifts"
+    );
+    code(&mut app, e, CodeEdit::Undo);
+    app.update();
+    assert_eq!(text(&app, e), "let x = x + 1;\n", "one undo reverts both");
+}
+
+#[test]
+fn replace_many_keeps_list_order_at_one_offset() {
+    let mut app = app();
+    let e = spawn(&mut app, "fn main() {}\nabc\n", &[0]);
+    let at = revision(&app, e);
+    code(
+        &mut app,
+        e,
+        CodeEdit::ReplaceMany {
+            at,
+            edits: vec![
+                (0..0, "use a;\n".into()),
+                (0..0, "use b;\n".into()),
+                (13..13, "x".into()),
+                (13..16, "y".into()),
+            ],
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "use a;\nuse b;\nfn main() {}\nxy\n");
+}
+
+#[test]
+fn replace_many_maps_through_keys_applied_before_it() {
+    let mut app = app();
+    let e = spawn(&mut app, "abc def\n", &[0]);
+    let at = revision(&app, e);
+    // A key queued first: it applies before the edit, three chars earlier.
+    queue(&mut app, e, &[TextEdit::Insert("// ".into())]);
+    code(
+        &mut app,
+        e,
+        CodeEdit::ReplaceMany {
+            at,
+            edits: vec![(4..7, "xyz".into())],
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "// abc xyz\n");
+}
+
+#[test]
+fn replace_many_from_a_drained_revision_is_dropped() {
+    let mut app = app();
+    let e = spawn(&mut app, "abc\n", &[0]);
+    let at = revision(&app, e);
+    queue(&mut app, e, &[TextEdit::Insert("x".into())]);
+    app.update();
+    code(
+        &mut app,
+        e,
+        CodeEdit::ReplaceMany {
+            at,
+            edits: vec![(0..3, "zzz".into())],
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "xabc\n", "stale ranges are not applied");
+}
+
 /// With one caret the loop must do what upstream's own queue does.
 #[test]
 fn single_caret_matches_upstream_apply_text_edit_queue() {

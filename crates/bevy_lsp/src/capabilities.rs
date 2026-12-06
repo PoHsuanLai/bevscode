@@ -238,6 +238,22 @@ impl LspServerCapabilities {
             .unwrap_or(&[])
     }
 
+    /// Whether `textDocument/didSave` should carry the document text
+    /// (`textDocumentSync.save.includeText`).
+    pub fn save_includes_text(&self) -> bool {
+        use lsp_types::{TextDocumentSyncCapability, TextDocumentSyncSaveOptions};
+        self.cap(|c| {
+            matches!(
+                &c.text_document_sync,
+                Some(TextDocumentSyncCapability::Options(o))
+                    if matches!(
+                        &o.save,
+                        Some(TextDocumentSyncSaveOptions::SaveOptions(s)) if s.include_text == Some(true)
+                    )
+            )
+        })
+    }
+
     /// Negotiated per LSP 3.17+. Spec default (omitted field) is UTF-16.
     pub fn position_encoding(&self) -> crate::pos::PositionEncoding {
         use lsp_types::PositionEncodingKind;

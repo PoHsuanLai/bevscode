@@ -342,6 +342,43 @@ impl Editor<'_> {
                 self.set_selections(sels);
                 self.record(journaled, EditKind::Other, before);
             }
+            CodeEdit::ReplaceMany { at, edits } => {
+                if edits.is_empty() {
+                    return;
+                }
+                let Some(since) = self.content.edits_since(at) else {
+                    warn!("ReplaceMany dropped: the text changed past the revision its ranges refer to");
+                    return;
+                };
+                let mut edits: Vec<(usize, Range<usize>, String)> = edits
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (range, text))| {
+                        let (mut start, mut end) = (range.start, range.end);
+                        for edit in since {
+                            start = crate::map_char_offset(start, edit, false);
+                            end = crate::map_char_offset(end, edit, true);
+                        }
+                        (i, start..end.max(start), text)
+                    })
+                    .collect();
+                // Last range first, so each earlier range is still valid; at
+                // one offset the later entry first, so inserts keep list order.
+                edits.sort_by_key(|(i, range, _)| std::cmp::Reverse((range.start, *i)));
+                let edits = edits.into_iter().map(|(_, range, text)| (range, text));
+                let before = self.head();
+                let journaled = self.content.journal().len();
+                for (range, text) in edits {
+                    self.content.replace(range, &text);
+                }
+                let mut sels: Vec<Selection> = self.sel.selections.iter().cloned().collect();
+                for edit in &self.content.journal()[journaled..] {
+                    let delta = edit.char_delta();
+                    sels.iter_mut().for_each(|s| s.adjust(&delta));
+                }
+                self.set_selections(sels);
+                self.record(journaled, EditKind::Other, before);
+            }
             CodeEdit::Tab if editable => {
                 let indent = self.indent;
                 let mut done = usize::MAX;

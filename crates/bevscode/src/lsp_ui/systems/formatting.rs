@@ -1,31 +1,14 @@
 //! Formatting: apply formatting responses to the buffer.
 
 use bevy::prelude::*;
-use bevy_instanced_text_editor::{CodeEditQueue, RopeBuffer};
+use bevy_lsp::LspFormattingResponse;
 
-use crate::text_view::InstancedText;
-use crate::types::CodeEditor;
+use crate::lsp_ui::workspace_edit::WorkspaceEdits;
 
-use super::shared::apply_text_edits;
-use bevy_lsp::{LspFormattingResponse, LspServerCapabilities, PositionEncoding};
-
-type FormatTarget = (
-    &'static InstancedText<RopeBuffer>,
-    Option<&'static LspServerCapabilities>,
-    &'static mut CodeEditQueue,
-);
-
-pub fn on_lsp_format(
-    trigger: On<LspFormattingResponse>,
-    mut q: Query<FormatTarget, With<CodeEditor>>,
-) {
+pub fn on_lsp_format(trigger: On<LspFormattingResponse>, mut edits: WorkspaceEdits) {
     let ev = trigger.event();
-    let Ok((buffer, capabilities, mut queue)) = q.get_mut(ev.entity) else {
-        return;
-    };
-    let encoding = capabilities
-        .map(LspServerCapabilities::position_encoding)
-        .unwrap_or(PositionEncoding::Utf16);
     trace!("[LSP] Formatting: {} edit(s)", ev.edits.len());
-    apply_text_edits(buffer, encoding, ev.edits.clone(), &mut queue);
+    if let Err(err) = edits.apply_text_edits(ev.entity, &ev.edits) {
+        warn!("bevscode: formatting not applied: {err}");
+    }
 }

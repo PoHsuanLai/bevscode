@@ -89,6 +89,28 @@ impl ByteEdit {
 pub struct RopeBuffer {
     rope: Rope,
     journal: Vec<ByteEdit>,
+    /// Edits taken out of the journal so far.
+    drained: u64,
+}
+
+/// How many edits a [`RopeBuffer`] has had: char offsets read from the text
+/// at one revision can be carried to a later one with
+/// [`RopeBuffer::edits_since`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+pub struct TextRevision(pub u64);
+
+/// Carry the char offset `offset` across `edit`. An offset inside the
+/// replaced text moves to its start (`end == false`) or end (`end == true`).
+pub fn map_char_offset(offset: usize, edit: &ByteEdit, end: bool) -> usize {
+    if offset < edit.start_char || (offset == edit.start_char && !end) {
+        offset
+    } else if offset >= edit.old_end_char {
+        offset - edit.old_end_char + edit.new_end_char
+    } else if end {
+        edit.new_end_char
+    } else {
+        edit.start_char
+    }
 }
 
 impl RopeBuffer {
@@ -101,6 +123,7 @@ impl RopeBuffer {
         Self {
             rope,
             journal: Vec::new(),
+            drained: 0,
         }
     }
 
@@ -172,7 +195,20 @@ impl RopeBuffer {
 
     /// Take the journal, leaving it empty.
     pub fn take_journal(&mut self) -> Vec<ByteEdit> {
+        self.drained += self.journal.len() as u64;
         std::mem::take(&mut self.journal)
+    }
+
+    /// The text's current revision.
+    pub fn revision(&self) -> TextRevision {
+        TextRevision(self.drained + self.journal.len() as u64)
+    }
+
+    /// The edits made since `revision`, oldest first, or `None` once some of
+    /// them have left the journal (the editor drains it once per frame).
+    pub fn edits_since(&self, revision: TextRevision) -> Option<&[ByteEdit]> {
+        let skip = revision.0.checked_sub(self.drained)? as usize;
+        Some(self.journal.get(skip..).unwrap_or(&[]))
     }
 }
 

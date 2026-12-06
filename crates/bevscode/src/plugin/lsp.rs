@@ -48,7 +48,20 @@ impl Plugin for EditorLspPlugin {
 
         app.init_resource::<crate::lsp_ui::components::InlineDecorationsTheme>();
 
-        app.add_observer(crate::lsp_ui::session::init_lsp_components_on_document_of);
+        app.add_observer(crate::lsp_ui::session::init_lsp_components_on_document_of)
+            .add_observer(crate::lsp_ui::session::close_document_on_detach)
+            .add_observer(crate::lsp_ui::session::on_document_saved)
+            .add_observer(crate::lsp_ui::workspace_edit::on_lsp_apply_edit);
+        {
+            use crate::lsp_ui::server_requests::*;
+            app.add_observer(on_lsp_configuration)
+                .add_observer(on_lsp_register_capability)
+                .add_observer(on_lsp_unregister_capability)
+                .add_observer(on_lsp_work_done_progress_create)
+                .add_observer(on_lsp_workspace_folders)
+                .add_observer(on_lsp_inlay_hint_refresh);
+        }
+        app.register_type::<crate::lsp_ui::DocumentSaved>();
         app.add_systems(
             Update,
             crate::lsp_ui::session::sync_capabilities_from_service
@@ -88,6 +101,12 @@ impl Plugin for EditorLspPlugin {
                 tick_lsp_debounce_timers,
             )
                 .before(bevy_lsp::LspSystems::FlushDocumentChanges),
+        );
+        app.add_systems(
+            Update,
+            crate::lsp_ui::session::send_pending_did_save
+                .after(bevy_lsp::LspSystems::FlushDocumentChanges)
+                .before(bevy_lsp::LspSystems::DispatchRequests),
         );
 
         app.add_systems(
