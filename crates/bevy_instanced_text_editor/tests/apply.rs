@@ -307,3 +307,22 @@ fn escape_with_several_carets_keeps_only_the_primary() {
     app.update();
     assert_eq!(heads(&app, e), vec![1]);
 }
+
+#[test]
+fn replace_to_caret_covers_text_typed_in_the_same_frame() {
+    let mut app = app();
+    let e = spawn(&mut app, "fo", &[2]);
+    // Typed `o`, then accepted a completion computed for `fo`, in one frame.
+    queue(&mut app, e, &[TextEdit::Insert("o".into())]);
+    code(
+        &mut app,
+        e,
+        CodeEdit::ReplaceToCaret {
+            start: 0,
+            text: "foobar".into(),
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "foobar");
+    assert_eq!(heads(&app, e), vec![6]);
+}

@@ -31,6 +31,14 @@ pub enum CodeEdit {
         range: Range<usize>,
         text: String,
     },
+    /// Replace from `start` (a char offset) up to the primary caret, where
+    /// the caret is once this frame's `TextEdit`s are applied: a completion
+    /// accepted in the frame a char was typed still covers that char.
+    /// Nothing happens if the caret is before `start`. Applied once.
+    ReplaceToCaret {
+        start: usize,
+        text: String,
+    },
     /// Replace the whole text without history, collapsing the selection to
     /// one caret (clamped to the new length). Applied once.
     SetText(String),

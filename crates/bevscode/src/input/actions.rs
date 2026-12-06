@@ -27,11 +27,12 @@ pub fn apply_completion(
 ) {
     let filtered = completion_state.filtered_items();
     if let Some(item) = filtered.get(completion_state.selected_index) {
+        // Up to the caret as the editor applies it, so a char typed in the
+        // same frame is covered too.
         let start = completion_state.start_char_index;
-        let end = cursor_pos;
-        if start <= end {
-            queue.push(bevy_instanced_text_editor::CodeEdit::Replace {
-                range: start..end,
+        if start <= cursor_pos {
+            queue.push(bevy_instanced_text_editor::CodeEdit::ReplaceToCaret {
+                start,
                 text: item.insert_text().to_string(),
             });
         }

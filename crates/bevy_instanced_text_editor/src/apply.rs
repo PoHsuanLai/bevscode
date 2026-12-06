@@ -310,6 +310,15 @@ impl Editor<'_> {
                 self.sel.selections = SelectionCollection::with_cursor(head.min(self.len()));
                 self.moved = true;
             }
+            CodeEdit::ReplaceToCaret { start, text } => {
+                let end = self.head();
+                if start <= end {
+                    self.apply_code(CodeEdit::Replace {
+                        range: start..end,
+                        text,
+                    });
+                }
+            }
             CodeEdit::Replace { range, text } => {
                 let before = self.head();
                 let journaled = self.content.journal().len();
@@ -373,6 +382,16 @@ impl Editor<'_> {
         kind: EditKind,
         mut f: impl FnMut(&mut Self, &Selection) -> Selection,
     ) {
+        self.each_selection_at(kind, |ed, _, s| f(ed, s));
+    }
+
+    /// [`each_selection`](Self::each_selection), also passing each
+    /// selection's index in document order.
+    fn each_selection_at(
+        &mut self,
+        kind: EditKind,
+        mut f: impl FnMut(&mut Self, usize, &Selection) -> Selection,
+    ) {
         let before = self.head();
         let command_start = self.content.journal().len();
         let mut sels: Vec<Selection> = self.sel.selections.iter().cloned().collect();
@@ -382,7 +401,7 @@ impl Editor<'_> {
                 continue;
             }
             let journaled = self.content.journal().len();
-            let moved = f(self, &sels[i]);
+            let moved = f(self, i, &sels[i]);
             for edit in &self.content.journal()[journaled..] {
                 let delta = edit.char_delta();
                 for (j, s) in sels.iter_mut().enumerate() {
@@ -500,9 +519,17 @@ impl Editor<'_> {
         self.moved |= outcome.selection_changed;
     }
 
+    /// Insert `text` at every selection; with as many lines as selections,
+    /// one line each, in document order.
     fn paste(&mut self, text: &str) {
-        let insert = TextEdit::Insert(text.into());
-        self.each_selection(EditKind::Paste, |ed, s| ed.upstream(&insert, s));
+        if let Some(lines) = lines_per_selection(text, self.sel.selections.len()) {
+            self.each_selection_at(EditKind::Paste, |ed, i, s| {
+                ed.upstream(&TextEdit::Insert(lines[i].into()), s)
+            });
+        } else {
+            let insert = TextEdit::Insert(text.into());
+            self.each_selection(EditKind::Paste, |ed, s| ed.upstream(&insert, s));
+        }
     }
 
     /// Put the selected text on the clipboard, one line per selection.
@@ -668,4 +695,29 @@ fn accepts(constraints: &EditConstraints, text: &str, len_after_removal: usize) 
         && constraints
             .max_characters
             .is_none_or(|max| len_after_removal + text.chars().count() <= max)
+}
+
+/// `text` split into one line per selection, when there are several
+/// selections and exactly that many lines (a trailing newline ignored), as a
+/// multi-caret copy produces.
+fn lines_per_selection(text: &str, selections: usize) -> Option<Vec<&str>> {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let lines: Vec<&str> = body
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    (selections > 1 && lines.len() == selections).then_some(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lines_per_selection;
+
+    #[test]
+    fn one_line_per_selection_only_when_the_counts_match() {
+        assert_eq!(lines_per_selection("a\nb\nc", 3), Some(vec!["a", "b", "c"]));
+        assert_eq!(lines_per_selection("a\r\nb\n", 2), Some(vec!["a", "b"]));
+        assert_eq!(lines_per_selection("a\nb", 3), None);
+        assert_eq!(lines_per_selection("a", 1), None);
+    }
 }
