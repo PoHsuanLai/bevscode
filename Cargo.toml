@@ -11,6 +11,20 @@ members = [
     "examples",
     "examples/wasm_lsp",
 ]
+# `wasm_lsp` turns on `bevscode/lsp`; outside the default members, a plain
+# `cargo run --example <name>` from here doesn't unify that feature into
+# examples built without their own `lsp` feature (which then lack
+# `LspPlugin`).
+default-members = [
+    "crates/bevscode",
+    "crates/bevy_lsp",
+    "crates/bevy_lsp_macros",
+    "crates/bevsterm",
+    "crates/bevy_instanced_text_editor",
+    "crates/bevy_markdown",
+    "crates/bevy_tree_sitter",
+    "examples",
+]
 [profile.release]
 debug = true
 

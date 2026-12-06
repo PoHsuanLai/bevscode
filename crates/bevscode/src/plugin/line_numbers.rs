@@ -1,19 +1,15 @@
 //! Gutter line-number rendering via a child `TextView` entity.
 //!
 //! Each `CodeEditor` gets a [`GutterContainer`] child Node sized to the
-//! computed `gutter_width`, and the line-number `TextView` plus every
-//! decoration child (icons, bars, chevrons) live underneath that
-//! container. Taffy clips the container so children can never spill
-//! into the code area, even when their absolute coordinates briefly
-//! disagree with the band math.
+//! computed `gutter_width`, spanning the editor's height, and the
+//! line-number `TextView` plus every decoration child (icons, bars,
+//! chevrons) live underneath that container. Taffy clips the container so
+//! children can never spill into the code area.
 //!
-//! Vertical alignment: the container is offset from the editor's top
-//! by `Padding::top` so that its content-box origin (y=0 in container
-//! local space) lines up with text row 0 in the code area — the
-//! renderer reads the same `padding.top` via `content_inset()`. With
-//! that shared anchor, gutter decorations at `top: row * line_height
-//! - scroll.y` land on the exact y as text row `row`, without any
-//! per-decoration `text_top` term.
+//! Vertical alignment: everything is placed from the editor's
+//! [`VisibleLines`](crate::display_map::VisibleLines), whose rows are in px
+//! from the editor's top edge, which is the container's too. The number
+//! text has one row per visible row, so wrapped and folded lines line up.
 
 use std::collections::HashSet;
 
@@ -47,16 +43,14 @@ type SyncGutterEditorQuery<'w, 's> = Query<
     's,
     (
         Entity,
-        &'static SelectionState,
+        Ref<'static, SelectionState>,
         &'static InstancedText<RopeBuffer>,
         &'static ScrollPosition,
         &'static GutterConfig,
-        Ref<'static, FoldState>,
+        Ref<'static, crate::display_map::VisibleLines>,
         crate::settings::EditorColors,
-        &'static EditorUi,
-        &'static crate::settings::RenderSettings,
-        &'static crate::settings::Folding,
-        Ref<'static, HoveredGutterLine>,
+        Ref<'static, EditorUi>,
+        Ref<'static, crate::settings::RenderSettings>,
     ),
     (With<CodeEditor>, Without<GutterTextView>),
 >;
@@ -149,7 +143,14 @@ pub(crate) fn setup_gutter_text_view(
     }
 }
 
-/// Keeps each gutter `TextView` in sync with its editor.
+/// Keeps each gutter `TextView` in sync with its editor: one text row per
+/// row of the editor's [`VisibleLines`](crate::display_map::VisibleLines)
+/// (blank for a wrapped line's later rows), offset so each lands beside its
+/// editor row at the editor's current scroll.
+///
+/// The number text has one line height, the editor's: rows whose layout
+/// overrides their height would put the numbers below them out of step
+/// (the editor's layout doesn't override any today).
 ///
 /// Runs in PostUpdate before `TextLayoutSystems`.
 pub(crate) fn sync_gutter_text_view(
@@ -159,20 +160,8 @@ pub(crate) fn sync_gutter_text_view(
 ) {
     use crate::settings::LineNumbers as LineNumbersMode;
     use crate::settings::RenderFinalNewline;
-    use crate::settings::ShowFoldingControls;
-    for (
-        editor_entity,
-        sel,
-        buffer,
-        editor_scroll,
-        gutter,
-        fold_state,
-        theme,
-        ui,
-        render,
-        folding,
-        hovered,
-    ) in editor_query.iter()
+    for (editor_entity, sel, buffer, editor_scroll, gutter, visible, theme, ui, render) in
+        editor_query.iter()
     {
         let colors_changed = theme.changed();
         let theme = theme.palette();
@@ -192,7 +181,7 @@ pub(crate) fn sync_gutter_text_view(
             continue;
         };
 
-        let show_numbers = !matches!(ui.line_numbers, crate::settings::LineNumbers::Off);
+        let show_numbers = !matches!(ui.line_numbers, LineNumbersMode::Off);
         let target_vis = if show_numbers {
             Visibility::Inherited
         } else {
@@ -201,16 +190,28 @@ pub(crate) fn sync_gutter_text_view(
         if *g_vis != target_vis {
             *g_vis = target_vis;
         }
-
         if !show_numbers {
             continue;
         }
 
-        let zero = Val::Px(0.0);
-        if g_node.padding.top != zero {
-            g_node.padding.top = zero;
+        // Row 0 of the gutter text sits beside the editor's first laid-out
+        // row: below the gutter's top by padding, or above it by scroll.
+        let offset = visible
+            .rows_at(editor_scroll.y)
+            .next()
+            .map_or(0.0, |row| row.y);
+        let (top, scroll) = if offset >= 0.0 {
+            (offset, 0.0)
+        } else {
+            (0.0, -offset)
+        };
+        let target_top = Val::Px(top);
+        if g_node.padding.top != target_top {
+            g_node.padding.top = target_top;
         }
-
+        if (g_scroll.y - scroll).abs() > 1e-4 {
+            g_scroll.y = scroll;
+        }
         let target_left = Val::Px(gutter.numbers.left);
         if g_node.padding.left != target_left {
             g_node.padding.left = target_left;
@@ -219,130 +220,73 @@ pub(crate) fn sync_gutter_text_view(
         if g_node.padding.right != target_right {
             g_node.padding.right = target_right;
         }
-
-        let default_color = bevy_instanced_text::TextColor(theme.line_numbers);
-        if g_color.0 != default_color.0 {
-            *g_color = default_color;
+        if g_color.0 != theme.line_numbers {
+            g_color.0 = theme.line_numbers;
         }
 
-        if (g_scroll.y - editor_scroll.y).abs() > 1e-4 {
-            g_scroll.y = editor_scroll.y;
+        // A gutter spawned after the rows were published starts empty.
+        let fresh = g_buffer.is_added() || (g_buffer.is_empty() && !visible.lines.is_empty());
+        if !fresh
+            && !visible.is_changed()
+            && !ui.is_changed()
+            && !render.is_changed()
+            && !colors_changed
+            && !sel.is_changed()
+        {
+            continue;
         }
 
-        let raw_line_count = buffer.len_lines();
-        let trailing_empty = raw_line_count > 0
-            && bevy_instanced_text::TextContent::line(&**buffer, raw_line_count - 1)
+        // `RenderFinalNewline::Off` leaves the empty line after a final
+        // newline unnumbered.
+        let line_count = buffer.len_lines();
+        let unnumbered_last = line_count > 1
+            && matches!(render.render_final_newline, RenderFinalNewline::Off)
+            && bevy_instanced_text::TextContent::line(&**buffer, line_count - 1)
                 .trim()
                 .is_empty();
-        let strip_trailing =
-            trailing_empty && matches!(render.render_final_newline, RenderFinalNewline::Off);
-        let line_count = if strip_trailing {
-            raw_line_count.saturating_sub(1)
-        } else {
-            raw_line_count
-        }
-        .max(1);
-
-        let cursor_line = sel
-            .selections
-            .primary()
-            .head_offset()
-            .0
-            .min(buffer.len_chars());
-        let cursor_line_idx = buffer.char_to_line(cursor_line);
-
-        let mode = ui.line_numbers;
-        let mouseover_chevrons = matches!(folding.show_controls, ShowFoldingControls::Mouseover);
-        let always_chevrons = matches!(folding.show_controls, ShowFoldingControls::Always);
-        let old_count = if g_buffer.is_empty() {
-            0
-        } else {
-            bevy_instanced_text::TextContent::line_count(&**g_buffer)
-        };
-        let count_stale = old_count != line_count;
-        let needs_full_rebuild = count_stale
-            || matches!(mode, LineNumbersMode::Relative)
-            || (always_chevrons && fold_state.is_changed())
-            || (mouseover_chevrons && (hovered.is_changed() || fold_state.is_changed()));
-
-        if needs_full_rebuild {
-            let mut text = String::with_capacity(line_count * 6);
-            for i in 0..line_count {
-                if i > 0 {
-                    text.push('\n');
-                }
-                let label = match mode {
-                    LineNumbersMode::Relative => {
-                        if i == cursor_line_idx {
-                            (i + 1).to_string()
-                        } else {
-                            (i as isize - cursor_line_idx as isize)
-                                .unsigned_abs()
-                                .to_string()
-                        }
-                    }
-                    LineNumbersMode::Interval => {
-                        let n = i + 1;
-                        if n % 10 == 0 || i == cursor_line_idx {
-                            n.to_string()
-                        } else {
-                            String::new()
-                        }
-                    }
-                    _ => (i + 1).to_string(),
-                };
-                text.push_str(&label);
-            }
-            **g_buffer = text;
-        }
-
-        if fold_state.is_changed() || count_stale {
-            let mut hidden = bevy::platform::collections::HashSet::new();
-            for region in &fold_state.regions {
-                if !region.is_folded {
-                    continue;
-                }
-                let start = region.start_line.saturating_add(1);
-                let end = region.end_line.min(line_count.saturating_sub(1));
-                for line in start..=end {
-                    hidden.insert(BufferLine(line as u32));
-                }
-            }
-            commands
-                .entity(gutter_entity)
-                .insert(HiddenLines::new(hidden));
-        }
-
-        let cursor_lines: HashSet<usize> = sel
+        let caret_line = |offset: usize| buffer.char_to_line(offset.min(buffer.len_chars()));
+        let primary_line = caret_line(sel.selections.primary().head_offset().0);
+        let caret_lines: HashSet<usize> = sel
             .selections
             .iter()
-            .map(|s| {
-                let pos = s.head_offset().0.min(buffer.len_chars());
-                buffer.char_to_line(pos)
-            })
+            .map(|s| caret_line(s.head_offset().0))
             .collect();
 
-        let current_active: HashSet<usize> =
-            g_styles.by_line.keys().map(|k| k.as_usize()).collect();
-
-        if cursor_lines != current_active
-            || count_stale
-            || colors_changed
-            || (always_chevrons && fold_state.is_changed())
-            || (mouseover_chevrons && (hovered.is_changed() || fold_state.is_changed()))
-        {
-            let active_color = theme.line_numbers_active;
-            let mut by_line: bevy::platform::collections::HashMap<BufferLine, Vec<FormattedSpan>> =
-                Default::default();
-            for &line in &cursor_lines {
-                if line < line_count {
-                    let payload = (line + 1).to_string();
-                    by_line.insert(
-                        BufferLine(line as u32),
-                        vec![FormattedSpan::new(payload, TextStyle::fg(active_color))],
-                    );
-                }
+        let mut text = String::new();
+        let mut by_line: bevy::platform::collections::HashMap<BufferLine, Vec<FormattedSpan>> =
+            Default::default();
+        for (row, line) in visible.lines.iter().enumerate() {
+            if row > 0 {
+                text.push('\n');
             }
+            let i = line.buffer_line as usize;
+            if line.continuation || (unnumbered_last && i == line_count - 1) {
+                continue;
+            }
+            let label = match ui.line_numbers {
+                LineNumbersMode::Relative if i != primary_line => {
+                    i.abs_diff(primary_line).to_string()
+                }
+                LineNumbersMode::Interval if !(i + 1).is_multiple_of(10) && i != primary_line => {
+                    String::new()
+                }
+                _ => (i + 1).to_string(),
+            };
+            if caret_lines.contains(&i) && !label.is_empty() {
+                by_line.insert(
+                    BufferLine(row as u32),
+                    vec![FormattedSpan::new(
+                        label.clone(),
+                        TextStyle::fg(theme.line_numbers_active),
+                    )],
+                );
+            }
+            text.push_str(&label);
+        }
+        if **g_buffer != text {
+            **g_buffer = text;
+        }
+        if *g_styles.by_line != by_line {
             commands
                 .entity(gutter_entity)
                 .insert(LineStyles::new(by_line));
@@ -377,26 +321,21 @@ pub(crate) fn sync_gutter_text_font(
 }
 
 /// Track the [`GutterContainer`]'s `Node::width` to the resolved
-/// `GutterConfig::gutter_width` for its editor, and its `Node::top`
-/// to the editor's `Padding::top` — the single source of truth for
-/// the row-0 anchor shared with the code text view (see module docs).
-/// Runs each frame in PostUpdate before line-number layout so the
-/// container is sized + placed before its TextView child paints.
+/// `GutterConfig::gutter_width` for its editor. The container spans the
+/// editor's full height (top and bottom 0): rows come from `VisibleLines`
+/// in px from the editor's top, padding included. Runs each frame in
+/// PostUpdate before line-number layout.
 pub(crate) fn sync_gutter_container(
-    editors: Query<(&GutterConfig, &crate::settings::Padding), With<CodeEditor>>,
+    editors: Query<&GutterConfig, With<CodeEditor>>,
     mut containers: Query<(&GutterContainer, &mut Node)>,
 ) {
     for (container, mut node) in containers.iter_mut() {
-        let Ok((gutter, padding)) = editors.get(container.editor) else {
+        let Ok(gutter) = editors.get(container.editor) else {
             continue;
         };
         let target_w = Val::Px(gutter.gutter_width);
         if node.width != target_w {
             node.width = target_w;
-        }
-        let target_top = Val::Px(padding.top);
-        if node.top != target_top {
-            node.top = target_top;
         }
     }
 }

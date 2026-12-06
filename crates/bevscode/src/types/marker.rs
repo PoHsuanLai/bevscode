@@ -47,6 +47,7 @@ use bevy::prelude::*;
     crate::display_map::SyntaxLineStyles,
     crate::display_map::LineDecorations,
     crate::display_map::RowDecorations,
+    crate::display_map::VisibleLines,
     crate::plugin::LinkRanges,
     crate::plugin::HoveredLink,
     crate::plugin::GlyphMarkers,

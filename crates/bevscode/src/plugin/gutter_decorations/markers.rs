@@ -116,7 +116,7 @@ pub(crate) fn sync_gutter_icons(
         // remaining slots retain their original `(line, kind)` and
         // their image handle never has to change.
         for (idx, (line, handle, color)) in desired.iter().enumerate() {
-            let geom = RowGeometry::compute(*line, gl.font, gl.line_height, gl.padding, gl.layout);
+            let geom = RowGeometry::compute(*line, gl.visible, gl.scroll.y);
             let line = *line;
             let color = *color;
             let handle = handle.clone();

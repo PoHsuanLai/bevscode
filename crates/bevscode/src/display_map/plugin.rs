@@ -65,7 +65,15 @@ impl Plugin for DisplayMapPlugin {
             LayoutSyncSet.after(bevy_instanced_text_editor::EditorSystems::Emit),
         );
         app.add_observer(collect_line_edits);
-        app.register_type::<super::rows::RowDecorations>();
+        app.register_type::<super::rows::RowDecorations>()
+            .register_type::<super::visible_lines::VisibleLines>();
+        // After this frame's layout, for the parts beside the text.
+        app.add_systems(
+            PostUpdate,
+            super::visible_lines::publish_visible_lines
+                .after(TextLayoutSystems)
+                .in_set(crate::plugin::RenderingSet),
+        );
         app.configure_sets(
             PostUpdate,
             super::decorations::DecorationSystems.in_set(LayoutSyncSet),

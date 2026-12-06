@@ -117,7 +117,7 @@ pub(crate) fn sync_fold_chevron_icons(
         let pool = by_editor.entry(editor_entity).or_default();
 
         for (idx, (line, folded)) in desired.iter().enumerate() {
-            let geom = RowGeometry::compute(*line, gl.font, gl.line_height, gl.padding, gl.layout);
+            let geom = RowGeometry::compute(*line, gl.visible, gl.scroll.y);
             let line = *line;
             let target_angle = if *folded { -FRAC_PI_2 } else { 0.0 };
 
