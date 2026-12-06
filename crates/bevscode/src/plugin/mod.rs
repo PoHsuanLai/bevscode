@@ -18,6 +18,8 @@ pub mod scroll_animator;
 pub mod syntax_highlighting;
 pub mod ui_elements;
 
+mod geometry_tests;
+
 #[cfg(feature = "lsp")]
 pub use self::lsp::EditorLspPlugin;
 
@@ -158,6 +160,7 @@ pub struct CodeEditorPlugin;
 
 impl Plugin for CodeEditorPlugin {
     fn build(&self, app: &mut App) {
+        register_editor_types(app);
         // Bevy 0.19 split the `InputFocus` resource init out of
         // `InputDispatchPlugin` into `InputFocusPlugin`; ensure both exist.
         // `DefaultPlugins` already carries them under its `bevy_input_focus`
@@ -383,4 +386,36 @@ fn spawn_default_input_manager(
         crate::input::default_input_map(),
         Name::new("EditorInputManager"),
     ));
+}
+
+/// Reflection for the editor entity, its events and the behaviour settings
+/// no narrower plugin owns.
+fn register_editor_types(app: &mut App) {
+    use crate::settings::*;
+    app.register_type::<CodeEditor>()
+        .register_type::<crate::types::KeyRepeatState>()
+        .register_type::<OpenRequested>()
+        .register_type::<SaveRequested>()
+        .register_type::<crate::types::SelectionHighlight>()
+        .register_type::<crate::types::events::TextEdited>()
+        .register_type::<crate::input::EditorAction>();
+    app.register_type::<AutoEdit>()
+        .register_type::<EditorTheme>()
+        .register_type::<Find>()
+        .register_type::<Folding>()
+        .register_type::<Guides>()
+        .register_type::<Indentation>()
+        .register_type::<KeyRepeatSettings>()
+        .register_type::<Minimap>()
+        .register_type::<Misc>()
+        .register_type::<Padding>()
+        .register_type::<Performance>()
+        .register_type::<RenderLineHighlight>()
+        .register_type::<RenderSettings>()
+        .register_type::<RenderWhitespace>()
+        .register_type::<Rulers>()
+        .register_type::<SelectionConfig>()
+        .register_type::<StickyScroll>()
+        .register_type::<SyntaxColors>()
+        .register_type::<Wrapping>();
 }

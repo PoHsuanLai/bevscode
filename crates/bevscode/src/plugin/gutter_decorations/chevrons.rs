@@ -243,11 +243,11 @@ pub(crate) fn drive_chevron_rotation(
 
 #[cfg(test)]
 mod tests {
-    //! Headless tests for chevron placement. We don't invoke the full
-    //! `sync_fold_chevron_icons` system (it needs `IconAtlas` + the
-    //! resvg pipeline) — instead we exercise `desired_chevrons` and
-    //! the per-row math directly. That's where the bug would live if
-    //! a chevron's reported line disagrees with its painted y.
+    //! Headless tests for which chevrons are wanted. We don't invoke the
+    //! full `sync_fold_chevron_icons` system (it needs `IconAtlas` + the
+    //! resvg pipeline). Where a chevron is painted comes from the
+    //! `DisplayLayout` row (`RowGeometry::compute`), which already
+    //! accounts for folds and wrap.
     use super::*;
     use crate::types::fold::{FoldKind, FoldRegion};
 
@@ -287,84 +287,6 @@ mod tests {
         }
     }
 
-    /// Compute the painted y (inside the gutter container) for each
-    /// chevron the renderer would emit, given a `FoldState`.
-    fn placements(fold: &FoldState, line_height_px: f32) -> Vec<(usize, f32)> {
-        // Build the same desired list `sync_fold_chevron_icons` does in
-        // Always mode. Math mirrors `RowGeometry::compute` without
-        // pulling in TextFont / LineHeight Bevy types.
-        let mut out = Vec::new();
-        for r in &fold.regions {
-            if fold.is_line_hidden(r.start_line) {
-                continue;
-            }
-            let display_row = fold.actual_to_display_line(r.start_line) as f32;
-            let top_px = (display_row * line_height_px - 0.0).round();
-            out.push((r.start_line, top_px));
-        }
-        out
-    }
-
-    /// With no folds applied, every chevron should land at the y of
-    /// its own buffer line — `actual_to_display_line` is the identity.
-    #[test]
-    fn chevron_y_equals_start_line_when_unfolded() {
-        let fold = editor_syntax_regions();
-        let lh = 21.0_f32;
-        let placed = placements(&fold, lh);
-
-        // The chevron for `fn new` (region (15, 21)) should land at y=15*21=315,
-        // which is display row 15 (= displayed digit "16").
-        let fn_new = placed
-            .iter()
-            .find(|(line, _)| *line == 15)
-            .expect("chevron for fn new (start_line=15) should be present");
-        assert!(
-            (fn_new.1 - 15.0 * lh).abs() < 0.5,
-            "fn new chevron should land at y=315 (display row 15); got y={}",
-            fn_new.1,
-        );
-
-        // Spot-check every region: each chevron at start_line N should
-        // be drawn at y = N * line_height (no folds → display_row = N).
-        for (line, y) in &placed {
-            let expected = (*line as f32) * lh;
-            assert!(
-                (y - expected).abs() < 0.5,
-                "chevron(start_line={line}) at y={y}, expected y={expected}",
-            );
-        }
-    }
-
-    /// The user reports clicking a chevron at *digit 14* folds `fn new`
-    /// (whose `start_line` is 15 → digit 16). If the math is right,
-    /// this test fails to reproduce — meaning the bug isn't in
-    /// `desired_chevrons` / `RowGeometry`, and we should look elsewhere
-    /// (e.g. parent layout or `ComputedNode` resolution).
-    #[test]
-    fn fn_new_chevron_does_not_land_at_digit_14() {
-        let fold = editor_syntax_regions();
-        let lh = 21.0_f32;
-        let placed = placements(&fold, lh);
-
-        let fn_new = placed
-            .iter()
-            .find(|(line, _)| *line == 15)
-            .expect("fn new chevron present");
-        let digit_14_y = 13.0 * lh; // 0-indexed display row 13 = displayed digit "14"
-
-        assert!(
-            (fn_new.1 - digit_14_y).abs() > lh * 0.5,
-            "fn new chevron lands at y={} which IS digit 14's row (y={}). \
-             If this assertion fails, the bug IS in chevron row math.",
-            fn_new.1,
-            digit_14_y,
-        );
-    }
-
-    /// `desired_chevrons` iterates `regions` in vec order (parse-tree
-    /// order), not sorted by `start_line`. If anything downstream
-    /// assumes sorted-by-line order, this is where it'd bite.
     #[test]
     fn desired_chevrons_preserves_parse_tree_order() {
         let fold = editor_syntax_regions();
@@ -375,53 +297,6 @@ mod tests {
         assert_eq!(
             lines,
             vec![7, 5, 13, 15, 14, 16, 24, 23, 29, 28, 34, 47, 47, 52]
-        );
-    }
-
-    /// Sanity: with `fn new` folded, lines 16..=20 are hidden, so the
-    /// `Self { ... }` chevron at start_line=16 must NOT render (it's
-    /// inside the folded function).
-    #[test]
-    fn folding_fn_new_hides_nested_chevrons() {
-        let mut fold = editor_syntax_regions();
-        // Fold the `fn new` region (15, 21).
-        fold.regions
-            .iter_mut()
-            .find(|r| r.start_line == 15 && r.end_line == 21)
-            .unwrap()
-            .is_folded = true;
-
-        let lh = 21.0_f32;
-        let placed = placements(&fold, lh);
-
-        // Inside-fold chevrons must be dropped.
-        assert!(
-            !placed.iter().any(|(l, _)| *l == 16),
-            "chevron at start_line=16 (Self block) should be hidden inside the folded fn new",
-        );
-
-        // The fn new chevron itself stays visible at its own row.
-        let fn_new = placed
-            .iter()
-            .find(|(l, _)| *l == 15)
-            .expect("fn new chevron stays visible");
-        assert!(
-            (fn_new.1 - 15.0 * lh).abs() < 0.5,
-            "fn new chevron y should still be 15*lh after folding self; got {}",
-            fn_new.1,
-        );
-
-        // Regions starting *after* the folded range collapse up by
-        // (21 - 15) = 6 rows: e.g. `add_tag` at start_line=24 → display row 18.
-        let add_tag = placed
-            .iter()
-            .find(|(l, _)| *l == 24)
-            .expect("add_tag chevron still present");
-        let expected_y = 18.0 * lh;
-        assert!(
-            (add_tag.1 - expected_y).abs() < 0.5,
-            "add_tag chevron y should collapse to row 18 (y={expected_y}); got y={}",
-            add_tag.1,
         );
     }
 

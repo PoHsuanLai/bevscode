@@ -8,7 +8,7 @@ use super::actions::{
 #[cfg(feature = "lsp")]
 use super::actions::{find_word_start, request_completion, update_completion_filter};
 use super::auto_indent::should_dedent_close_brace;
-use super::picking_backend::move_cursor;
+use super::rope_search::move_cursor;
 #[cfg(feature = "lsp")]
 use crate::settings::LspConfig;
 use crate::types::*;

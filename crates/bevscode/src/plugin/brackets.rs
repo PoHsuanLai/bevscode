@@ -5,7 +5,7 @@ use crate::text_view::locate_in_layout;
 use crate::text_view::{DisplayLayout, InstancedText};
 use crate::types::*;
 use bevy::prelude::*;
-use bevy_instanced_text::{CornerRadii, MonoCellWidth, RowRect, RowVertical};
+use bevy_instanced_text::{CornerRadii, RowRect, RowVertical};
 use bevy_instanced_text_editor::RopeBuffer;
 
 type BracketMatchQuery<'w, 's> = Query<
@@ -30,8 +30,6 @@ type BracketHighlightQuery<'w, 's> = Query<
     (
         &'static InstancedText<RopeBuffer>,
         &'static BracketMatchState,
-        &'static FoldState,
-        &'static MonoCellWidth,
         Option<&'static DisplayLayout>,
         &'static EditorTheme,
         &'static BracketConfig,
@@ -44,6 +42,11 @@ pub struct BracketPlugin;
 
 impl Plugin for BracketPlugin {
     fn build(&self, app: &mut App) {
+        app.register_type::<BracketMatch>()
+            .register_type::<BracketMatchHighlight>()
+            .register_type::<BracketMatchState>()
+            .register_type::<BracketConfig>()
+            .register_type::<BracketHighlightStyle>();
         app.add_systems(Update, update_bracket_match.in_set(super::ApplyStateSet));
         app.add_systems(
             PostUpdate,
@@ -174,10 +177,10 @@ pub(crate) fn update_bracket_match(mut editor_query: BracketMatchQuery) {
 pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) {
     const BORDER: f32 = 2.0;
 
-    for (buffer, bracket_state, fold_state, mono, layout, theme, brackets, mut bracket_rects) in
+    for (buffer, bracket_state, layout, theme, brackets, mut bracket_rects) in
         editor_query.iter_mut()
     {
-        let Some(bracket_match) = &bracket_state.current_match else {
+        let (Some(bracket_match), Some(layout)) = (&bracket_state.current_match, layout) else {
             if !bracket_rects.0.is_empty() {
                 bracket_rects.0.clear();
             }
@@ -188,7 +191,7 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             brackets.style,
             BracketHighlightStyle::Background | BracketHighlightStyle::Both
         );
-        let char_width = mono.px();
+        let char_width = layout.char_width;
 
         let mut new_rects: Vec<RowRect> = Vec::new();
         for &bracket_pos in &[
@@ -199,9 +202,6 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
                 continue;
             }
             let line_idx = buffer.char_to_line(bracket_pos);
-            if fold_state.is_line_hidden(line_idx) {
-                continue;
-            }
 
             let line_start = buffer.line_to_char(line_idx);
             let col_idx = bracket_pos - line_start;
@@ -211,18 +211,18 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             let start_byte = line.slice(..col_clamped).len_bytes();
             let end_byte = line.slice(..next_col).len_bytes();
 
-            let (start_row, start_byte_in_row) = locate_in_layout(
-                layout,
-                line_idx,
-                start_byte,
-                fold_state.actual_to_display_line(line_idx),
-            );
-            let (end_row, end_byte_in_row) =
-                locate_in_layout(layout, line_idx, end_byte, start_row.as_usize());
+            // Folded away or off screen: nothing to draw.
+            let Some((start_row, start_byte_in_row)) =
+                locate_in_layout(layout, line_idx, start_byte)
+            else {
+                continue;
+            };
+            let (end_row, end_byte_in_row) = locate_in_layout(layout, line_idx, end_byte)
+                .unwrap_or((start_row, start_byte_in_row));
 
-            let glyph_x = layout
-                .and_then(|l| l.x_at_byte(start_row, start_byte_in_row))
-                .unwrap_or(col_idx as f32 * char_width);
+            let Some(glyph_x) = layout.x_at_byte(start_row, start_byte_in_row) else {
+                continue;
+            };
             // Use `x_after_source_range` for the right edge: when the
             // bracket is the last source byte before an inlay hint (e.g.
             // `(` with a parameter hint anchored right after it), the
@@ -231,13 +231,8 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             // helper stops at the source glyph's trailing edge.
             let glyph_width = if start_row == end_row {
                 layout
-                    .and_then(|l| {
-                        let s = l.x_at_byte(start_row, start_byte_in_row)?;
-                        let e =
-                            l.x_after_source_range(start_row, start_byte_in_row, end_byte_in_row)?;
-                        Some((e - s).max(0.0))
-                    })
-                    .unwrap_or(char_width)
+                    .x_after_source_range(start_row, start_byte_in_row, end_byte_in_row)
+                    .map_or(char_width, |e| (e - glyph_x).max(0.0))
             } else {
                 char_width
             };

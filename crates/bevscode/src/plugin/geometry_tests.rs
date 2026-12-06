@@ -1,0 +1,279 @@
+//! Row geometry under soft wrap and folds.
+//!
+//! Every overlay and hit test must place things on the row the layout drew,
+//! not on "buffer line × line height". These tests lay out a document whose
+//! first line wraps over several display rows (and, in the fold test, hide
+//! lines), then check that the things after it land on the right row.
+
+#![cfg(test)]
+
+use bevy::ecs::system::RunSystemOnce;
+use bevy::input_focus::{FocusCause, InputFocus};
+use bevy::picking::backend::HitData;
+use bevy::picking::events::{Pointer, PointerPress};
+use bevy::picking::pointer::{Location, PointerButton, PointerId};
+use bevy::prelude::*;
+use bevy::text::{LineBreak, LineHeight, TextLayout};
+use bevy::ui::ComputedNode;
+use bevy_instanced_text::view::layout_produce::produce_layouts;
+use bevy_instanced_text::{
+    DisplayLayout, DisplayRow, HiddenLines, InstancedText, LineStyles, MonoCellWidth, TextWrap,
+};
+use bevy_instanced_text_editor::RopeBuffer;
+
+use crate::settings::{CursorSettings, Rulers};
+use crate::types::overlays::{CaretRects, IndentGuideRects, RulerRects};
+use crate::types::{CodeEditor, CursorState, FoldState, SelectionState};
+
+const LINE_H: f32 = 20.0;
+const CELL_W: f32 = 8.0;
+/// Room for 10 cells per row.
+const WRAP_W: f32 = 10.0 * CELL_W;
+const NODE: Vec2 = Vec2::new(400.0, 400.0);
+
+/// Line 0 wraps over several display rows; line 1 is indented one level.
+const WRAPPED_THEN_INDENTED: &str = "aaaa bbbb cccc dddd eeee ffff\n    x\ny\n";
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_plugins(bevy::asset::AssetPlugin::default());
+    crate::test_support::add_text_plugins(&mut app);
+    app.init_resource::<InputFocus>();
+    app.init_resource::<ButtonInput<KeyCode>>();
+    app
+}
+
+/// A code editor laid out with soft wrap at [`WRAP_W`].
+fn spawn_wrapped_editor(app: &mut App, text: &str) -> Entity {
+    let entity = app
+        .world_mut()
+        .spawn((
+            CodeEditor,
+            InstancedText::<RopeBuffer>::new(RopeBuffer::new(text)),
+            ComputedNode {
+                size: NODE,
+                inverse_scale_factor: 1.0,
+                ..default()
+            },
+            TextFont::from_font_size(14.0),
+            LineHeight::Px(LINE_H),
+            MonoCellWidth::Px(CELL_W),
+            TextWrap {
+                width: Some(WRAP_W),
+                indent_px: 0.0,
+            },
+            TextLayout {
+                linebreak: LineBreak::WordBoundary,
+                ..default()
+            },
+            HiddenLines::default(),
+            LineStyles::default(),
+            DisplayLayout::default(),
+        ))
+        .id();
+    // In this harness the first pass lays the text out unwrapped; the
+    // second applies the wrap width.
+    relayout(app);
+    relayout(app);
+    entity
+}
+
+fn relayout(app: &mut App) {
+    app.world_mut()
+        .run_system_once(produce_layouts::<RopeBuffer>)
+        .unwrap();
+    app.update();
+}
+
+fn layout(app: &App, entity: Entity) -> DisplayLayout {
+    app.world().get::<DisplayLayout>(entity).unwrap().clone()
+}
+
+/// The first display row of `buffer_line`.
+fn first_row_of(layout: &DisplayLayout, buffer_line: u32) -> DisplayRow {
+    layout
+        .lines
+        .iter()
+        .find(|r| r.buffer_row.0 == buffer_line)
+        .unwrap_or_else(|| panic!("buffer line {buffer_line} is not laid out"))
+        .display_row
+}
+
+/// Precondition for every test: line 0 really wraps.
+fn assert_line_0_wraps(layout: &DisplayLayout) {
+    let rows_of_line_0 = layout.lines.iter().filter(|r| r.buffer_row.0 == 0).count();
+    assert!(
+        rows_of_line_0 >= 2,
+        "test setup: line 0 should wrap over several rows, got {rows_of_line_0}",
+    );
+}
+
+#[test]
+fn indent_guides_sit_on_the_indented_line_after_a_wrapped_line() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    let layout = layout(&app, entity);
+    assert_line_0_wraps(&layout);
+
+    app.world_mut()
+        .run_system_once(crate::plugin::ui_elements::update_indent_guides)
+        .unwrap();
+
+    let guides = &app.world().get::<IndentGuideRects>(entity).unwrap().0;
+    let rows: Vec<DisplayRow> = guides.iter().map(|r| r.display_row).collect();
+    assert_eq!(
+        rows,
+        vec![first_row_of(&layout, 1)],
+        "the one guide belongs to line 1's row",
+    );
+}
+
+#[test]
+fn rulers_cover_every_laid_out_row_including_wrap_continuations() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Rulers(vec![crate::settings::RulerOption {
+            column: 4,
+            color: None,
+        }]));
+    let layout = layout(&app, entity);
+    assert_line_0_wraps(&layout);
+
+    app.world_mut()
+        .run_system_once(crate::plugin::ui_elements::update_rulers)
+        .unwrap();
+
+    let rulers = &app.world().get::<RulerRects>(entity).unwrap().0;
+    let mut rows: Vec<u32> = rulers.iter().map(|r| r.display_row.0).collect();
+    rows.sort_unstable();
+    let mut expected: Vec<u32> = layout.lines.iter().map(|r| r.display_row.0).collect();
+    expected.sort_unstable();
+    assert_eq!(rows, expected);
+}
+
+#[test]
+fn caret_after_a_wrapped_line_is_drawn_on_its_own_row() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    let layout = layout(&app, entity);
+    assert_line_0_wraps(&layout);
+
+    // Caret at the start of line 2 ("y").
+    let line_2_start = WRAPPED_THEN_INDENTED.find("y\n").unwrap();
+    {
+        let world = app.world_mut();
+        let mut e = world.entity_mut(entity);
+        e.get_mut::<SelectionState>()
+            .unwrap()
+            .selections
+            .set_cursor(line_2_start);
+        e.get_mut::<CursorState>().unwrap().position.0 = line_2_start;
+        e.insert(CursorSettings::default());
+        world
+            .resource_mut::<InputFocus>()
+            .set(entity, FocusCause::Pressed);
+    }
+
+    app.world_mut()
+        .run_system_once(crate::plugin::cursor::push_cursor_overlays)
+        .unwrap();
+
+    let carets = &app.world().get::<CaretRects>(entity).unwrap().0;
+    assert_eq!(carets.len(), 1);
+    assert_eq!(carets[0].display_row, first_row_of(&layout, 2));
+}
+
+/// Press at node-local `local_pos` (top-left origin) with Alt held.
+fn alt_click(app: &mut App, entity: Entity, local_pos: Vec2) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::AltLeft);
+    // The UI picking backend reports positions normalized to the node's
+    // centre: (-0.5, -0.5) .. (0.5, 0.5).
+    let norm = local_pos / NODE - Vec2::splat(0.5);
+    let camera = app.world_mut().spawn_empty().id();
+    let window = app.world_mut().spawn_empty().id();
+    let target = bevy::window::WindowRef::Entity(window)
+        .normalize(None)
+        .unwrap();
+    app.world_mut().trigger(PointerPress {
+        entity,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(target),
+                position: local_pos,
+            },
+        ),
+        button: PointerButton::Primary,
+        hit: HitData::new(camera, 0.0, Some(norm.extend(0.0)), None),
+        count: 1,
+    });
+}
+
+#[test]
+fn alt_click_on_a_line_after_a_wrapped_line_adds_a_cursor_there() {
+    let mut app = app();
+    app.add_observer(crate::input::mouse::on_alt_click);
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    let layout = layout(&app, entity);
+    assert_line_0_wraps(&layout);
+
+    // Middle of line 2's row ("y"), in the first cell.
+    let row = layout.find_line(first_row_of(&layout, 2)).unwrap().clone();
+    alt_click(
+        &mut app,
+        entity,
+        Vec2::new(CELL_W * 0.25, row.y_top + LINE_H * 0.5),
+    );
+
+    let sel = app.world().get::<SelectionState>(entity).unwrap();
+    let heads: Vec<usize> = sel.selections.iter().map(|s| s.head_offset().0).collect();
+    let line_2_start = WRAPPED_THEN_INDENTED.find("y\n").unwrap();
+    assert!(
+        heads.contains(&line_2_start),
+        "alt-click on line 2 should add a cursor at {line_2_start}, got {heads:?}",
+    );
+}
+
+#[test]
+fn fold_highlight_follows_the_folded_line_after_a_wrapped_line() {
+    let text = "aaaa bbbb cccc dddd eeee ffff\nfn f() {\n    x\n}\nz\n";
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, text);
+    {
+        let world = app.world_mut();
+        let mut e = world.entity_mut(entity);
+        let mut fold = e.get_mut::<FoldState>().unwrap();
+        fold.add_region(crate::types::fold::FoldRegion {
+            start_line: 1,
+            end_line: 3,
+            is_folded: true,
+            kind: crate::types::fold::FoldKind::Block,
+            indent_level: 0,
+        });
+        e.get_mut::<crate::settings::Folding>().unwrap().highlight = true;
+        let mut hidden = bevy::platform::collections::HashSet::default();
+        hidden.insert(bevy_instanced_text::BufferLine(2));
+        hidden.insert(bevy_instanced_text::BufferLine(3));
+        e.insert(HiddenLines::new(hidden));
+    }
+    relayout(&mut app);
+    let layout = layout(&app, entity);
+    assert_line_0_wraps(&layout);
+
+    app.world_mut()
+        .run_system_once(crate::plugin::ui_elements::update_fold_highlights)
+        .unwrap();
+
+    let rects = &app
+        .world()
+        .get::<crate::types::overlays::FoldHighlightRects>(entity)
+        .unwrap()
+        .0;
+    assert_eq!(rects.len(), 1);
+    assert_eq!(rects[0].display_row, first_row_of(&layout, 1));
+}

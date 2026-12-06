@@ -85,9 +85,6 @@ pub(crate) fn update_link_overlays(
 
         if visible.start < visible.end {
             for buffer_line in visible.start..visible.end {
-                if rv.fold.is_line_hidden(buffer_line) {
-                    continue;
-                }
                 let line = rv.buffer.line(buffer_line);
                 let line_text = line.to_string();
                 let matches = find_urls(&line_text);
@@ -116,26 +113,25 @@ pub(crate) fn update_link_overlays(
                     let s_byte = line.slice(..start_char).len_bytes();
                     let e_byte = line.slice(..end_char).len_bytes();
 
-                    let fallback_row = rv.fold.actual_to_display_line(buffer_line);
-                    let (start_row, start_byte_in_row) =
-                        locate_in_layout(rv.layout, buffer_line, s_byte, fallback_row);
-                    let (end_row, end_byte_in_row) =
-                        locate_in_layout(rv.layout, buffer_line, e_byte, fallback_row);
-                    let start_x = rv
-                        .layout
-                        .and_then(|l| l.x_at_byte(start_row, start_byte_in_row))
+                    let Some(layout) = rv.layout else {
+                        continue;
+                    };
+                    let Some((start_row, start_byte_in_row)) =
+                        locate_in_layout(layout, buffer_line, s_byte)
+                    else {
+                        continue;
+                    };
+                    let (end_row, end_byte_in_row) = locate_in_layout(layout, buffer_line, e_byte)
+                        .unwrap_or((start_row, start_byte_in_row));
+                    let start_x = layout
+                        .x_at_byte(start_row, start_byte_in_row)
                         .unwrap_or(start_char as f32 * m.char_width);
                     let end_x = if start_row == end_row {
-                        rv.layout
-                            .and_then(|l| {
-                                l.x_after_source_range(end_row, start_byte_in_row, end_byte_in_row)
-                            })
-                            .unwrap_or(end_char as f32 * m.char_width)
+                        layout.x_after_source_range(end_row, start_byte_in_row, end_byte_in_row)
                     } else {
-                        rv.layout
-                            .and_then(|l| l.x_at_byte(end_row, end_byte_in_row))
-                            .unwrap_or(end_char as f32 * m.char_width)
-                    };
+                        layout.x_at_byte(end_row, end_byte_in_row)
+                    }
+                    .unwrap_or(end_char as f32 * m.char_width);
 
                     let push =
                         |out: &mut Vec<RowRect>, row: DisplayRow, range: std::ops::Range<f32>| {
@@ -149,9 +145,7 @@ pub(crate) fn update_link_overlays(
                     if start_row == end_row {
                         push(&mut new_rects, start_row, start_x..end_x);
                     } else {
-                        let start_row_end = rv
-                            .layout
-                            .and_then(|l| row_text_end(l, start_row))
+                        let start_row_end = row_text_end(layout, start_row)
                             .unwrap_or(end_char as f32 * m.char_width);
                         push(&mut new_rects, start_row, start_x..start_row_end);
                         for r in (start_row.0 + 1)..end_row.0 {

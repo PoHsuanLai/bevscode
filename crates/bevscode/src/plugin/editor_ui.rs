@@ -149,6 +149,13 @@ pub struct EditorUiPlugin;
 
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
+        app.register_type::<AutoResizeViewport>()
+            .register_type::<crate::types::GutterTextView>()
+            .register_type::<crate::types::GutterContainer>()
+            .register_type::<crate::types::LineNumbers>()
+            .register_type::<crate::types::Separator>()
+            .register_type::<crate::settings::GutterConfig>()
+            .register_type::<crate::settings::EditorUi>();
         app.add_systems(Startup, setup_editor_ui.after(EditorSetupSet));
         if app.is_plugin_added::<bevy::image::ImagePlugin>() {
             // tempera's widgets load SVG icons through bevy_resvg.

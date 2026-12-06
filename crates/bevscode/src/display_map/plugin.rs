@@ -1,9 +1,9 @@
 //! `DisplayMapPlugin` — plumbs the editor's fold / syntax / wrap state into
 //! the engine's per-frame layout system via plain-data Components.
 //!
-//! The engine's `produce_layouts` (in `bevy_instanced_text::view::layout_builder`)
+//! The engine's `produce_layouts` (`bevy_instanced_text::view::layout_produce`)
 //! reads `HiddenLines` / `LineStyles` / `TextWrap` Components off each
-//! `TextView` entity and drives layout production itself. This plugin owns:
+//! `InstancedText` view and drives layout production itself. This plugin owns:
 //!
 //! - A startup system that inserts default `HiddenLines` / `LineStyles`
 //!   Components on every `CodeEditor` entity.
