@@ -13,7 +13,7 @@ use super::{HoveredLink, LinkRanges};
 /// Mouse-move observer: track which link index in [`LinkRanges`] (if any)
 /// the pointer is currently over, writing it to [`HoveredLink`]. The
 /// producer reads this every frame to swap underline styling, and
-/// `sync_cursor_icon` reads it (together with the Ctrl/Cmd modifier) to
+/// `sync_entity_cursor` reads it (together with the Ctrl/Cmd modifier) to
 /// flip to a pointer cursor.
 #[derive(bevy::ecs::query::QueryData)]
 #[query_data(mutable)]

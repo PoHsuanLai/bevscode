@@ -234,6 +234,17 @@ impl Plugin for EditorUiPlugin {
                 "`bevscode::deps::bevy_resvg::plugin::SvgPlugin`",
             );
         }
+        // The editor's `EntityCursor` only reaches the window through Bevy's
+        // `CursorIconPlugin` (Feathers adds it; `DefaultPlugins` does not).
+        // Optional, so a warning rather than a panic.
+        if app.is_plugin_added::<bevy::winit::WinitPlugin>()
+            && !app.is_plugin_added::<bevy::picking::cursor::CursorIconPlugin>()
+        {
+            warn!(
+                "bevscode: the editor's cursor icon needs `bevy::picking::cursor::CursorIconPlugin`; \
+                 without it the pointer stays an arrow over the text."
+            );
+        }
     }
 }
 
@@ -960,6 +971,26 @@ mod window_decoupling_tests {
         assert_eq!(
             cursor_of(&app, editor),
             EntityCursor::System(SystemCursorIcon::Text)
+        );
+
+        app.world_mut()
+            .get_mut::<crate::plugin::HoveredLink>(editor)
+            .unwrap()
+            .0 = Some(0);
+        app.update();
+        assert_eq!(
+            cursor_of(&app, editor),
+            EntityCursor::System(SystemCursorIcon::Text),
+            "a link without Ctrl/Cmd is text"
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
+        app.update();
+        assert_eq!(
+            cursor_of(&app, editor),
+            EntityCursor::System(SystemCursorIcon::Pointer),
+            "Ctrl over a link shows a hand"
         );
     }
 
