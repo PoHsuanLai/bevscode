@@ -51,8 +51,6 @@ impl Plugin for EditorLspPlugin {
             app.add_systems(Update, close_lsp_popups_on_blur);
         }
 
-        app.init_resource::<crate::lsp_ui::components::InlineDecorationsTheme>();
-
         // Completion (any provider) and the keys the LSP parts take.
         app.init_resource::<crate::lsp_ui::keyboard::TypedChars>()
             .init_resource::<crate::lsp_ui::keyboard::RenameOwnedKeys>();
@@ -73,7 +71,8 @@ impl Plugin for EditorLspPlugin {
             .add_observer(crate::lsp_ui::keyboard::on_focused_keyboard)
             .add_observer(crate::lsp_ui::rename::on_rename_symbol);
         app.register_type::<crate::completion::CompletionAccepted>()
-            .register_type::<crate::completion::WordCompletion>();
+            .register_type::<crate::completion::WordCompletion>()
+            .register_type::<crate::completion::CompletionMenu>();
         app.add_systems(PreUpdate, crate::lsp_ui::interceptors::sync_rename_modal);
         app.add_systems(
             PostUpdate,
@@ -120,7 +119,8 @@ impl Plugin for EditorLspPlugin {
                 .add_observer(on_lsp_workspace_folders)
                 .add_observer(on_lsp_inlay_hint_refresh);
         }
-        app.register_type::<crate::lsp_ui::DocumentSaved>();
+        app.register_type::<crate::lsp_ui::DocumentSaved>()
+            .register_type::<crate::lsp_ui::InlineDecorationsTheme>();
         app.add_systems(
             Update,
             crate::lsp_ui::session::sync_capabilities_from_service

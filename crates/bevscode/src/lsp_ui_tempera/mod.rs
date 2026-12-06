@@ -49,8 +49,6 @@ impl Plugin for LspUiTemperaPlugin {
         app.add_observer(reparent_on_add::<CodeActionsPopupData>);
         app.add_observer(reparent_on_add::<RenamePopupData>);
 
-        app.init_resource::<InlineDecorationsTheme>();
-
         app.add_systems(
             Update,
             (

@@ -229,7 +229,8 @@ fn register_handler_systems(app: &mut App) {
         .add_observer(folding::on_fold_all)
         .add_observer(folding::on_unfold_all);
 
-    app.add_systems(Update, (folding::emit_fold_state_changed,).in_set(InputSet));
+    app.register_type::<folding::FoldTransitions>()
+        .add_systems(Update, (folding::emit_fold_state_changed,).in_set(InputSet));
 }
 
 /// Reflection for the editor entity, its events and the behaviour settings

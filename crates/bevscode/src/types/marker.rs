@@ -36,6 +36,11 @@ use bevy::prelude::*;
     bevy_instanced_text::MonoCellWidth =
         bevy_instanced_text::MonoCellWidth::from_font_size(crate::text_view::DEFAULT_CELL_FONT_PX),
     crate::types::fold::FoldState,
+    crate::input::handlers::folding::FoldTransitions,
+    crate::plugin::cursor::LastCaretPosition,
+    crate::display_map::plugin::StaleLineStyles,
+    bevy_instanced_text::HiddenLines,
+    bevy_instanced_text::LineStyles,
     crate::types::overlays::SelectionRects,
     crate::types::overlays::IndentGuideRects,
     crate::types::overlays::RulerRects,

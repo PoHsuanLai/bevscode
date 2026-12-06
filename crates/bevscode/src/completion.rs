@@ -200,7 +200,8 @@ impl Default for WordCompletion {
 /// completed, an entry is accepted, it is dismissed, or the editor loses
 /// focus. While open it follows the typed word (its [`query`](Self::query))
 /// and shows the entries matching it, if any.
-#[derive(Component, Default, Debug)]
+#[derive(Component, Default, Debug, Reflect)]
+#[reflect(Component, Default, Debug)]
 #[require(crate::settings::LspConfig)]
 pub struct CompletionMenu {
     open: bool,

@@ -49,36 +49,41 @@ impl Plugin for CursorPlugin {
         app.register_type::<EditorCursor>()
             .register_type::<crate::settings::CursorLine>()
             .register_type::<crate::settings::CursorSettings>()
-            .register_type::<crate::settings::CursorStyle>();
+            .register_type::<crate::settings::CursorStyle>()
+            .register_type::<LastCaretPosition>();
 
         app.add_systems(Update, track_cursor_movement.in_set(super::ApplyStateSet));
         app.add_systems(PostUpdate, push_cursor_overlays.in_set(super::RenderingSet));
     }
 }
 
+/// Where the caret was when [`track_cursor_movement`] last ran.
+#[derive(Component, Default, Debug, Reflect)]
+#[reflect(Component, Default, Debug)]
+pub struct LastCaretPosition(Option<usize>);
+
 /// Restart the caret blink when the cursor moves, else advance it.
 pub(crate) fn track_cursor_movement(
     mut editor_query: Query<
         (
-            Entity,
             &CursorState,
             &mut bevy_instanced_text_editor::CursorBlink,
             &CursorSettings,
+            &mut LastCaretPosition,
         ),
         With<CodeEditor>,
     >,
     time: Res<Time>,
-    mut last_positions: Local<bevy::ecs::entity::EntityHashMap<usize>>,
 ) {
-    for (entity, cursor, mut blink, settings) in editor_query.iter_mut() {
+    for (cursor, mut blink, settings, mut last) in editor_query.iter_mut() {
         let current_pos = cursor.position.0;
-        if last_positions.insert(entity, current_pos) != Some(current_pos) {
+        if last.0 != Some(current_pos) {
+            last.0 = Some(current_pos);
             blink.reset_on_move(settings);
         } else {
             blink.tick(time.delta(), settings);
         }
     }
-    last_positions.retain(|entity, _| editor_query.contains(*entity));
 }
 
 pub(crate) fn push_cursor_overlays(

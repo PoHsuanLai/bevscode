@@ -42,7 +42,7 @@ pub fn handle_lsp_diagnostics(
 ) {
     for ev in events.read() {
         let Ok((render, misc, lsp_document)) = editors.get(ev.entity) else {
-            info!(
+            debug!(
                 "[LSP] handle_lsp_diagnostics: dropping event for entity={} (not a CodeEditor with RenderSettings+Misc); diag_count={}",
                 ev.entity,
                 ev.diagnostics.len(),
@@ -51,7 +51,7 @@ pub fn handle_lsp_diagnostics(
         };
         if let Some(doc) = lsp_document {
             if doc.uri != ev.uri {
-                info!(
+                debug!(
                     "[LSP] handle_lsp_diagnostics: skipping entity={} (uri mismatch: ev.uri={} doc.uri={})",
                     ev.entity, ev.uri, doc.uri,
                 );
@@ -59,7 +59,7 @@ pub fn handle_lsp_diagnostics(
             }
             if let Some(v) = ev.version {
                 if v < doc.version() {
-                    info!(
+                    debug!(
                         "[LSP] handle_lsp_diagnostics: dropping stale batch entity={} (ev.version={} < doc.version={})",
                         ev.entity,
                         v,

@@ -39,11 +39,49 @@ pub(crate) struct LinkOverlayRow {
     hovered: &'static HoveredLink,
     link_rects: &'static mut LinkRects,
     link_ranges: &'static mut LinkRanges,
+    inputs: LinkScanInputs,
+}
+
+/// Change ticks of what the link scan reads, so it runs only when one moved.
+#[derive(bevy::ecs::query::QueryData)]
+pub(crate) struct LinkScanInputs {
+    text: Ref<'static, crate::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>>,
+    scroll: Ref<'static, bevy::ui::ScrollPosition>,
+    computed: Ref<'static, bevy::ui::ComputedNode>,
+    layout: Option<Ref<'static, bevy_instanced_text::DisplayLayout>>,
+    hidden: Option<Ref<'static, HiddenLines>>,
+    theme: Ref<'static, EditorTheme>,
+    misc: Ref<'static, Misc>,
+    hovered: Ref<'static, HoveredLink>,
+    cell: Option<Ref<'static, bevy_instanced_text::MonoCellWidth>>,
+    font: Option<Ref<'static, bevy::text::TextFont>>,
+    line_height: Option<Ref<'static, bevy::text::LineHeight>>,
+    wrap: Option<Ref<'static, TextWrap>>,
+    folds: Option<Ref<'static, crate::types::FoldState>>,
+}
+
+impl LinkScanInputsItem<'_, '_> {
+    fn changed(&self) -> bool {
+        self.text.is_changed()
+            || self.scroll.is_changed()
+            || self.computed.is_changed()
+            || self.layout.as_ref().is_some_and(Ref::is_changed)
+            || self.hidden.as_ref().is_some_and(Ref::is_changed)
+            || self.theme.is_changed()
+            || self.misc.is_changed()
+            || self.hovered.is_changed()
+            || self.cell.as_ref().is_some_and(Ref::is_changed)
+            || self.font.as_ref().is_some_and(Ref::is_changed)
+            || self.line_height.as_ref().is_some_and(Ref::is_changed)
+            || self.wrap.as_ref().is_some_and(Ref::is_changed)
+            || self.folds.as_ref().is_some_and(Ref::is_changed)
+    }
 }
 
 pub(crate) fn update_link_overlays(
     mut editor_query: Query<LinkOverlayRow, With<CodeEditor>>,
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    mut last_ctrl: Local<bool>,
 ) {
     let no_keys = ButtonInput::<KeyCode>::default();
     let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
@@ -52,7 +90,15 @@ pub(crate) fn update_link_overlays(
         || keyboard.pressed(KeyCode::SuperLeft)
         || keyboard.pressed(KeyCode::SuperRight);
 
+    // Ctrl/Cmd switches the hovered link's underline from dotted to solid.
+    let ctrl_changed = std::mem::replace(&mut *last_ctrl, ctrl_held) != ctrl_held;
+
     for mut row in editor_query.iter_mut() {
+        // Rescanning the visible lines every frame is the cost; the writes
+        // below already compare first.
+        if !ctrl_changed && !row.inputs.changed() {
+            continue;
+        }
         if !row.misc.links {
             if !row.link_rects.0.is_empty() {
                 row.link_rects.0.clear();

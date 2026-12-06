@@ -223,8 +223,11 @@ pub struct DocumentHighlightData {
     pub is_write: bool,
 }
 
-/// Theme colors and scale for inline LSP decorations (inlay hints and document highlights).
-#[derive(Resource, Clone, Debug)]
+/// Colours and scale for an editor's inline LSP decorations (inlay hints
+/// and document highlights). Optional: an editor without one uses the
+/// default.
+#[derive(Component, Clone, Debug, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
 pub struct InlineDecorationsTheme {
     pub inlay_type: Color,
     pub inlay_parameter: Color,

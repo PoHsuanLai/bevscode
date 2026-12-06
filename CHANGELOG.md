@@ -460,8 +460,30 @@ editor they came from.
   - A primary-button press on the text (click, Alt+click, Ctrl+click)
     closes the hover popup (before, only Alt+click).
 
+### ECS idioms
+
+- **Editor state is on the editor.** What an editor needs is required by
+  `CodeEditor` (`HiddenLines`, `LineStyles`, the caret and fold trackers)
+  instead of inserted by systems polling for editors without it; the
+  syntax state is set up by an `On<Add, CodeEditor>` observer. The fold
+  transitions behind `FoldStateChanged`, the last caret position behind the
+  blink reset, and the stale lines `produce_line_styles` restyles were
+  `Local`/resource maps keyed by entity; they are components now, so a
+  despawned editor leaves nothing behind.
+- **Less work every frame.** The link overlay rescans an editor only when
+  its text, scroll, layout, folds, theme, hovered link or the Ctrl key
+  changed; a settled `ScrollAnimator` is no longer touched.
+- **`InlineDecorationsTheme` is a per-editor component** (optional; the
+  default applies without it) rather than a global resource.
+- `Reflect` and `register_type` for `CompletionMenu`, `InlineDecorationsTheme`
+  and the new tracker components.
+- The char-width change and diagnostics logs are `debug!` instead of `info!`.
+
 ### Migration
 
+- `InlineDecorationsTheme` is a component, not a resource: insert it on each
+  editor it styles (there is no global theme any more; an editor without one
+  uses the default colours).
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`
   (`position.0` for the index).
 - `SelectionState`: `has_multiple_cursors` → `has_multiple_selections`,

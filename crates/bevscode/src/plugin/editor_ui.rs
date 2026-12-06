@@ -710,7 +710,7 @@ fn update_font_metrics(
             .width;
         let measured = matches!(*mono, MonoCellWidth::Px(px) if (px - width).abs() <= 0.01);
         if width > 0.0 && !measured {
-            info!(
+            debug!(
                 "Updating char_width from {:.3} to {:.3} (measured)",
                 mono.px(),
                 width
