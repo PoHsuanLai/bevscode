@@ -59,7 +59,7 @@ default = ["clipboard", "leafwing"]
 
 # Keybinding frontend: leafwing's `InputMap`/`ActionState` plus the
 # `EditorDispatchPlugin` that polls them. ON by default, so a host that
-# adds `CodeEditorPlugins` and nothing else still gets a working editor.
+# adds `CodeEditorPlugins` (and its prerequisites) gets a working editor.
 #
 # Turn it OFF when the host owns its own input pipeline. What remains is
 # the whole editor minus the *keybinding* layer: `EditorAction` is still

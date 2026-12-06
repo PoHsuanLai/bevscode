@@ -157,6 +157,21 @@ impl Plugin for EditorUiPlugin {
             .register_type::<crate::settings::GutterConfig>()
             .register_type::<crate::settings::EditorUi>();
         app.add_systems(Startup, setup_editor_ui.after(EditorSetupSet));
+        // The gutter icons need images: a headless app without `ImagePlugin`
+        // gets the editor without them.
+        let has_images = resource_exists::<Assets<Image>>;
+        app.add_systems(PreStartup, setup_icon_atlas.run_if(has_images));
+        app.add_systems(
+            Update,
+            (
+                sync_gutter_icons,
+                sync_gutter_decoration_bars,
+                sync_fold_chevron_icons,
+                drive_chevron_rotation.after(sync_fold_chevron_icons),
+            )
+                .after(setup_gutter_text_view)
+                .run_if(has_images),
+        );
         app.add_systems(Update, setup_gutter_text_view);
 
         app.add_systems(Update, sync_node_from_window);
@@ -228,29 +243,15 @@ impl Plugin for EditorUiPlugin {
         );
     }
 
-    /// The gutter icons need images; a headless app without `ImagePlugin`
-    /// gets the editor without them. Decided here, once every plugin is in.
     fn finish(&self, app: &mut App) {
-        if !app.is_plugin_added::<bevy::image::ImagePlugin>() {
-            return;
-        }
         // tempera's widgets and the gutter icons are SVGs.
-        crate::plugin::require_plugin::<bevy_resvg::plugin::SvgPlugin>(
-            app,
-            "EditorUiPlugin (with `ImagePlugin`)",
-            "`bevscode::deps::bevy_resvg::plugin::SvgPlugin`",
-        );
-        app.add_systems(PreStartup, setup_icon_atlas);
-        app.add_systems(
-            Update,
-            (
-                sync_gutter_icons,
-                sync_gutter_decoration_bars,
-                sync_fold_chevron_icons,
-                drive_chevron_rotation.after(sync_fold_chevron_icons),
-            )
-                .after(setup_gutter_text_view),
-        );
+        if app.is_plugin_added::<bevy::image::ImagePlugin>() {
+            crate::plugin::require_plugin::<bevy_resvg::plugin::SvgPlugin>(
+                app,
+                "EditorUiPlugin (with `ImagePlugin`)",
+                "`bevscode::deps::bevy_resvg::plugin::SvgPlugin`",
+            );
+        }
     }
 }
 

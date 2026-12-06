@@ -9,8 +9,8 @@
 //!
 //! Pieces:
 //!
-//! - [`BevscodePalettePlugin`] installs tempera's [`ThemePlugin`] (idempotent)
-//!   and runs `sync_palette_into_editor_theme` every time the palette
+//! - [`BevscodePalettePlugin`] needs tempera's [`ThemePlugin`] (from
+//!   `TemperaPlugins`; it panics in `finish` without it) and runs `sync_palette_into_editor_theme` every time the palette
 //!   changes, mapping the shadcn-aligned tokens onto each `EditorTheme`.
 //! - [`palette_to_editor_theme`] is the single mapping function. Editor-
 //!   specific fields (selection background, line numbers, bracket pair

@@ -152,9 +152,9 @@ App::new()
 - `EditorTemperaPlugin` is removed: add `TemperaPlugins` yourself.
 - `bevscode::deps` re-exports `tempera` and `bevy_resvg`, so the app adds the
   versions bevscode was built against.
-- A headless app or test that drives `app.update()` without `app.run()` should
-  call `app.finish(); app.cleanup();` first, as `run` does: the gutter icon
-  systems are registered there, once it is known whether `ImagePlugin` is in.
+- The prerequisite checks run in `finish()`, which `App::run` calls. A headless
+  app or test that drives `app.update()` itself should call
+  `app.finish(); app.cleanup();` first to get them.
 
 ### Migration
 

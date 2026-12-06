@@ -47,6 +47,7 @@ fn main() {
             bevscode::deps::tempera::TemperaPlugins,
             bevscode::deps::bevy_resvg::plugin::SvgPlugin,
         ))
+        .add_plugins(lsp_prerequisites)
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, spawn_two_editors)
         .run();
@@ -138,4 +139,11 @@ fn spawn_two_editors(
         "Spawned multi-editor demo: left = {:?}, right = {:?}. Click either side to focus.",
         left, right
     );
+}
+
+/// The examples' `lsp` feature compiles bevscode's LSP layer in, which needs
+/// these too.
+fn lsp_prerequisites(_app: &mut App) {
+    #[cfg(feature = "lsp")]
+    _app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
 }

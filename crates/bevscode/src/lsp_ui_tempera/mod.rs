@@ -30,6 +30,18 @@ pub struct LspUiTemperaPlugin;
 
 impl Plugin for LspUiTemperaPlugin {
     fn build(&self, app: &mut App) {
+        // Code blocks in hover docs are highlighted with tree-sitter unless
+        // the app inserted a highlighter already; one it inserts later
+        // replaces this default.
+        if !app
+            .world()
+            .contains_resource::<bevy_markdown::MarkdownHighlighter>()
+        {
+            app.insert_resource(bevy_markdown::MarkdownHighlighter(std::sync::Arc::new(
+                bevy_markdown::tree_sitter::TreeSitterHighlighter::with_default_colors(),
+            )));
+        }
+
         use crate::lsp_ui::components::*;
         app.add_observer(reparent_on_add::<CompletionPopupData>);
         app.add_observer(reparent_on_add::<HoverPopupData>);
@@ -94,16 +106,6 @@ impl Plugin for LspUiTemperaPlugin {
             "LspUiTemperaPlugin",
             "`bevy_markdown::BevyMarkdownPlugin`",
         );
-        // Code blocks in hover docs are highlighted unless the app chose a
-        // highlighter of its own.
-        if !app
-            .world()
-            .contains_resource::<bevy_markdown::MarkdownHighlighter>()
-        {
-            app.insert_resource(bevy_markdown::MarkdownHighlighter(std::sync::Arc::new(
-                bevy_markdown::tree_sitter::TreeSitterHighlighter::with_default_colors(),
-            )));
-        }
     }
 }
 
