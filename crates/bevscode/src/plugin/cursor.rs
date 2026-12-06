@@ -202,15 +202,26 @@ pub(crate) fn update_cursor_line_highlight(
                 continue;
             };
 
-            // One band per row, however many carets share it.
-            if show_band && !band.iter().any(|r| r.display_row == display_row) {
-                band.push(RowRect {
-                    display_row,
-                    horizontal: (band_x_left..band_x_right).into(),
-                    vertical: RowVertical::FullRow,
-                    color: band_color,
-                    corners: bevy_instanced_text::CornerRadii::ZERO,
-                });
+            // Every display row of the caret's line (a wrapped line has
+            // several), once however many carets share it, and none under a
+            // selection (which shows the extent instead), like VS Code. It
+            // starts at the text area, not over the gutter.
+            if show_band && !selection.has_selection() {
+                for row in layout
+                    .lines
+                    .iter()
+                    .filter(|r| r.buffer_row.0 == line_index as u32)
+                {
+                    if !band.iter().any(|r| r.display_row == row.display_row) {
+                        band.push(RowRect {
+                            display_row: row.display_row,
+                            horizontal: (0.0..band_x_right).into(),
+                            vertical: RowVertical::FullRow,
+                            color: band_color,
+                            corners: bevy_instanced_text::CornerRadii::ZERO,
+                        });
+                    }
+                }
             }
             if show_border {
                 new_rects.push(RowRect {

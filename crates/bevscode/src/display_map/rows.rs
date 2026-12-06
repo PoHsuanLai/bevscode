@@ -28,7 +28,8 @@ pub enum RowPlacement {
 /// in this order (a later layer on top).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub enum RowLayer {
-    /// The caret line's band (under) and border (over), `CursorLine`.
+    /// The caret line's band (under), and its border and the caret word's
+    /// highlight (over), `CursorLine`.
     CurrentLine,
     /// Indentation guides.
     IndentGuides,
@@ -36,7 +37,7 @@ pub enum RowLayer {
     Rulers,
     /// The band behind a folded line.
     FoldBand,
-    /// Selections, and the caret word's occurrences.
+    /// Selections.
     Selection,
     /// Occurrences of the symbol at the caret (document highlights).
     DocumentHighlights,
@@ -51,7 +52,8 @@ pub enum RowLayer {
 }
 
 /// An editor's row decorations, by placement and layer.
-#[derive(Component, Default, Debug, Clone, PartialEq)]
+#[derive(Component, Default, Debug, Clone, PartialEq, Reflect)]
+#[reflect(Component, Default, Debug)]
 pub struct RowDecorations {
     under: BTreeMap<RowLayer, Vec<RowRect>>,
     over: BTreeMap<RowLayer, Vec<RowRect>>,

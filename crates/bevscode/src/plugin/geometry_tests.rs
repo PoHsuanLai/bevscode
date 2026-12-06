@@ -323,6 +323,30 @@ fn the_current_line_band_is_drawn_behind_the_carets_row() {
         colors.resolve(text, background).line_highlight
     );
 
+    // A wrapped line is banded on every row it covers.
+    app.world_mut()
+        .get_mut::<SelectionState>(entity)
+        .unwrap()
+        .selections
+        .set_cursor(2);
+    app.world_mut()
+        .run_system_once(crate::plugin::cursor::update_cursor_line_highlight)
+        .unwrap();
+    let rows = app.world().get::<RowDecorations>(entity).unwrap();
+    let banded: Vec<DisplayRow> = rows
+        .rects(RowPlacement::Under, RowLayer::CurrentLine)
+        .iter()
+        .map(|r| r.display_row)
+        .collect();
+    let line_0: Vec<DisplayRow> = layout
+        .lines
+        .iter()
+        .filter(|r| r.buffer_row.0 == 0)
+        .map(|r| r.display_row)
+        .collect();
+    assert!(line_0.len() > 1);
+    assert_eq!(banded, line_0);
+
     // `RenderLineHighlight::None` takes it away.
     app.world_mut()
         .get_mut::<crate::settings::CursorLine>(entity)

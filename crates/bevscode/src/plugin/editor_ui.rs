@@ -94,11 +94,10 @@ type CursorEditorQuery<'w, 's> = Query<
 /// Owns the overlay render pipeline: it wires the producer systems into
 /// `RenderingSet`, each writing its layer of the editor's `RowDecorations`,
 /// and runs `compose_row_decorations` after them to fill the engine's draw
-/// lists. The producer
-/// systems themselves are implemented in `ui_elements` (selection, indent
-/// guides, rulers, fold highlights, whitespace), `links`, and
-/// `gutter_decorations`; this plugin only schedules them. Bracket systems
-/// own their scheduling in `BracketPlugin`.
+/// lists. The producers it schedules are in `ui_elements` (selection,
+/// indent guides, rulers, fold band, whitespace) and `cursor` (the current
+/// line); the caret, bracket and document-highlight producers are
+/// scheduled by their own plugins.
 pub struct EditorUiPlugin;
 
 impl Plugin for EditorUiPlugin {

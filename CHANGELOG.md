@@ -603,8 +603,9 @@ the way span decorations are.
 - **Current line:** the band behind the caret's line is drawn
   (`CursorLine::render_line_highlight` `Line` or `All`; it was never drawn
   before), coloured by the new `EditorDecorationColors::line_highlight`
-  (default: the text colour at 5%). One band per row, however many carets
-  share it.
+  (default: the text colour at 5%). It covers every row of a wrapped
+  line, once however many carets share it, from the text area's edge (not
+  over the gutter), and isn't drawn under a selection.
 - The selection producer no longer marks its layer changed on every run.
 
 ### Migration
