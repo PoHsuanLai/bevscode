@@ -1,7 +1,7 @@
 //! Cursor rendering and animation.
 
 use crate::settings::{
-    CursorLine, CursorSettings, EditorBufferView, EditorLayoutView, EditorTheme, SelectionConfig,
+    CursorLine, CursorSettings, EditorBufferView, EditorLayoutView, SelectionConfig,
 };
 use crate::text_view::{locate_in_layout, RowRect, RowVertical};
 use crate::types::*;
@@ -20,7 +20,8 @@ type PushCursorOverlaysQuery<'w, 's> = Query<
         Option<&'static bevy_instanced_text::ImePreedit>,
         &'static bevy_instanced_text_editor::CursorBlink,
         &'static mut CaretRects,
-        &'static EditorTheme,
+        Option<&'static bevy::text::TextCursorStyle>,
+        Option<&'static bevy_instanced_text::TextCursorColor>,
         &'static CursorSettings,
     ),
     With<CodeEditor>,
@@ -35,7 +36,6 @@ type CursorLineHighlightQuery<'w, 's> = Query<
         EditorLayoutView,
         &'static SelectionState,
         &'static mut CursorLineRects,
-        &'static EditorTheme,
         &'static CursorLine,
         &'static SelectionConfig,
     ),
@@ -90,9 +90,20 @@ pub(crate) fn push_cursor_overlays(
     mut editor_query: PushCursorOverlaysQuery,
     input_focus: Res<bevy::input_focus::InputFocus>,
 ) {
-    for (entity, buf, layout_view, sel, preedit, blink, mut carets, theme, cursor_settings) in
-        editor_query.iter_mut()
+    for (
+        entity,
+        buf,
+        layout_view,
+        sel,
+        preedit,
+        blink,
+        mut carets,
+        cursor_style,
+        cursor_color,
+        cursor_settings,
+    ) in editor_query.iter_mut()
     {
+        let caret_color = bevy_instanced_text::caret_color(cursor_style, cursor_color);
         let focused = input_focus.get() == Some(entity);
         let visible = focused && blink.is_visible();
 
@@ -119,7 +130,7 @@ pub(crate) fn push_cursor_overlays(
                     display_row.0,
                     x_left,
                     cursor_settings,
-                    theme.cursor,
+                    caret_color,
                 ));
             }
         }
@@ -134,14 +145,13 @@ pub(crate) fn update_cursor_line_highlight(
     mut editor_query: CursorLineHighlightQuery,
     input_focus: Res<bevy::input_focus::InputFocus>,
 ) {
-    for (entity, buf, layout_view, sel, mut cursor_line_rects, theme, cursor_line, selection_cfg) in
+    for (entity, buf, layout_view, sel, mut cursor_line_rects, cursor_line, selection_cfg) in
         editor_query.iter_mut()
     {
         if matches!(
             cursor_line.render_line_highlight,
             crate::settings::RenderLineHighlight::None
-        ) || theme.line_highlight.is_none()
-        {
+        ) {
             if !cursor_line_rects.0.is_empty() {
                 cursor_line_rects.0.clear();
             }

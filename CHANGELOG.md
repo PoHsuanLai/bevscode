@@ -523,8 +523,47 @@ Settings nothing read are gone, so a setting that exists does something.
     `Folding::strategy`; `CursorLine::{border_alpha_multiplier,
     border_width}` (`border_thickness` is the one drawn).
 
+### Colours are Bevy components
+
+`EditorTheme` is gone. An editor's colours are the components Bevy already
+has, plus one for the editor's own decorations, and everything not set
+follows the text and background colours, so a light editor needs two
+components.
+
+- **Background:** Bevy's `BackgroundColor` on the editor (the `CodeEditor`
+  marker requires a dark default). Nothing overwrites it any more.
+- **Default text colour:** Bevy's `TextColor` (default near-white).
+- **Caret and selection:** `bevy_instanced_text`'s `TextCursorColor` and
+  `TextSelectionColor`; Bevy's `TextCursorStyle` wins when present, with
+  its unfocused selection colour while the editor isn't focused.
+- **Decorations:** `EditorDecorationColors` (line numbers, active line
+  number, separator, indent guides and rulers, bracket match, fold band,
+  whitespace, link underline). Each field is `Option<Color>`; `None`
+  derives it from `TextColor` and `BackgroundColor` (perceptual mixes), the
+  link a fixed blue.
+- **Syntax:** `SyntaxColors` is a map from tree-sitter capture name to
+  colour (`SyntaxColors(HashMap<String, Color>)`, `.with(capture, color)`);
+  a capture without an entry uses its nearest dotted parent's
+  (`keyword.control` → `keyword`), then `TextColor`. It is optional: without
+  one the editor uses `SyntaxColors::dark()` or `SyntaxColors::light()`,
+  picked by the background's luminance.
+- `BevscodePalettePlugin` maps tempera's palette onto these
+  (`palette_to_editor_colors`).
+- `PopupAnchor::theme` is removed.
+
 ### Migration
 
+- `EditorTheme { background, foreground, cursor, selection_background, .. }`
+  → `BackgroundColor`, `TextColor`, `TextCursorColor`, `TextSelectionColor`;
+  `line_numbers`, `line_numbers_active`, `separator`, `indent_guide`,
+  `bracket_match`, `whitespace`, `link` → the same fields of
+  `EditorDecorationColors` (as `Some(color)`); `fold_marker` →
+  `EditorDecorationColors::fold_background`. `line_highlight`,
+  `bracket_pair_colors` and `placeholder_color` were never drawn and are
+  gone. `EditorTheme::default().background` → `settings::DEFAULT_BACKGROUND`.
+- `SyntaxColors { keyword, function, .. }` → `SyntaxColors::dark().clone()
+  .with("keyword", color)`; the fields map to capture names (`type_name` →
+  `"type"`).
 - `InlineDecorationsTheme` is a component, not a resource: insert it on each
   editor it styles (there is no global theme any more; an editor without one
   uses the default colours).

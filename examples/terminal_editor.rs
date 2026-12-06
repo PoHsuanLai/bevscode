@@ -77,7 +77,7 @@ fn layout_panes(
     let log_half = phys_half as f32 / scale;
     let log_h = window.height();
 
-    let bg = EditorTheme::default().background;
+    let bg = bevscode::settings::DEFAULT_BACKGROUND;
     let editor_layer = RenderLayers::layer(0);
     let terminal_layer = RenderLayers::layer(1);
 

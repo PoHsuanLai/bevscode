@@ -14,7 +14,6 @@ use bevy::prelude::*;
 use bevy_instanced_text::BufferAnchorParam;
 use bevy_instanced_text_editor::RopeBuffer;
 
-use crate::settings::EditorTheme;
 use crate::types::CodeEditor;
 
 /// Where a popup should prefer to sit relative to the cursor row.
@@ -41,20 +40,11 @@ pub struct PopupRect {
 }
 
 /// `SystemParam` that turns *(editor entity, line, character, popup size)*
-/// into a [`PopupRect`]. Also exposes the owning editor's [`EditorTheme`]
-/// so popup renderers can avoid declaring a second `Query` for it.
+/// into a [`PopupRect`].
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct PopupAnchor<'w, 's> {
     anchors: BufferAnchorParam<'w, 's, RopeBuffer>,
-    editors: Query<'w, 's, (&'static ComputedNode, &'static EditorTheme), With<CodeEditor>>,
-}
-
-impl PopupAnchor<'_, '_> {
-    /// Look up the theme for `editor`. `None` when the entity isn't
-    /// a `CodeEditor` (e.g. a stale popup whose editor was despawned).
-    pub fn theme(&self, editor: Entity) -> Option<&EditorTheme> {
-        self.editors.get(editor).ok().map(|(_, t)| t)
-    }
+    editors: Query<'w, 's, &'static ComputedNode, With<CodeEditor>>,
 }
 
 impl PopupAnchor<'_, '_> {
@@ -77,7 +67,7 @@ impl PopupAnchor<'_, '_> {
             line,
             bevy_instanced_text::LineColumn::Cell(character as usize),
         )?;
-        let (computed, _) = self.editors.get(editor).ok()?;
+        let computed = self.editors.get(editor).ok()?;
 
         let inv = computed.inverse_scale_factor();
         let logical = computed.size() * inv;

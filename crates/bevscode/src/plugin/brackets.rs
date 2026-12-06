@@ -31,7 +31,7 @@ type BracketHighlightQuery<'w, 's> = Query<
         &'static InstancedText<RopeBuffer>,
         &'static BracketMatchState,
         Option<&'static DisplayLayout>,
-        &'static EditorTheme,
+        crate::settings::EditorColors,
         &'static BracketConfig,
         &'static mut BracketMatchRects,
     ),
@@ -180,6 +180,7 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
     for (buffer, bracket_state, layout, theme, brackets, mut bracket_rects) in
         editor_query.iter_mut()
     {
+        let theme = theme.palette();
         let (Some(bracket_match), Some(layout)) = (&bracket_state.current_match, layout) else {
             if !bracket_rects.0.is_empty() {
                 bracket_rects.0.clear();

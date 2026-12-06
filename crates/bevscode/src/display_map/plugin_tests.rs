@@ -17,7 +17,7 @@
 
 use super::plugin::DisplayMapPlugin;
 use crate::plugin::syntax_highlighting::SyntaxPlugin;
-use crate::settings::{BracketConfig, EditorTheme, EditorUi, Indentation, SyntaxColors};
+use crate::settings::{BracketConfig, EditorDecorationColors, EditorUi, Indentation, SyntaxColors};
 use crate::types::{BracketMatchState, CodeEditor, CursorState, FoldState, SelectionState};
 use bevy::asset::{Assets, Handle};
 use bevy::ecs::system::RunSystemOnce;
@@ -113,8 +113,10 @@ fn spawn_test_editor(app: &mut App, text: &str) -> Entity {
         bevy::camera::visibility::InheritedVisibility::VISIBLE,
     );
     let settings_bundle = (
-        EditorTheme::default(),
-        SyntaxColors::default(),
+        bevy::text::TextColor(crate::settings::DEFAULT_FOREGROUND),
+        BackgroundColor(crate::settings::DEFAULT_BACKGROUND),
+        EditorDecorationColors::default(),
+        SyntaxColors::dark().clone(),
         EditorUi::default(),
         Indentation::default(),
     );
@@ -196,7 +198,7 @@ fn assert_pipeline_consistent_for_keyword(
     expected_fn_buffer_row: u32,
     label: &str,
 ) {
-    let default_fg = EditorTheme::default().foreground;
+    let default_fg = crate::settings::DEFAULT_FOREGROUND;
 
     // ── Layer 1: LineStyles has an `fn` run on the expected buffer row,
     //   with a non-default fg color (the keyword color).
@@ -706,7 +708,7 @@ fn full_postupdate_schedule_with_real_overlays() {
 
     let timeout = Duration::from_secs(5);
     let start = Instant::now();
-    let default_fg = EditorTheme::default().foreground;
+    let default_fg = crate::settings::DEFAULT_FOREGROUND;
     loop {
         app.update();
         std::thread::sleep(Duration::from_millis(2));
@@ -842,7 +844,7 @@ fn gpu_readback_renders_colored_pixels() {
     let img = captured.lock().unwrap().take().unwrap();
     let data = img.data.as_ref().expect("Screenshot image has no data");
 
-    let bg = EditorTheme::default().background;
+    let bg = crate::settings::DEFAULT_BACKGROUND;
     let bg_rgba_u8: [u8; 4] = {
         let l = bg.to_linear();
         [

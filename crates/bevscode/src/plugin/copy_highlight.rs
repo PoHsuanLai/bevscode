@@ -19,7 +19,7 @@ use bevy_instanced_text::InstancedText;
 use bevy_instanced_text_editor::{RopeBuffer, SelectionState};
 
 use crate::plugin::syntax_highlighting::EditorSyntaxState;
-use crate::settings::{EditorTheme, SelectionConfig, SyntaxColors};
+use crate::settings::{SelectionConfig, SyntaxColors};
 use crate::types::{CodeEditor, LineSegment};
 
 type CopyHighlightQuery<'w, 's> = Query<
@@ -29,8 +29,9 @@ type CopyHighlightQuery<'w, 's> = Query<
         &'static SelectionState,
         &'static InstancedText<RopeBuffer>,
         &'static SelectionConfig,
-        &'static SyntaxColors,
-        &'static EditorTheme,
+        Option<&'static SyntaxColors>,
+        &'static bevy::text::TextColor,
+        &'static BackgroundColor,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
         &'static mut EditorSyntaxState,
     ),
@@ -46,8 +47,16 @@ pub(crate) fn handle_copy_with_highlighting(
     let Some(&CopyRequested { entity }) = events.read().last() else {
         return;
     };
-    let Ok((sel, buffer, cfg, syntax_colors, theme, syntax_tree, mut syntax_state)) =
-        q.get_inner(entity)
+    let Ok((
+        sel,
+        buffer,
+        cfg,
+        syntax_colors,
+        text_color,
+        background,
+        syntax_tree,
+        mut syntax_state,
+    )) = q.get_inner(entity)
     else {
         return;
     };
@@ -85,12 +94,12 @@ pub(crate) fn handle_copy_with_highlighting(
         &line_inputs,
         syntax_tree,
         buffer.rope(),
-        syntax_colors,
-        theme.foreground,
+        syntax_colors.unwrap_or_else(|| SyntaxColors::for_background(background.0)),
+        text_color.0,
     );
 
-    let bg = color_to_hex(theme.background);
-    let fg = color_to_hex(theme.foreground);
+    let bg = color_to_hex(background.0);
+    let fg = color_to_hex(text_color.0);
     let mut html = String::with_capacity(plain.len() * 4);
     html.push_str(&format!(
         "<pre style=\"font-family:monospace;background:{bg};color:{fg};padding:8px;\">",

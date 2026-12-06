@@ -240,7 +240,7 @@ fn register_editor_types(app: &mut App) {
     app.register_type::<CodeEditor>()
         .register_type::<crate::types::SelectionHighlight>();
     app.register_type::<AutoEdit>()
-        .register_type::<EditorTheme>()
+        .register_type::<EditorDecorationColors>()
         .register_type::<Folding>()
         .register_type::<Guides>()
         .register_type::<Indentation>()
