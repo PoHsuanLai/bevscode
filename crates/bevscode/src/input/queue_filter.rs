@@ -166,10 +166,15 @@ pub(crate) fn filter_focused_queue(
             }
         }
         match signature {
-            Some((popup, lifecycle)) if key == PopupKey::Escape && popup.is_visible() => {
+            // Escape also cancels signature help still waiting for its
+            // first answer, but only a shown popup takes the key.
+            Some((popup, lifecycle))
+                if key == PopupKey::Escape && (popup.is_visible() || popup.anchor.is_some()) =>
+            {
+                let shown = popup.is_visible();
                 popup.dismiss();
                 lifecycle.dismiss();
-                true
+                shown
             }
             _ => false,
         }

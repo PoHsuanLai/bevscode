@@ -8,7 +8,7 @@ use crate::text_view::InstancedText;
 use crate::types::{CodeEditor, CursorState};
 
 use super::super::components::{CodeActionCategory, CodeActionItemData, CodeActionsPopupData};
-use super::super::state::LspCodeActionsPopup;
+use super::super::state::{LspCodeActionsPopup, CODE_ACTIONS_MAX};
 use super::{
     buffer_position, despawn_orphan_popups, despawn_popups_for_editor, has_popup_for_editor,
     upsert_popup,
@@ -67,13 +67,13 @@ pub fn sync_code_actions_popup(
             .unwrap_or(20);
 
         let box_width = (max_label_len as f32 * mono.px() + 20.0).clamp(200.0, 400.0);
-        let visible_count = action_state.actions.len().min(10);
+        let visible_count = action_state.actions.len().min(CODE_ACTIONS_MAX);
         let box_height = (visible_count as f32 * line_height) + 10.0;
 
         let actions: Vec<CodeActionItemData> = action_state
             .actions
             .iter()
-            .take(10)
+            .take(CODE_ACTIONS_MAX)
             .map(|a| {
                 let (category, title, is_preferred) = match a {
                     CodeActionOrCommand::Action(action) => {

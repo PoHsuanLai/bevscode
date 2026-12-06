@@ -2219,3 +2219,102 @@ fn popups_sync_for_every_editor_not_just_the_focused_one() {
     expected.sort();
     assert_eq!(owners, expected);
 }
+
+/// Review fixes for 14d: a long answer is cut to what the popup shows, a
+/// failed resolve is forgotten, and focusing another editor closes the
+/// popups whose keys no longer reach it.
+#[test]
+fn code_actions_are_capped_resolves_forgotten_and_closed_on_blur() {
+    use bevscode::input::commands::{ApplyCodeAction, RequestCodeActions};
+    use bevscode::lsp_ui::commands::PendingCodeActionResolve;
+    use bevscode::lsp_ui::state::CODE_ACTIONS_MAX;
+    use bevscode::lsp_ui::LspCodeActionsPopup;
+    use bevy_lsp::{LspCodeActionsResponse, LspMethod, LspOutbound, LspRequestFailed};
+
+    let mut app = make_editor_lsp_app();
+    let (editor, uri) = lsp_editor(&mut app, all_capabilities(), "let x = 1;", 4);
+    let ask = |app: &mut App| {
+        app.world_mut()
+            .trigger(RequestCodeActions { entity: editor });
+        sent(app)
+            .into_iter()
+            .find_map(|p| match p {
+                LspOutbound::CodeAction { id, .. } => Some(id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let id = ask(&mut app);
+    app.world_mut().trigger(LspCodeActionsResponse {
+        entity: editor,
+        id,
+        actions: (0..15)
+            .map(|i| quick_fix(&format!("fix {i}"), &uri, None))
+            .collect(),
+    });
+    app.update();
+    let actions = |app: &App| {
+        app.world()
+            .get::<LspCodeActionsPopup>(editor)
+            .unwrap()
+            .actions
+            .len()
+    };
+    assert_eq!(actions(&app), CODE_ACTIONS_MAX);
+
+    // A resolve that fails leaves nothing behind to apply later.
+    app.world_mut().trigger(ApplyCodeAction {
+        entity: editor,
+        index: 0,
+    });
+    app.world_mut().flush();
+    let resolve_id = sent(&app)
+        .into_iter()
+        .find_map(|p| match p {
+            LspOutbound::CodeActionResolve { id, .. } => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    app.world_mut().trigger(LspRequestFailed {
+        entity: editor,
+        id: resolve_id,
+        method: LspMethod::CodeActionResolve,
+        error: rpc_error("no"),
+    });
+    app.world_mut().flush();
+    assert!(app
+        .world()
+        .get::<PendingCodeActionResolve>(editor)
+        .is_none());
+
+    // Focusing another editor closes this one's popup.
+    let id = ask(&mut app);
+    app.world_mut().trigger(LspCodeActionsResponse {
+        entity: editor,
+        id,
+        actions: vec![quick_fix("fix", &uri, None)],
+    });
+    app.update();
+    assert_eq!(actions(&app), 1);
+    let other = spawn_focused_code_editor(&mut app, "other");
+    app.update();
+    assert_ne!(other, editor);
+    assert_eq!(actions(&app), 0);
+}
+
+/// Without a signature help provider nothing is asked, and typing doesn't
+/// keep asking.
+#[test]
+fn signature_help_needs_the_server_capability() {
+    use bevscode::input::commands::RequestSignatureHelp;
+
+    let mut app = make_editor_lsp_app();
+    let (editor, _) = lsp_editor(&mut app, ServerCapabilities::default(), "foo(", 4);
+    app.world_mut().trigger(RequestSignatureHelp {
+        entity: editor,
+        char_index: 4,
+    });
+    assert!(last_signature_id(&app).is_none());
+    type_text(&mut app, editor, "1");
+    assert!(last_signature_id(&app).is_none());
+}

@@ -57,7 +57,10 @@ pub fn update_code_actions_popup(
                 .observe(|mut click: On<PointerClick>| click.propagate(false));
         }
 
-        let row_count = data.actions.len().clamp(1, 10);
+        let row_count = data
+            .actions
+            .len()
+            .clamp(1, crate::lsp_ui::state::CODE_ACTIONS_MAX);
         let row_height = data.height / row_count as f32;
 
         let editor = data.editor;

@@ -397,8 +397,10 @@ editor they came from.
   diagnostics overlapping it (`DiagnosticMarker::diagnostic` holds the
   server's diagnostic). Up/Down, Enter or Tab and Escape drive the popup; a
   click on a row applies it. An action without an edit is resolved
-  (`codeAction/resolve`) first. The popup closes when the caret moves or
-  the text changes.
+  (`codeAction/resolve`) first; a resolve that fails, or answers after the
+  text changed, is dropped. The popup lists at most `CODE_ACTIONS_MAX`
+  actions and closes when the caret moves, the text changes or the editor
+  loses focus.
 - **Ctrl+click** triggers `GotoDefinition`. A same-file definition moves
   the caret and collapses the selection there; before, only the caret
   moved, leaving the selection behind.
@@ -406,11 +408,13 @@ editor they came from.
   `RequestHover`, the same command a key can send; its debounce is
   `LspDebounceTimers`. `tick_lsp_hover_timer` and `LspHoverPopup::timer`
   are removed. Past the end of a line, hover asks at the line's last char
-  (before, at the newline).
+  (before, at the newline). An edit or the pointer leaving cancels a hover
+  still waiting out its delay.
 - **Signature help follows the call.** Typing inside it asks again
   (keeping the popup up until the answer); it closes on Escape, when the
-  caret leaves the line or goes before where it opened, or when the
-  server answers with nothing.
+  caret leaves the line or goes before where it opened, when the editor
+  loses focus, or when the server answers with nothing. One request is in
+  flight at a time, and none without the server's `signatureHelpProvider`.
 - **Requests follow the edits they are about.** Signature help, hover,
   definition, references, formatting and code actions send the changes
   still in the `didChange` debounce first, as completion does.

@@ -53,7 +53,7 @@ type DebounceTickQuery<'w, 's> = Query<
         &'static mut LspDebounceTimers,
         &'static mut HoverLifecycle,
         Option<&'static LspDocumentOf>,
-        &'static InstancedText<RopeBuffer>,
+        Ref<'static, InstancedText<RopeBuffer>>,
         Option<(&'static mut LspDocument, &'static mut LspDidChangeBatcher)>,
     ),
     With<CodeEditor>,
@@ -112,7 +112,7 @@ pub fn on_request_signature_help(
     else {
         return;
     };
-    if suggest.is_some_and(|s| !s.parameter_hints.enabled) {
+    if !caps.supports_signature_help() || suggest.is_some_and(|s| !s.parameter_hints.enabled) {
         return;
     }
     // A request while open (typing inside the call) keeps what is shown
@@ -124,6 +124,7 @@ pub fn on_request_signature_help(
     if let Some(mut batcher) = batcher {
         batcher.flush_before_request(&mut lsp_document, buffer.rope());
     }
+    signature_state.requested_at = Some(buffer.revision());
     let id = signature_lifecycle.new_request();
     lsp_requests.write(LspRequest::routed(
         entity,
@@ -148,6 +149,11 @@ pub fn tick_lsp_debounce_timers(
 ) {
     let dt = time.delta();
     for (entity, mut debounce, mut hover_lifecycle, doc_of, buffer, sync) in &mut query {
+        // The armed position is for the text before the edit.
+        if buffer.is_changed() && debounce.hover.is_some() {
+            debounce.hover = None;
+            continue;
+        }
         if let Some(debounced) = debounce.hover.as_mut() {
             debounced.timer.tick(dt);
             if debounced.timer.is_finished() {
@@ -176,7 +182,7 @@ type FollowSignatureQuery<'w, 's> = Query<
     (
         Entity,
         &'static CursorState,
-        Ref<'static, InstancedText<RopeBuffer>>,
+        &'static InstancedText<RopeBuffer>,
         &'static mut LspSignatureHelpPopup,
         &'static mut SignatureLifecycle,
     ),
@@ -185,8 +191,9 @@ type FollowSignatureQuery<'w, 's> = Query<
 
 /// Keep open signature help in step with the caret: close it when the
 /// caret leaves the line it opened on or goes before where it opened, and
-/// ask again when the text changes, so the active parameter follows the
-/// typing.
+/// ask again when the text changed since the last request, so the active
+/// parameter follows the typing. One request at a time: typing while one
+/// is in flight asks once more after its answer.
 pub fn follow_signature_help(mut editors: FollowSignatureQuery, mut commands: Commands) {
     for (entity, cursor, buffer, mut popup, mut lifecycle) in &mut editors {
         let Some(anchor) = popup.anchor else {
@@ -198,7 +205,7 @@ pub fn follow_signature_help(mut editors: FollowSignatureQuery, mut commands: Co
         if caret < anchor || rope.char_to_line(caret) != anchor_line {
             popup.dismiss();
             lifecycle.dismiss();
-        } else if buffer.is_changed() {
+        } else if popup.requested_at != Some(buffer.revision()) && !lifecycle.in_flight() {
             commands.trigger(RequestSignatureHelp {
                 entity,
                 char_index: caret,

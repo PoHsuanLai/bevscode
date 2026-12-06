@@ -46,7 +46,9 @@ impl Plugin for EditorLspPlugin {
                 .add_observer(on_request_code_actions)
                 .add_observer(on_apply_code_action)
                 .add_observer(on_lsp_code_action_resolved)
-                .add_observer(on_dismiss_code_actions);
+                .add_observer(on_dismiss_code_actions)
+                .add_observer(on_code_action_resolve_failed);
+            app.add_systems(Update, close_lsp_popups_on_blur);
         }
 
         app.init_resource::<crate::lsp_ui::components::InlineDecorationsTheme>();

@@ -144,6 +144,7 @@ pub fn on_request_code_actions(
     mut popups: Query<(&mut LspCodeActionsPopup, &mut CodeActionsLifecycle)>,
     diagnostics: Query<&DiagnosticMarker>,
     mut requests: MessageWriter<LspRequest>,
+    mut commands: Commands,
 ) {
     let entity = trigger.event().entity;
     let Ok(mut target) = editors.get_mut(entity) else {
@@ -168,6 +169,7 @@ pub fn on_request_code_actions(
         .collect();
     popup.dismiss();
     lifecycle.dismiss();
+    commands.entity(entity).remove::<PendingCodeActionResolve>();
     popup.range = Some(range);
     popup.anchor = Some(target.cursor.position.0);
     let id = lifecycle.new_request();
@@ -292,14 +294,22 @@ type CodeActionsAnchorQuery<'w, 's> = Query<
         Ref<'static, InstancedText<RopeBuffer>>,
         &'static mut LspCodeActionsPopup,
         &'static mut CodeActionsLifecycle,
+        Entity,
+        Has<PendingCodeActionResolve>,
     ),
     With<CodeEditor>,
 >;
 
 /// Close the code actions popup when its editor's caret leaves where it
-/// was requested, or the editor's text changes.
-pub fn dismiss_code_actions_on_move(mut editors: CodeActionsAnchorQuery) {
-    for (cursor, buffer, mut popup, mut lifecycle) in &mut editors {
+/// was requested, or the editor's text changes; a text change also drops
+/// a pending resolve.
+pub fn dismiss_code_actions_on_move(mut editors: CodeActionsAnchorQuery, mut commands: Commands) {
+    for (cursor, buffer, mut popup, mut lifecycle, entity, resolving) in &mut editors {
+        // An action resolved after the text changed would edit text the
+        // user has moved on from.
+        if resolving && buffer.is_changed() {
+            commands.entity(entity).remove::<PendingCodeActionResolve>();
+        }
         let Some(anchor) = popup.anchor else {
             continue;
         };
@@ -323,4 +333,53 @@ pub(crate) fn move_caret_to(
     let at = lsp_position_to_rope_char(buffer.rope(), position, encoding).get();
     cursor.position.0 = at;
     selection.selections = crate::types::SelectionCollection::with_cursor(at);
+}
+
+/// Drop the pending resolve whose request failed.
+pub fn on_code_action_resolve_failed(
+    trigger: On<bevy_lsp::LspRequestFailed>,
+    pending: Query<&PendingCodeActionResolve>,
+    mut commands: Commands,
+) {
+    let ev = trigger.event();
+    if ev.method == bevy_lsp::LspMethod::CodeActionResolve
+        && pending.get(ev.entity).is_ok_and(|p| p.0 == ev.id)
+    {
+        commands
+            .entity(ev.entity)
+            .remove::<PendingCodeActionResolve>();
+    }
+}
+
+/// Close the code actions popup and signature help of an editor that lost
+/// focus: their keys only reach the focused editor.
+pub fn close_lsp_popups_on_blur(
+    focus: Res<bevy::input_focus::InputFocus>,
+    mut last: Local<Option<Entity>>,
+    mut editors: Query<(
+        &mut LspCodeActionsPopup,
+        &mut CodeActionsLifecycle,
+        &mut crate::lsp_ui::state::LspSignatureHelpPopup,
+        &mut crate::lsp_ui::state::SignatureLifecycle,
+    )>,
+) {
+    if !focus.is_changed() {
+        return;
+    }
+    let now = focus.get();
+    if let Some(previous) = last.filter(|&p| Some(p) != now) {
+        if let Ok((mut actions, mut actions_lc, mut signature, mut signature_lc)) =
+            editors.get_mut(previous)
+        {
+            if actions.anchor.is_some() || actions.is_visible() {
+                actions.dismiss();
+                actions_lc.dismiss();
+            }
+            if signature.anchor.is_some() || signature.is_visible() {
+                signature.dismiss();
+                signature_lc.dismiss();
+            }
+        }
+    }
+    *last = now;
 }

@@ -29,6 +29,9 @@ pub fn on_lsp_code_actions(
         return;
     }
     action_state.actions = ev.actions.clone();
+    action_state
+        .actions
+        .truncate(super::super::state::CODE_ACTIONS_MAX);
     action_state.selected_index = 0;
 }
 

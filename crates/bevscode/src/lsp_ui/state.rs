@@ -91,6 +91,9 @@ pub struct LspSignatureHelpPopup {
     /// Where signature help was first requested, while it is open. It
     /// closes when the caret leaves that line or goes before it.
     pub anchor: Option<usize>,
+    /// The text revision the latest request was made at; a later revision
+    /// is asked again once no request is in flight.
+    pub requested_at: Option<bevy_instanced_text_editor::TextRevision>,
 }
 
 impl LspSignatureHelpPopup {
@@ -108,8 +111,13 @@ impl LspSignatureHelpPopup {
         self.active_signature = 0;
         self.active_parameter = 0;
         self.anchor = None;
+        self.requested_at = None;
     }
 }
+
+/// The most code actions the popup lists; a longer answer is cut to this,
+/// so the keys never select an action that isn't shown.
+pub const CODE_ACTIONS_MAX: usize = 10;
 
 /// Per-editor code actions popup state. Non-empty `actions` means visible.
 #[derive(Component, Default, Debug)]
