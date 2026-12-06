@@ -27,7 +27,7 @@ pub use self::brackets::BracketPlugin;
 pub use self::cursor::CursorPlugin;
 #[cfg(feature = "lsp")]
 pub use self::diagnostic_underlines::{DiagnosticUnderlineRects, DocumentHighlightRects};
-pub use self::editor_ui::{AutoResizeViewport, EditorUiPlugin};
+pub use self::editor_ui::EditorUiPlugin;
 pub use self::folding::FoldingPlugin;
 pub use self::gutter_decorations::{
     DecorationKind, GlyphKind, GlyphMarginClicked, GlyphMarginRects, GlyphMarker, GlyphMarkers,

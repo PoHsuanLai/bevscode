@@ -32,14 +32,17 @@ fn main() {
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);
-            // AutoResizeViewport keeps the editor's Node sized to the window.
-            commands.spawn((CodeEditor, AutoResizeViewport));
+            // The editor is a UI node: size it like any other.
+            commands.spawn((
+                CodeEditor,
+                Node { width: percent(100), height: percent(100), ..default() },
+            ));
         })
         .run();
 }
 ```
 
-For a fixed-size pane, omit `AutoResizeViewport` and set an explicit `Node`:
+The editor never reads the window: the host lays its `Node` out. A fixed-size pane just sets explicit sizes:
 
 ```rust
 commands.spawn((

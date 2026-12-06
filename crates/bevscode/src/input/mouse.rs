@@ -515,8 +515,8 @@ pub fn tick_lsp_hover_timer(
 
 /// Track the buffer line currently under the pointer and whether the pointer
 /// sits over the gutter strip. Drives gutter chevron rendering for
-/// `Folding::show_controls::Mouseover` and the OS cursor toggle in
-/// `sync_cursor_icon`.
+/// `Folding::show_controls::Mouseover` and the editor's `EntityCursor`
+/// (`sync_entity_cursor`).
 pub fn on_pointer_move_for_gutter_hover(
     trigger: On<PointerMove>,
     mut editor_query: Query<

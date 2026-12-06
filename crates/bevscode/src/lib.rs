@@ -73,8 +73,11 @@
 //! fn setup(mut commands: Commands) {
 //!     // One Camera2d is all that's needed for a single full-window editor.
 //!     commands.spawn(Camera2d);
-//!     // CodeEditor auto-sizes to the window via AutoResizeViewport.
-//!     commands.spawn(CodeEditor);
+//!     // The editor is a UI node: size it like any other.
+//!     commands.spawn((
+//!         CodeEditor,
+//!         Node { width: percent(100), height: percent(100), ..default() },
+//!     ));
 //! }
 //! ```
 //!
@@ -85,12 +88,16 @@
 //! layout, etc. The editor reads its dimensions from `ComputedNode` each frame;
 //! no manual viewport management is needed.
 //!
-//! **Single window (default):** spawn `CodeEditor` alone. The
-//! `AutoResizeViewport` component (added automatically) keeps the node
-//! pixel-perfect with the primary window. One `Camera2d` at the default origin
-//! is all the rendering side needs.
+//! The editor never reads the window. It has no size of its own: give it one
+//! (`percent(100)` both ways fills its parent, or the window at the root).
+//! One `Camera2d` at the default origin is all the rendering side needs.
 //!
-//! **Split panes:** omit `AutoResizeViewport` and set explicit `Node` sizes.
+//! The editor requires an `EntityCursor` (an I-beam; an arrow over the gutter,
+//! a hand over a Ctrl/Cmd-held link). Bevy shows the hovered entity's cursor
+//! when the app adds `bevy::picking::cursor::CursorIconPlugin`, which
+//! `DefaultPlugins` leaves out; Feathers adds it.
+//!
+//! **Split panes:** set explicit `Node` sizes.
 //! Give each editor entity a `RenderLayers` component and spawn a matching
 //! `Camera2d` with a `Camera::viewport` rect (in physical pixels) for that
 //! layer. The editor's glyph instances are rendered in world space relative to
@@ -198,9 +205,7 @@ pub mod prelude {
 
     #[cfg(feature = "leafwing")]
     pub use crate::plugin::EditorDispatchPlugin;
-    pub use crate::plugin::{
-        AutoResizeViewport, CodeEditorPlugin, CodeEditorPlugins, EditorAppExt, EditorUiPlugin,
-    };
+    pub use crate::plugin::{CodeEditorPlugin, CodeEditorPlugins, EditorAppExt, EditorUiPlugin};
 
     pub use crate::types::events::FoldStateChanged;
     pub use crate::types::events::SetLanguageRequested;
