@@ -1734,3 +1734,587 @@ fn answers_are_mapped_over_edits_made_while_waiting() {
     app.update();
     assert_eq!(editor_text(&app, editor), "use a;\n// c\nfoobar");
 }
+
+// ---- 14d: code actions, navigation, formatting, hover, signature help ----
+
+/// An editor on a server with `capabilities`, caret at `caret`.
+fn lsp_editor(
+    app: &mut App,
+    capabilities: ServerCapabilities,
+    text: &str,
+    caret: usize,
+) -> (Entity, Url) {
+    let service = app.world_mut().spawn(LspClient::new()).id();
+    app.world_mut()
+        .get_mut::<bevy_lsp::LspServerCapabilities>(service)
+        .unwrap()
+        .set(capabilities);
+    let (editor, uri) = attach_to(app, service, text, "wired.rs");
+    set_caret(app, editor, caret);
+    (editor, uri)
+}
+
+fn set_caret(app: &mut App, editor: Entity, at: usize) {
+    app.world_mut()
+        .get_mut::<bevscode::types::SelectionState>(editor)
+        .unwrap()
+        .selections = bevscode::types::SelectionCollection::with_cursor(at);
+    app.world_mut()
+        .get_mut::<bevscode::types::CursorState>(editor)
+        .unwrap()
+        .position
+        .0 = at;
+    app.update();
+}
+
+fn caret(app: &App, editor: Entity) -> usize {
+    app.world()
+        .get::<bevscode::types::CursorState>(editor)
+        .unwrap()
+        .position
+        .0
+}
+
+fn all_capabilities() -> ServerCapabilities {
+    use lsp_types::OneOf;
+    ServerCapabilities {
+        definition_provider: Some(OneOf::Left(true)),
+        references_provider: Some(OneOf::Left(true)),
+        document_formatting_provider: Some(OneOf::Left(true)),
+        hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
+        code_action_provider: Some(lsp_types::CodeActionProviderCapability::Options(
+            lsp_types::CodeActionOptions {
+                resolve_provider: Some(true),
+                ..Default::default()
+            },
+        )),
+        signature_help_provider: Some(lsp_types::SignatureHelpOptions {
+            trigger_characters: Some(vec!["(".into()]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// `GotoDefinition` asks at the caret (or the given char), and a same-file
+/// answer moves the caret and collapses the selection there.
+#[test]
+fn goto_definition_asks_at_the_caret_and_moves_it() {
+    use bevscode::input::commands::{FindReferences, GotoDefinition};
+    use bevy_lsp::{LspDefinitionResponse, LspOutbound};
+    use lsp_types::{Location, Position};
+
+    let mut app = make_editor_lsp_app();
+    let (editor, uri) = lsp_editor(&mut app, all_capabilities(), "fn foo() {}\nfoo();", 13);
+    app.world_mut().trigger(GotoDefinition {
+        entity: editor,
+        char_index: None,
+    });
+    let asked = sent(&app).into_iter().find_map(|p| match p {
+        LspOutbound::GotoDefinition { position, id, .. } => Some((position, id)),
+        _ => None,
+    });
+    let (position, id) = asked.expect("definition requested");
+    assert_eq!(position, Position::new(1, 1));
+
+    app.world_mut().trigger(FindReferences {
+        entity: editor,
+        char_index: Some(3),
+    });
+    assert!(sent(&app).iter().any(|p| matches!(
+        p,
+        LspOutbound::References { position, .. } if *position == Position::new(0, 3)
+    )));
+
+    app.world_mut().trigger(LspDefinitionResponse {
+        entity: editor,
+        id,
+        locations: vec![Location {
+            uri,
+            range: lsp_range(0, 3, 6),
+        }],
+    });
+    app.update();
+    assert_eq!(caret(&app, editor), 3);
+    let selection = app
+        .world()
+        .get::<bevscode::types::SelectionState>(editor)
+        .unwrap();
+    assert_eq!(selection.selections.len(), 1);
+    assert_eq!(selection.selections.cursor_pos().0, 3);
+}
+
+/// `FormatDocument` sends the editor's indentation, after the edits still
+/// waiting out the change debounce, and does nothing read-only.
+#[test]
+fn format_document_follows_pending_edits_and_respects_read_only() {
+    use bevscode::input::commands::FormatDocument;
+    use bevy_lsp::{LspDocument, LspOutbound};
+
+    let mut app = make_editor_lsp_app();
+    let (editor, _) = lsp_editor(&mut app, all_capabilities(), "fn a() {}", 9);
+    app.world_mut()
+        .get_mut::<bevscode::settings::Indentation>(editor)
+        .unwrap()
+        .tab_size = 2;
+    type_text(&mut app, editor, " ");
+    assert!(!app
+        .world()
+        .get::<LspDocument>(editor)
+        .unwrap()
+        .has_pending_changes());
+    app.world_mut().trigger(FormatDocument { entity: editor });
+    assert!(
+        app.world()
+            .get::<LspDocument>(editor)
+            .unwrap()
+            .has_pending_changes(),
+        "the typed edit goes to the document before the request"
+    );
+    let options = sent(&app).into_iter().find_map(|p| match p {
+        LspOutbound::Formatting { options, .. } => Some(options),
+        _ => None,
+    });
+    assert_eq!(options.expect("formatting requested").tab_size, 2);
+
+    app.update();
+    app.world_mut()
+        .get_mut::<bevscode::settings::Misc>(editor)
+        .unwrap()
+        .read_only = true;
+    app.world_mut().trigger(FormatDocument { entity: editor });
+    assert!(!sent(&app)
+        .iter()
+        .any(|p| matches!(p, LspOutbound::Formatting { .. })));
+}
+
+fn quick_fix(
+    title: &str,
+    uri: &Url,
+    edit: Option<lsp_types::TextEdit>,
+) -> bevy_lsp::CodeActionOrCommand {
+    bevy_lsp::CodeActionOrCommand::Action(Box::new(lsp_types::CodeAction {
+        title: title.into(),
+        edit: edit.map(|e| lsp_types::WorkspaceEdit {
+            changes: Some([(uri.clone(), vec![e])].into_iter().collect()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }))
+}
+
+/// Code actions are asked with the diagnostics under the caret; Down then
+/// Enter applies the second one; one without an edit is resolved first.
+#[test]
+fn code_actions_are_asked_with_diagnostics_picked_with_keys_and_resolved() {
+    use bevscode::input::commands::RequestCodeActions;
+    use bevscode::lsp_ui::LspCodeActionsPopup;
+    use bevy_lsp::{
+        LspCodeActionResolveResponse, LspCodeActionsResponse, LspDiagnosticsUpdated, LspOutbound,
+    };
+
+    let mut app = make_editor_lsp_app();
+    let (editor, uri) = lsp_editor(&mut app, all_capabilities(), "let x = 1;", 4);
+    app.world_mut().write_message(LspDiagnosticsUpdated {
+        entity: editor,
+        uri: uri.clone(),
+        version: None,
+        diagnostics: vec![
+            lsp_types::Diagnostic {
+                range: lsp_range(0, 4, 5),
+                message: "under".into(),
+                ..Default::default()
+            },
+            lsp_types::Diagnostic {
+                range: lsp_range(0, 8, 9),
+                message: "elsewhere".into(),
+                ..Default::default()
+            },
+        ],
+    });
+    app.update();
+
+    app.world_mut()
+        .trigger(RequestCodeActions { entity: editor });
+    let (diagnostics, id) = sent(&app)
+        .into_iter()
+        .find_map(|p| match p {
+            LspOutbound::CodeAction {
+                diagnostics, id, ..
+            } => Some((diagnostics, id)),
+            _ => None,
+        })
+        .expect("code actions requested");
+    let messages: Vec<_> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages, ["under"]);
+
+    app.world_mut().trigger(LspCodeActionsResponse {
+        entity: editor,
+        id,
+        actions: vec![
+            quick_fix("first", &uri, Some(edit((0, 3), "const"))),
+            quick_fix("second", &uri, Some(edit((4, 5), "y"))),
+        ],
+    });
+    app.update();
+    send_key(
+        &mut app,
+        editor,
+        KeyCode::ArrowDown,
+        bevy::input::keyboard::Key::ArrowDown,
+    );
+    app.update();
+    assert_eq!(
+        app.world()
+            .get::<LspCodeActionsPopup>(editor)
+            .unwrap()
+            .selected_index,
+        1
+    );
+    assert_eq!(caret(&app, editor), 4, "the popup took the key");
+    send_key(
+        &mut app,
+        editor,
+        KeyCode::Enter,
+        bevy::input::keyboard::Key::Enter,
+    );
+    app.update();
+    app.update();
+    assert_eq!(editor_text(&app, editor), "let y = 1;");
+    assert!(!app
+        .world()
+        .get::<LspCodeActionsPopup>(editor)
+        .unwrap()
+        .is_visible());
+
+    // An action that comes without its edit is resolved, then applied.
+    set_caret(&mut app, editor, 4);
+    app.world_mut()
+        .trigger(RequestCodeActions { entity: editor });
+    let id = sent(&app)
+        .into_iter()
+        .find_map(|p| match p {
+            LspOutbound::CodeAction { id, .. } => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    app.world_mut().trigger(LspCodeActionsResponse {
+        entity: editor,
+        id,
+        actions: vec![quick_fix("lazy", &uri, None)],
+    });
+    app.update();
+    app.world_mut()
+        .trigger(bevscode::input::commands::ApplyCodeAction {
+            entity: editor,
+            index: 0,
+        });
+    let resolve = sent(&app)
+        .into_iter()
+        .find_map(|p| match p {
+            LspOutbound::CodeActionResolve { action, id } => Some((action, id)),
+            _ => None,
+        })
+        .expect("resolve requested");
+    app.world_mut().flush();
+    let mut resolved = resolve.0;
+    resolved.edit = Some(lsp_types::WorkspaceEdit {
+        changes: Some(
+            [(uri.clone(), vec![edit((4, 5), "z")])]
+                .into_iter()
+                .collect(),
+        ),
+        ..Default::default()
+    });
+    app.world_mut().trigger(LspCodeActionResolveResponse {
+        entity: editor,
+        id: resolve.1,
+        action: resolved,
+    });
+    app.update();
+    assert_eq!(editor_text(&app, editor), "let z = 1;");
+}
+
+/// The code actions popup closes when the caret moves away.
+#[test]
+fn code_actions_close_when_the_caret_moves() {
+    use bevscode::input::commands::RequestCodeActions;
+    use bevscode::lsp_ui::LspCodeActionsPopup;
+    use bevy_lsp::{LspCodeActionsResponse, LspOutbound};
+
+    let mut app = make_editor_lsp_app();
+    let (editor, uri) = lsp_editor(&mut app, all_capabilities(), "let x = 1;", 4);
+    app.world_mut()
+        .trigger(RequestCodeActions { entity: editor });
+    let id = sent(&app)
+        .into_iter()
+        .find_map(|p| match p {
+            LspOutbound::CodeAction { id, .. } => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    app.world_mut().trigger(LspCodeActionsResponse {
+        entity: editor,
+        id,
+        actions: vec![quick_fix("fix", &uri, None)],
+    });
+    app.update();
+    assert!(app
+        .world()
+        .get::<LspCodeActionsPopup>(editor)
+        .unwrap()
+        .is_visible());
+    app.world_mut()
+        .get_mut::<bevy_instanced_text_editor::TextEditQueue>(editor)
+        .unwrap()
+        .queue_edit(bevy::text::TextEdit::Right(false));
+    app.update();
+    assert!(!app
+        .world()
+        .get::<LspCodeActionsPopup>(editor)
+        .unwrap()
+        .is_visible());
+}
+
+fn signature(label: &str) -> lsp_types::SignatureInformation {
+    lsp_types::SignatureInformation {
+        label: label.into(),
+        documentation: None,
+        parameters: None,
+        active_parameter: None,
+    }
+}
+
+fn last_signature_id(app: &App) -> Option<bevy_lsp::LspRequestId> {
+    sent(app).into_iter().rev().find_map(|p| match p {
+        bevy_lsp::LspOutbound::SignatureHelp { id, .. } => Some(id),
+        _ => None,
+    })
+}
+
+/// Signature help follows the typing inside the call, and closes when the
+/// caret goes before where it opened, or on Escape.
+#[test]
+fn signature_help_follows_typing_and_closes_outside_the_call() {
+    use bevscode::input::commands::RequestSignatureHelp;
+    use bevscode::lsp_ui::LspSignatureHelpPopup;
+    use bevy_lsp::LspSignatureHelpResponse;
+
+    let mut app = make_editor_lsp_app();
+    let (editor, _) = lsp_editor(&mut app, all_capabilities(), "foo(", 4);
+    app.world_mut().trigger(RequestSignatureHelp {
+        entity: editor,
+        char_index: 4,
+    });
+    let id = last_signature_id(&app).expect("signature help requested");
+    app.world_mut().trigger(LspSignatureHelpResponse {
+        entity: editor,
+        id,
+        signatures: vec![signature("foo(a, b)")],
+        active_signature: None,
+        active_parameter: None,
+    });
+    app.update();
+    let shown = |app: &App| {
+        app.world()
+            .get::<LspSignatureHelpPopup>(editor)
+            .unwrap()
+            .is_visible()
+    };
+    assert!(shown(&app));
+
+    // Typing inside the call asks again (in the frame that applies the
+    // edit) and keeps the popup up meanwhile.
+    type_text(&mut app, editor, "1");
+    assert!(last_signature_id(&app).is_some_and(|again| again > id));
+    assert!(shown(&app));
+
+    // Escape closes it.
+    send_key(
+        &mut app,
+        editor,
+        KeyCode::Escape,
+        bevy::input::keyboard::Key::Escape,
+    );
+    app.update();
+    assert!(!shown(&app));
+
+    // Reopened, moving before the call closes it.
+    app.world_mut().trigger(RequestSignatureHelp {
+        entity: editor,
+        char_index: 5,
+    });
+    let id = last_signature_id(&app).unwrap();
+    app.world_mut().trigger(LspSignatureHelpResponse {
+        entity: editor,
+        id,
+        signatures: vec![signature("foo(a, b)")],
+        active_signature: None,
+        active_parameter: None,
+    });
+    app.update();
+    assert!(shown(&app));
+    set_caret(&mut app, editor, 2);
+    assert!(!shown(&app));
+}
+
+/// A hover asked past the end of a line asks at the line's last char.
+#[test]
+fn hover_past_the_end_of_a_line_asks_at_its_last_char() {
+    use bevscode::input::commands::RequestHover;
+    use bevy_lsp::LspOutbound;
+
+    let mut app = make_editor_lsp_app();
+    let (editor, _) = lsp_editor(&mut app, all_capabilities(), "ab\ncd", 0);
+    app.world_mut()
+        .get_mut::<bevscode::settings::LspConfig>(editor)
+        .unwrap()
+        .hover
+        .delay_ms = 0;
+    record_requests(&mut app);
+    app.world_mut().trigger(RequestHover {
+        entity: editor,
+        char_index: 2,
+    });
+    app.update();
+    app.update();
+    let position = app
+        .world()
+        .resource::<Requested>()
+        .0
+        .iter()
+        .find_map(|p| match p {
+            LspOutbound::Hover { position, .. } => Some(*position),
+            _ => None,
+        })
+        .expect("hover requested");
+    assert_eq!(position, lsp_types::Position::new(0, 1));
+}
+
+/// Popups belong to their editor, not the focused one: an unfocused
+/// editor's signature help still has its popup.
+#[test]
+fn popups_sync_for_every_editor_not_just_the_focused_one() {
+    use bevscode::lsp_ui::components::SignatureHelpPopupData;
+    use bevscode::lsp_ui::LspSignatureHelpPopup;
+
+    let mut app = make_editor_lsp_app();
+    let (first, _) = lsp_editor(&mut app, all_capabilities(), "foo(", 4);
+    let (second, _) = lsp_editor(&mut app, all_capabilities(), "bar(", 4);
+    for editor in [first, second] {
+        app.world_mut()
+            .get_mut::<LspSignatureHelpPopup>(editor)
+            .unwrap()
+            .signatures = vec![signature("f()")];
+    }
+    app.update();
+    let mut owners: Vec<Entity> = app
+        .world_mut()
+        .query::<&SignatureHelpPopupData>()
+        .iter(app.world())
+        .map(|d| d.editor)
+        .collect();
+    owners.sort();
+    let mut expected = vec![first, second];
+    expected.sort();
+    assert_eq!(owners, expected);
+}
+
+/// Review fixes for 14d: a long answer is cut to what the popup shows, a
+/// failed resolve is forgotten, and focusing another editor closes the
+/// popups whose keys no longer reach it.
+#[test]
+fn code_actions_are_capped_resolves_forgotten_and_closed_on_blur() {
+    use bevscode::input::commands::{ApplyCodeAction, RequestCodeActions};
+    use bevscode::lsp_ui::commands::PendingCodeActionResolve;
+    use bevscode::lsp_ui::state::CODE_ACTIONS_MAX;
+    use bevscode::lsp_ui::LspCodeActionsPopup;
+    use bevy_lsp::{LspCodeActionsResponse, LspMethod, LspOutbound, LspRequestFailed};
+
+    let mut app = make_editor_lsp_app();
+    let (editor, uri) = lsp_editor(&mut app, all_capabilities(), "let x = 1;", 4);
+    let ask = |app: &mut App| {
+        app.world_mut()
+            .trigger(RequestCodeActions { entity: editor });
+        sent(app)
+            .into_iter()
+            .find_map(|p| match p {
+                LspOutbound::CodeAction { id, .. } => Some(id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let id = ask(&mut app);
+    app.world_mut().trigger(LspCodeActionsResponse {
+        entity: editor,
+        id,
+        actions: (0..15)
+            .map(|i| quick_fix(&format!("fix {i}"), &uri, None))
+            .collect(),
+    });
+    app.update();
+    let actions = |app: &App| {
+        app.world()
+            .get::<LspCodeActionsPopup>(editor)
+            .unwrap()
+            .actions
+            .len()
+    };
+    assert_eq!(actions(&app), CODE_ACTIONS_MAX);
+
+    // A resolve that fails leaves nothing behind to apply later.
+    app.world_mut().trigger(ApplyCodeAction {
+        entity: editor,
+        index: 0,
+    });
+    app.world_mut().flush();
+    let resolve_id = sent(&app)
+        .into_iter()
+        .find_map(|p| match p {
+            LspOutbound::CodeActionResolve { id, .. } => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    app.world_mut().trigger(LspRequestFailed {
+        entity: editor,
+        id: resolve_id,
+        method: LspMethod::CodeActionResolve,
+        error: rpc_error("no"),
+    });
+    app.world_mut().flush();
+    assert!(app
+        .world()
+        .get::<PendingCodeActionResolve>(editor)
+        .is_none());
+
+    // Focusing another editor closes this one's popup.
+    let id = ask(&mut app);
+    app.world_mut().trigger(LspCodeActionsResponse {
+        entity: editor,
+        id,
+        actions: vec![quick_fix("fix", &uri, None)],
+    });
+    app.update();
+    assert_eq!(actions(&app), 1);
+    let other = spawn_focused_code_editor(&mut app, "other");
+    app.update();
+    assert_ne!(other, editor);
+    assert_eq!(actions(&app), 0);
+}
+
+/// Without a signature help provider nothing is asked, and typing doesn't
+/// keep asking.
+#[test]
+fn signature_help_needs_the_server_capability() {
+    use bevscode::input::commands::RequestSignatureHelp;
+
+    let mut app = make_editor_lsp_app();
+    let (editor, _) = lsp_editor(&mut app, ServerCapabilities::default(), "foo(", 4);
+    app.world_mut().trigger(RequestSignatureHelp {
+        entity: editor,
+        char_index: 4,
+    });
+    assert!(last_signature_id(&app).is_none());
+    type_text(&mut app, editor, "1");
+    assert!(last_signature_id(&app).is_none());
+}

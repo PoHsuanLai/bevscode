@@ -36,8 +36,20 @@ impl Plugin for EditorLspPlugin {
         app.register_type::<crate::settings::LspConfig>()
             .register_type::<crate::settings::Suggest>();
 
-        app.add_observer(on_request_hover)
-            .add_observer(on_request_signature_help);
+        {
+            use crate::lsp_ui::commands::*;
+            app.add_observer(on_request_hover)
+                .add_observer(on_request_signature_help)
+                .add_observer(on_goto_definition)
+                .add_observer(on_find_references)
+                .add_observer(on_format_document)
+                .add_observer(on_request_code_actions)
+                .add_observer(on_apply_code_action)
+                .add_observer(on_lsp_code_action_resolved)
+                .add_observer(on_dismiss_code_actions)
+                .add_observer(on_code_action_resolve_failed);
+            app.add_systems(Update, close_lsp_popups_on_blur);
+        }
 
         app.init_resource::<crate::lsp_ui::components::InlineDecorationsTheme>();
 
@@ -133,7 +145,11 @@ impl Plugin for EditorLspPlugin {
 
         app.add_systems(
             PostUpdate,
-            crate::lsp_ui::completion::log_edits_for_completion
+            (
+                crate::lsp_ui::completion::log_edits_for_completion,
+                crate::lsp_ui::commands::dismiss_code_actions_on_move,
+                crate::lsp_ui::event_listeners::follow_signature_help,
+            )
                 .in_set(crate::input::queue_filter::AfterEditSet),
         );
         app.add_observer(listen_text_edit_events);

@@ -9,8 +9,8 @@ use crate::text_view::InstancedText;
 use crate::types::{CodeEditor, CursorState};
 
 use bevy_lsp::{
-    lsp_position_to_rope_char, LspDefinitionResponse, LspDocument, LspReferencesResponse,
-    LspServerCapabilities, PositionEncoding,
+    LspDefinitionResponse, LspDocument, LspReferencesResponse, LspServerCapabilities,
+    PositionEncoding,
 };
 
 /// Triggered on the editor when go-to-definition lands in another file.
@@ -49,6 +49,7 @@ pub enum LocationType {
 #[query_data(mutable)]
 pub struct DefinitionResponseRow {
     cursor_state: &'static mut CursorState,
+    selection: &'static mut crate::types::SelectionState,
     buffer: &'static InstancedText<RopeBuffer>,
     lsp_document: Option<&'static LspDocument>,
     capabilities: Option<&'static LspServerCapabilities>,
@@ -65,6 +66,7 @@ pub fn on_lsp_definition(
     };
     let DefinitionResponseRowItem {
         mut cursor_state,
+        mut selection,
         buffer,
         lsp_document,
         capabilities,
@@ -92,8 +94,13 @@ pub fn on_lsp_definition(
         .unwrap_or(PositionEncoding::Utf16);
 
     if is_same_file {
-        cursor_state.position.0 =
-            lsp_position_to_rope_char(buffer.rope(), location.range.start, encoding).get();
+        crate::lsp_ui::commands::move_caret_to(
+            buffer,
+            capabilities,
+            location.range.start,
+            &mut cursor_state,
+            &mut selection,
+        );
     } else {
         commands.trigger(NavigateToFile {
             entity: ev.entity,

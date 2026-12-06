@@ -8,10 +8,11 @@ use bevy_lsp::{
 use crate::input::commands::{RequestHover, RequestSignatureHelp};
 use crate::settings::{LspConfig, Suggest};
 use crate::text_view::InstancedText;
-use crate::types::CodeEditor;
+use crate::types::{CodeEditor, CursorState};
 
 use super::super::state::{
-    HoverLifecycle, LspDebounceTimers, LspSignatureHelpPopup, PendingLspRequest, SignatureLifecycle,
+    HoverLifecycle, LspDebounceTimers, LspDidChangeBatcher, LspSignatureHelpPopup,
+    PendingLspRequest, SignatureLifecycle,
 };
 
 type DebounceRequestQuery<'w, 's> = Query<
@@ -33,12 +34,13 @@ type SignatureHelpRequestQuery<'w, 's> = Query<
     (
         Entity,
         &'static InstancedText<RopeBuffer>,
-        Option<&'static LspDocument>,
+        Option<&'static mut LspDocument>,
         &'static LspServerCapabilities,
         &'static mut LspSignatureHelpPopup,
         &'static mut SignatureLifecycle,
         Option<&'static Suggest>,
         Option<&'static LspDocumentOf>,
+        Option<&'static mut LspDidChangeBatcher>,
     ),
     With<CodeEditor>,
 >;
@@ -51,6 +53,8 @@ type DebounceTickQuery<'w, 's> = Query<
         &'static mut LspDebounceTimers,
         &'static mut HoverLifecycle,
         Option<&'static LspDocumentOf>,
+        Ref<'static, InstancedText<RopeBuffer>>,
+        Option<(&'static mut LspDocument, &'static mut LspDidChangeBatcher)>,
     ),
     With<CodeEditor>,
 >;
@@ -62,13 +66,25 @@ pub fn on_request_hover(trigger: On<RequestHover>, mut query: DebounceRequestQue
     else {
         return;
     };
+    // Past the end of a line, hover the line's last char.
+    let rope = buffer.rope();
+    let char_index = ev.char_index.min(rope.len_chars());
+    let line = rope.char_to_line(char_index);
+    let line_start = rope.line_to_char(line);
+    let text = rope.line(line);
+    let mut content = text.len_chars();
+    while content > 0 && matches!(text.char(content - 1), '\n' | '\r') {
+        content -= 1;
+    }
+    let last = content.saturating_sub(1);
+    let clamped = line_start + (char_index - line_start).min(last);
     debounce.arm_hover(
         settings.hover.delay_ms,
         PendingLspRequest {
             uri: lsp_document.uri.clone(),
             position: rope_char_to_lsp_position(
-                buffer.rope(),
-                CharOffset(ev.char_index),
+                rope,
+                CharOffset(clamped),
                 caps.position_encoding(),
             ),
         },
@@ -85,21 +101,30 @@ pub fn on_request_signature_help(
     let Ok((
         entity,
         buffer,
-        Some(lsp_document),
+        Some(mut lsp_document),
         caps,
         mut signature_state,
         mut signature_lifecycle,
         suggest,
         doc_of,
+        batcher,
     )) = query.get_mut(ev.entity)
     else {
         return;
     };
-    if suggest.is_some_and(|s| !s.parameter_hints.enabled) {
+    if !caps.supports_signature_help() || suggest.is_some_and(|s| !s.parameter_hints.enabled) {
         return;
     }
-    signature_state.dismiss();
-    signature_lifecycle.dismiss();
+    // A request while open (typing inside the call) keeps what is shown
+    // until the answer replaces it.
+    if signature_state.anchor.is_none() {
+        signature_lifecycle.dismiss();
+        signature_state.anchor = Some(ev.char_index);
+    }
+    if let Some(mut batcher) = batcher {
+        batcher.flush_before_request(&mut lsp_document, buffer.rope());
+    }
+    signature_state.requested_at = Some(buffer.revision());
     let id = signature_lifecycle.new_request();
     lsp_requests.write(LspRequest::routed(
         entity,
@@ -123,11 +148,19 @@ pub fn tick_lsp_debounce_timers(
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
     let dt = time.delta();
-    for (entity, mut debounce, mut hover_lifecycle, doc_of) in &mut query {
+    for (entity, mut debounce, mut hover_lifecycle, doc_of, buffer, sync) in &mut query {
+        // The armed position is for the text before the edit.
+        if buffer.is_changed() && debounce.hover.is_some() {
+            debounce.hover = None;
+            continue;
+        }
         if let Some(debounced) = debounce.hover.as_mut() {
             debounced.timer.tick(dt);
             if debounced.timer.is_finished() {
                 let req = debounce.hover.take().expect("just ticked").request;
+                if let Some((mut document, mut batcher)) = sync {
+                    batcher.flush_before_request(&mut document, buffer.rope());
+                }
                 let id = hover_lifecycle.new_request();
                 lsp_requests.write(LspRequest::routed(
                     entity,
@@ -139,6 +172,44 @@ pub fn tick_lsp_debounce_timers(
                     },
                 ));
             }
+        }
+    }
+}
+
+type FollowSignatureQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static CursorState,
+        &'static InstancedText<RopeBuffer>,
+        &'static mut LspSignatureHelpPopup,
+        &'static mut SignatureLifecycle,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Keep open signature help in step with the caret: close it when the
+/// caret leaves the line it opened on or goes before where it opened, and
+/// ask again when the text changed since the last request, so the active
+/// parameter follows the typing. One request at a time: typing while one
+/// is in flight asks once more after its answer.
+pub fn follow_signature_help(mut editors: FollowSignatureQuery, mut commands: Commands) {
+    for (entity, cursor, buffer, mut popup, mut lifecycle) in &mut editors {
+        let Some(anchor) = popup.anchor else {
+            continue;
+        };
+        let rope = buffer.rope();
+        let caret = cursor.position.0.min(rope.len_chars());
+        let anchor_line = rope.char_to_line(anchor.min(rope.len_chars()));
+        if caret < anchor || rope.char_to_line(caret) != anchor_line {
+            popup.dismiss();
+            lifecycle.dismiss();
+        } else if popup.requested_at != Some(buffer.revision()) && !lifecycle.in_flight() {
+            commands.trigger(RequestSignatureHelp {
+                entity,
+                char_index: caret,
+            });
         }
     }
 }

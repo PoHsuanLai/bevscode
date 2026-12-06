@@ -59,8 +59,6 @@ pub struct LspHoverPopup {
     pub display: Option<HoverContentView>,
     /// Character index in the document where the pointer currently rests.
     pub trigger_char_index: CharOffset,
-    /// Debounce timer for the trigger path (pointer-stopped-on-cell).
-    pub timer: Option<Timer>,
     /// Last viewport-local pointer position seen by the hover-move observer.
     pub last_pointer_pos: Option<Vec2>,
 }
@@ -81,7 +79,6 @@ impl LspHoverPopup {
     /// Clear popup-local state. Call `HoverLifecycle::dismiss` alongside this.
     pub fn dismiss(&mut self) {
         self.display = None;
-        self.timer = None;
     }
 }
 
@@ -91,6 +88,12 @@ pub struct LspSignatureHelpPopup {
     pub signatures: Vec<SignatureInformation>,
     pub active_signature: usize,
     pub active_parameter: usize,
+    /// Where signature help was first requested, while it is open. It
+    /// closes when the caret leaves that line or goes before it.
+    pub anchor: Option<usize>,
+    /// The text revision the latest request was made at; a later revision
+    /// is asked again once no request is in flight.
+    pub requested_at: Option<bevy_instanced_text_editor::TextRevision>,
 }
 
 impl LspSignatureHelpPopup {
@@ -107,8 +110,14 @@ impl LspSignatureHelpPopup {
         self.signatures.clear();
         self.active_signature = 0;
         self.active_parameter = 0;
+        self.anchor = None;
+        self.requested_at = None;
     }
 }
+
+/// The most code actions the popup lists; a longer answer is cut to this,
+/// so the keys never select an action that isn't shown.
+pub const CODE_ACTIONS_MAX: usize = 10;
 
 /// Per-editor code actions popup state. Non-empty `actions` means visible.
 #[derive(Component, Default, Debug)]
@@ -116,6 +125,9 @@ pub struct LspCodeActionsPopup {
     pub actions: Vec<bevy_lsp::CodeActionOrCommand>,
     pub selected_index: usize,
     pub range: Option<Range>,
+    /// The caret when the actions were requested; the popup closes when
+    /// the caret leaves it.
+    pub anchor: Option<usize>,
 }
 
 impl LspCodeActionsPopup {
@@ -128,6 +140,7 @@ impl LspCodeActionsPopup {
         self.actions.clear();
         self.selected_index = 0;
         self.range = None;
+        self.anchor = None;
     }
 }
 
@@ -303,6 +316,18 @@ impl LspDidChangeBatcher {
                 }
             }
             DidChangeBatch::FullDocument { .. } => document.push_full_sync(text()),
+        }
+    }
+
+    /// Hand any changes still waiting out the debounce to `document`, so a
+    /// request sent now follows them. Does nothing when clean.
+    pub fn flush_before_request(
+        &mut self,
+        document: &mut bevy_lsp::LspDocument,
+        rope: &ropey::Rope,
+    ) {
+        if !self.is_clean() {
+            self.flush_into(document, || rope.to_string());
         }
     }
 

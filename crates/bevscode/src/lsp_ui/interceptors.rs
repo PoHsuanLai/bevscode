@@ -1,4 +1,5 @@
-//! Keys an open completion menu takes from the editor.
+//! Keys an open completion menu or code actions popup takes from the
+//! editor.
 //!
 //! The queue filter (`crate::input::queue_filter`) offers each key; when
 //! the menu takes it, the filter drops the command the editor queued for
@@ -8,7 +9,8 @@
 use bevy::prelude::*;
 
 use crate::completion::{CompletionKind, CompletionMenu};
-use crate::input::commands::ApplyCompletion;
+use crate::input::commands::{ApplyCodeAction, ApplyCompletion, DismissCodeActions};
+use crate::lsp_ui::state::LspCodeActionsPopup;
 use crate::settings::{AcceptSuggestionOnEnter, LspConfig, Suggest, TabCompletion};
 
 /// A key an open menu may take from the editor.
@@ -113,6 +115,34 @@ pub fn completion_popup_intercept(
             }
             return false;
         }
+    }
+    true
+}
+
+/// Offer `key` to `editor`'s code actions popup. Returns `true` when the
+/// popup took it: `Up` / `Down` move the selection, wrapping; `Enter` and
+/// `Tab` apply the selected action through [`ApplyCodeAction`]; `Escape`
+/// closes the popup. Typed chars go on to the editor, whose caret move
+/// closes it.
+pub fn code_actions_popup_intercept(
+    editor: Entity,
+    key: PopupKey,
+    popup: &mut Mut<'_, LspCodeActionsPopup>,
+    commands: &mut Commands,
+) -> bool {
+    let len = popup.actions.len();
+    if len == 0 {
+        return false;
+    }
+    match key {
+        PopupKey::Up => popup.selected_index = (popup.selected_index + len - 1) % len,
+        PopupKey::Down => popup.selected_index = (popup.selected_index + 1) % len,
+        PopupKey::Enter | PopupKey::Tab => commands.trigger(ApplyCodeAction {
+            entity: editor,
+            index: popup.selected_index,
+        }),
+        PopupKey::Escape => commands.trigger(DismissCodeActions { entity: editor }),
+        PopupKey::Char(_) => return false,
     }
     true
 }

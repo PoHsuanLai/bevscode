@@ -29,6 +29,12 @@ impl PopupLifecycleData {
         id
     }
 
+    /// Whether the latest request is still waiting for its answer.
+    pub fn in_flight(&self) -> bool {
+        self.latest_request
+            .is_some_and(|latest| self.last_accepted.is_none_or(|accepted| accepted < latest))
+    }
+
     /// Invalidate any pending pre-dismiss requests, clear the popup-entity ref
     /// and hot zone, and cancel any pending dismiss timer.
     pub fn dismiss(&mut self) {

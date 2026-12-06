@@ -66,6 +66,11 @@ type FilterLspQuery<'w, 's> = Query<
         Option<&'static crate::lsp_ui::state::LspRenamePopup>,
         &'static crate::settings::LspConfig,
         Option<&'static crate::settings::Suggest>,
+        Option<&'static mut crate::lsp_ui::state::LspCodeActionsPopup>,
+        Option<(
+            &'static mut crate::lsp_ui::state::LspSignatureHelpPopup,
+            &'static mut crate::lsp_ui::state::SignatureLifecycle,
+        )>,
     ),
     With<CodeEditor>,
 >;
@@ -85,8 +90,10 @@ type FilterQueues<'w, 's> = Query<
 /// Filter the focused editor's queued commands:
 /// - a visible rename popup owns the keyboard: drop everything, including
 ///   the key that closed it;
+/// - a shown code actions popup takes Up, Down, Enter, Tab and Escape;
 /// - a shown completion menu takes Up, Down, Enter, Tab and Escape, and a
 ///   typed commit character accepts its selected entry;
+/// - shown signature help closes on Escape;
 /// - an open go-to-line closes on Escape, which then does nothing else;
 /// - Escape leaves tab focus mode;
 /// - Ctrl+Alt+Up/Down (Cmd+Alt on macOS) add cursors in the conventional
@@ -138,25 +145,42 @@ pub(crate) fn filter_focused_queue(
         return;
     }
 
-    // Offers `key` to a visible completion popup; `true` if it took it.
+    // Offers `key` to the visible popups, the code actions list first, then
+    // the completion menu, then (Escape only) signature help; `true` if one
+    // took it.
     #[cfg(feature = "lsp")]
     let mut popup_takes = |key: crate::lsp_ui::interceptors::PopupKey| {
-        let Some((Some(menu), _, lsp_settings, suggest)) = lsp.as_mut() else {
+        use crate::lsp_ui::interceptors::*;
+        let Some((menu, _, lsp_settings, suggest, actions, signature)) = lsp.as_mut() else {
             return false;
         };
-        let config =
-            crate::lsp_ui::interceptors::CompletionPopupConfig::new(lsp_settings, *suggest);
-        crate::lsp_ui::interceptors::completion_popup_intercept(
-            focused,
-            key,
-            menu,
-            &config,
-            &mut commands,
-        )
+        if let Some(actions) = actions {
+            if code_actions_popup_intercept(focused, key, actions, &mut commands) {
+                return true;
+            }
+        }
+        if let Some(menu) = menu {
+            let config = CompletionPopupConfig::new(lsp_settings, *suggest);
+            if completion_popup_intercept(focused, key, menu, &config, &mut commands) {
+                return true;
+            }
+        }
+        match signature {
+            // Escape also cancels signature help still waiting for its
+            // first answer, but only a shown popup takes the key.
+            Some((popup, lifecycle))
+                if key == PopupKey::Escape && (popup.is_visible() || popup.anchor.is_some()) =>
+            {
+                let shown = popup.is_visible();
+                popup.dismiss();
+                lifecycle.dismiss();
+                shown
+            }
+            _ => false,
+        }
     };
 
-    // Escape goes to the first thing open: the completion popup, then
-    // go-to-line. Either way the editor's `CollapseSelection` is dropped.
+    // Escape goes to the first thing open: a popup, then go-to-line. Either way the editor's `CollapseSelection` is dropped.
     let mut drop_collapse = false;
     if escaped {
         if misc.tab_focus_mode {

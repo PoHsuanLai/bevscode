@@ -1,5 +1,4 @@
 use crate::text_view::CellPx;
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
 use bevy_instanced_text_editor::RopeBuffer;
@@ -13,7 +12,7 @@ use super::super::components::HoverPopupData;
 use super::super::state::LspHoverPopup;
 use super::super::systems::DiagnosticMarker;
 use super::{
-    buffer_position, despawn_popups_except, despawn_popups_for_editor, has_popup_for_editor,
+    buffer_position, despawn_orphan_popups, despawn_popups_for_editor, has_popup_for_editor,
     upsert_popup,
 };
 
@@ -35,34 +34,44 @@ type HoverSyncQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-/// Sync hover state + covering diagnostics to semantic popup data.
+type HoverRow<'a> = (
+    Entity,
+    Ref<'a, LspHoverPopup>,
+    Ref<'a, InstancedText<RopeBuffer>>,
+    Ref<'a, TextFont>,
+    Ref<'a, MonoCellWidth>,
+    Ref<'a, LspServerCapabilities>,
+    Option<&'a LspDocument>,
+);
+
+/// Sync each editor's hover state + covering diagnostics to its popup data.
 pub fn sync_hover_popup(
     mut commands: Commands,
     query: HoverSyncQuery,
     existing: Query<(Entity, &HoverPopupData)>,
     diagnostics: Query<Ref<DiagnosticMarker>>,
     mut removed_diagnostics: RemovedComponents<DiagnosticMarker>,
-    input_focus: Res<InputFocus>,
 ) {
-    let focused = input_focus.get();
-    despawn_popups_except(&mut commands, &existing, focused);
-
-    let Some(focused) = focused else {
-        return;
-    };
-    let Ok((editor, hover_state, buffer, font, mono, caps, doc)) = query.get(focused) else {
-        return;
-    };
-
-    let Some(display) = &hover_state.display else {
-        let _ = removed_diagnostics.read().count();
-        despawn_popups_for_editor(&mut commands, &existing, editor);
-        return;
-    };
-
+    despawn_orphan_popups(&mut commands, &existing, |editor| query.contains(editor));
     let diags_changed =
-        removed_diagnostics.read().next().is_some() || diagnostics.iter().any(|d| d.is_changed());
-    let already_exists = has_popup_for_editor(&existing, editor);
+        removed_diagnostics.read().count() > 0 || diagnostics.iter().any(|d| d.is_changed());
+    for row in &query {
+        sync_editor_hover(&mut commands, row, &existing, &diagnostics, diags_changed);
+    }
+}
+
+fn sync_editor_hover(
+    commands: &mut Commands,
+    (editor, hover_state, buffer, font, mono, caps, doc): HoverRow,
+    existing: &Query<(Entity, &HoverPopupData)>,
+    diagnostics: &Query<Ref<DiagnosticMarker>>,
+    diags_changed: bool,
+) {
+    let Some(display) = &hover_state.display else {
+        despawn_popups_for_editor(commands, existing, editor);
+        return;
+    };
+    let already_exists = has_popup_for_editor(existing, editor);
 
     if already_exists
         && !hover_state.is_changed()
@@ -83,11 +92,11 @@ pub fn sync_hover_popup(
         caps.position_encoding(),
     );
 
-    let diagnostic_md = collect_diagnostics_md(&diagnostics, editor, doc, trigger_lsp_pos);
+    let diagnostic_md = collect_diagnostics_md(diagnostics, editor, doc, trigger_lsp_pos);
 
     let content = match (diagnostic_md.is_empty(), display.content.is_empty()) {
         (true, true) => {
-            despawn_popups_for_editor(&mut commands, &existing, editor);
+            despawn_popups_for_editor(commands, existing, editor);
             return;
         }
         (true, false) => display.content.clone(),
@@ -121,7 +130,7 @@ pub fn sync_hover_popup(
         height: box_height,
     };
 
-    upsert_popup(&mut commands, &existing, popup_data, "HoverPopup");
+    upsert_popup(commands, existing, popup_data, "HoverPopup");
 }
 
 fn collect_diagnostics_md(

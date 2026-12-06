@@ -48,15 +48,14 @@ pub(super) fn despawn_all(commands: &mut Commands, entities: impl IntoIterator<I
     }
 }
 
-/// Despawn all popup entities of type `T` not belonging to `keep_editor`
-/// (or belonging to `editor` when `despawn_for_editor` is used).
-pub(super) fn despawn_popups_except<T: PopupData>(
+/// Despawn the popups of type `T` whose editor `is_editor` no longer knows.
+pub(super) fn despawn_orphan_popups<T: PopupData>(
     commands: &mut Commands,
     existing: &Query<(Entity, &T)>,
-    keep_editor: Option<Entity>,
+    is_editor: impl Fn(Entity) -> bool,
 ) {
     for (entity, data) in existing.iter() {
-        if keep_editor != Some(data.editor()) {
+        if !is_editor(data.editor()) {
             commands
                 .entity(entity)
                 .queue_silenced(bevy::ecs::system::entity_command::despawn());

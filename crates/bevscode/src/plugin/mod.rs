@@ -159,7 +159,6 @@ impl Plugin for CodeEditorPlugin {
             app.add_observer(crate::input::on_ctrl_click_goto_definition);
             app.add_observer(crate::input::on_pointer_move_for_hover);
             app.add_observer(crate::input::on_pointer_out_for_hover);
-            app.add_systems(Update, crate::input::tick_lsp_hover_timer.in_set(InputSet));
         }
 
         register_handler_systems(app);

@@ -21,6 +21,8 @@ pub struct DiagnosticMarker {
     pub message: String,
     /// Text range in the server's negotiated encoding.
     pub range: Range,
+    /// The diagnostic as the server sent it, for code action requests.
+    pub diagnostic: Diagnostic,
 }
 
 /// Replace [`DiagnosticMarker`] entities for the owning editor whenever the server
@@ -89,6 +91,7 @@ pub fn handle_lsp_diagnostics(
                 severity: diagnostic.severity.unwrap_or(DiagnosticSeverity::HINT),
                 message: diagnostic.message.clone(),
                 range: diagnostic.range,
+                diagnostic: diagnostic.clone(),
             });
         }
     }

@@ -65,22 +65,7 @@ type ClickPastEolQuery<'w, 's> = Query<
 >;
 
 #[cfg(feature = "lsp")]
-type HoverTimerStateQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        Option<&'static bevy_lsp::LspDocument>,
-        Option<&'static bevy_lsp::LspServerCapabilities>,
-        &'static mut crate::lsp_ui::state::LspHoverPopup,
-        &'static mut crate::lsp_ui::state::HoverLifecycle,
-        Option<&'static bevy_lsp::LspDocumentOf>,
-    ),
-    With<CodeEditor>,
->;
-
-#[cfg(feature = "lsp")]
-use bevy_lsp::{CharOffset, LspOutbound, LspRequest, LspRequestId};
+use bevy_lsp::CharOffset;
 
 /// Convert a Bevy picking [`HitData`] position to viewport-local pixel
 /// coordinates. The UI picking backend reports `hit.position` as a
@@ -269,27 +254,14 @@ pub fn on_alt_click(
     }
 }
 
-#[cfg(feature = "lsp")]
-type CtrlClickLspQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Option<&'static bevy_lsp::LspDocument>,
-        Option<&'static bevy_lsp::LspDocumentOf>,
-        Option<&'static bevy_lsp::LspServerCapabilities>,
-    ),
-    With<CodeEditor>,
->;
-
-/// Ctrl+click observer: trigger an LSP `goto-definition` at the clicked
-/// character. Editor crate only; under `feature = "lsp"`.
+/// Ctrl+click observer: trigger [`GotoDefinition`](crate::input::commands::GotoDefinition)
+/// at the clicked character. Editor crate only; under `feature = "lsp"`.
 #[cfg(feature = "lsp")]
 pub fn on_ctrl_click_goto_definition(
     trigger: On<PointerPress>,
     editor_query: CtrlClickQuery,
-    lsp_query: CtrlClickLspQuery,
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
-    mut lsp_requests: MessageWriter<LspRequest>,
+    mut commands: Commands,
 ) {
     let no_keys = ButtonInput::<KeyCode>::default();
     let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
@@ -304,12 +276,6 @@ pub fn on_ctrl_click_goto_definition(
         return;
     };
     let buffer = view.buffer;
-    let Ok((lsp_document, document_of, capabilities)) = lsp_query.get(entity) else {
-        return;
-    };
-    let Some(doc) = lsp_document else {
-        return;
-    };
     let Some(local_pos) = hit_to_local_px(&trigger.event().hit, view.computed) else {
         return;
     };
@@ -326,29 +292,15 @@ pub fn on_ctrl_click_goto_definition(
         return;
     }
 
-    let encoding = capabilities
-        .map(bevy_lsp::LspServerCapabilities::position_encoding)
-        .unwrap_or(bevy_lsp::PositionEncoding::Utf16);
-    let lsp_position =
-        bevy_lsp::rope_char_to_lsp_position(buffer.rope(), CharOffset(char_pos), encoding);
-    lsp_requests.write(LspRequest::routed(
+    commands.trigger(crate::input::commands::GotoDefinition {
         entity,
-        document_of,
-        LspOutbound::GotoDefinition {
-            uri: doc.uri.clone(),
-            position: lsp_position,
-            id: LspRequestId::next(),
-        },
-    ));
+        char_index: Some(char_pos),
+    });
 }
 
-/// LSP hover-trigger observer: arms a delay timer when the pointer moves to
-/// a new character, then fires a `Hover` request when the timer elapses.
-/// Editor crate only; under `feature = "lsp"`.
-///
-/// The timer-tick lives in a separate system (`tick_lsp_hover_timer`) since
-/// observers don't see `Time`. The observer writes the new char position +
-/// resets the timer; the system advances it.
+/// LSP hover-trigger observer: when the pointer moves to a new character,
+/// hide the popup and trigger [`RequestHover`](crate::input::commands::RequestHover)
+/// there, the same command a "show hover" key uses.
 #[cfg(feature = "lsp")]
 pub fn on_pointer_move_for_hover(
     trigger: On<PointerMove>,
@@ -361,6 +313,7 @@ pub fn on_pointer_move_for_hover(
         ),
         With<CodeEditor>,
     >,
+    mut commands: Commands,
 ) {
     let entity = trigger.event().entity;
     let Ok((view, hover_settings)) = editor_query.get(entity) else {
@@ -433,11 +386,11 @@ pub fn on_pointer_move_for_hover(
     let char_offset = CharOffset(char_pos);
     if hover_state.trigger_char_index != char_offset {
         hover_state.trigger_char_index = char_offset;
-        hover_state.timer = Some(Timer::new(
-            std::time::Duration::from_millis(hover_settings.hover.delay_ms),
-            TimerMode::Once,
-        ));
         hover_state.hide();
+        commands.trigger(crate::input::commands::RequestHover {
+            entity,
+            char_index: char_pos,
+        });
     }
 }
 
@@ -451,72 +404,28 @@ pub fn on_pointer_move_for_hover(
 #[cfg(feature = "lsp")]
 pub fn on_pointer_out_for_hover(
     trigger: On<bevy::picking::events::PointerOut>,
-    mut hover_query: Query<&mut crate::lsp_ui::state::HoverLifecycle, With<CodeEditor>>,
+    mut hover_query: Query<
+        (
+            &mut crate::lsp_ui::state::HoverLifecycle,
+            Option<&mut crate::lsp_ui::state::LspDebounceTimers>,
+        ),
+        With<CodeEditor>,
+    >,
     hover_settings_query: Query<&crate::settings::LspConfig, With<CodeEditor>>,
 ) {
     let entity = trigger.event().entity;
-    let Ok(mut hover_lifecycle) = hover_query.get_mut(entity) else {
+    let Ok((mut hover_lifecycle, debounce)) = hover_query.get_mut(entity) else {
         return;
     };
+    // A hover still waiting out its delay is for a char the pointer left.
+    if let Some(mut debounce) = debounce {
+        debounce.hover = None;
+    }
     let ms = hover_settings_query
         .get(entity)
         .map(|cfg| cfg.hover.hiding_delay_ms)
         .unwrap_or(300);
     hover_lifecycle.arm_dismiss(ms);
-}
-
-/// Tick the per-editor LSP hover delay timer. When the timer elapses on an
-/// armed entity (one with `trigger_char_index` set by the move observer),
-/// fire a `Hover` request to the LSP server.
-///
-/// Editor crate only; under `feature = "lsp"`.
-#[cfg(feature = "lsp")]
-pub fn tick_lsp_hover_timer(
-    editor_query: Query<&InstancedText<RopeBuffer>, With<CodeEditor>>,
-    mut state_query: HoverTimerStateQuery,
-    time: Res<Time>,
-    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
-) {
-    for (entity, lsp_document, capabilities, mut hover_state, mut hover_lifecycle, document_of) in
-        state_query.iter_mut()
-    {
-        let Ok(buffer) = editor_query.get(entity) else {
-            continue;
-        };
-        let Some(timer) = hover_state.timer.as_mut() else {
-            continue;
-        };
-        timer.tick(time.delta());
-        if !timer.just_finished() {
-            continue;
-        }
-        // One-shot: clear so the next trigger re-arms.
-        hover_state.timer = None;
-        let Some(doc) = lsp_document else { continue };
-
-        // Clamp to last char of line (exclude newline).
-        let current_char_pos = hover_state.trigger_char_index.get().min(buffer.len_chars());
-        let line_index = buffer.char_to_line(current_char_pos);
-        let line_start = buffer.line_to_char(line_index);
-        let line_len = buffer.line(line_index).len_chars();
-        let clamped = line_start + (current_char_pos - line_start).min(line_len.saturating_sub(1));
-        let encoding = capabilities
-            .map(bevy_lsp::LspServerCapabilities::position_encoding)
-            .unwrap_or(bevy_lsp::PositionEncoding::Utf16);
-        let lsp_position =
-            bevy_lsp::rope_char_to_lsp_position(buffer.rope(), CharOffset(clamped), encoding);
-
-        let id = hover_lifecycle.new_request();
-        lsp_requests.write(LspRequest::routed(
-            entity,
-            document_of,
-            LspOutbound::Hover {
-                uri: doc.uri.clone(),
-                position: lsp_position,
-                id,
-            },
-        ));
-    }
 }
 
 /// Track the buffer line currently under the pointer and whether the pointer
