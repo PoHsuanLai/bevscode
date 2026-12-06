@@ -16,6 +16,7 @@
 
 pub mod decorations;
 pub mod plugin;
+pub mod rows;
 pub mod styling;
 
 #[cfg(test)]
@@ -26,3 +27,4 @@ pub use decorations::{
     LineDecorations, SpanStyle, SpanUnderline, SyntaxLineStyles, VirtualText,
 };
 pub use plugin::{DisplayMapPlugin, LayoutSyncSet};
+pub use rows::{compose_row_decorations, set_row_layer, RowDecorations, RowLayer, RowPlacement};

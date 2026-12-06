@@ -6,7 +6,6 @@ pub mod fold;
 pub mod goto_line;
 pub mod gutter;
 pub mod marker;
-pub mod overlays;
 pub mod styling;
 
 pub use bevy_instanced_text_editor::{
@@ -23,5 +22,4 @@ pub use fold::*;
 pub use goto_line::*;
 pub use gutter::*;
 pub use marker::*;
-pub use overlays::*;
 pub use styling::*;

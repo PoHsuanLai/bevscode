@@ -41,8 +41,10 @@ pub struct EditorDecorationColors {
     pub separator: Option<Color>,
     /// Indent guides, and rulers without their own colour.
     pub indent_guide: Option<Color>,
-    /// Background of a matched bracket pair.
+    /// The matched bracket pair's box and underline.
     pub bracket_match: Option<Color>,
+    /// The band behind the caret's line (`CursorLine::render_line_highlight`).
+    pub line_highlight: Option<Color>,
     /// Band across the visible line of a folded region.
     pub fold_background: Option<Color>,
     /// Whitespace markers.
@@ -60,6 +62,7 @@ pub struct DecorationPalette {
     pub separator: Color,
     pub indent_guide: Color,
     pub bracket_match: Color,
+    pub line_highlight: Color,
     pub fold_background: Color,
     pub whitespace: Color,
     pub link: Color,
@@ -93,6 +96,7 @@ impl EditorDecorationColors {
                 .indent_guide
                 .unwrap_or_else(|| mix(background, foreground, 0.15)),
             bracket_match: self.bracket_match.unwrap_or_else(|| tint(0.2)),
+            line_highlight: self.line_highlight.unwrap_or_else(|| tint(0.05)),
             fold_background: self.fold_background.unwrap_or_else(|| tint(0.08)),
             whitespace: self.whitespace.unwrap_or_else(|| tint(0.25)),
             link: self.link.unwrap_or(DEFAULT_LINK),

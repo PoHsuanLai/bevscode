@@ -588,6 +588,25 @@ wrapping, folding, scaling and virtual text like the text does.
 - `DiagnosticTokens::squiggle_alpha` and `squiggle_thickness` are removed
   (the text view draws the squiggle).
 
+### Row decorations
+
+The rectangles drawn behind and over the text are layers of one component,
+the way span decorations are.
+
+- `RowDecorations` (required by `CodeEditor`) holds `RowRect`s by
+  `RowPlacement` (`Under` the text or `Over` it) and `RowLayer`
+  (`CurrentLine`, `IndentGuides`, `Rulers`, `FoldBand`, `Selection`,
+  `DocumentHighlights`, `Carets`, `BracketBox`, `Whitespace`, `Custom(n)`;
+  later layers draw on top). Write a layer with `set_row_layer` from a
+  system in `RenderingSet`; `compose_row_decorations` fills
+  `TextUnderlays` and `TextOverlays` from it.
+- **Current line:** the band behind the caret's line is drawn
+  (`CursorLine::render_line_highlight` `Line` or `All`; it was never drawn
+  before), coloured by the new `EditorDecorationColors::line_highlight`
+  (default: the text colour at 5%). One band per row, however many carets
+  share it.
+- The selection producer no longer marks its layer changed on every run.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -662,3 +681,10 @@ wrapping, folding, scaling and virtual text like the text does.
   text instead of editing `LineStyles`. Code that read tree-sitter's runs
   from `LineStyles` and needs them without decorations reads
   `SyntaxLineStyles`.
+- `SelectionRects`, `IndentGuideRects`, `RulerRects`, `FoldHighlightRects`,
+  `CaretRects`, `CursorLineRects`, `BracketMatchRects`, `WhitespaceRects`
+  and `DocumentHighlightRects` → `RowDecorations::rects(placement, layer)`
+  to read, `set_row_layer` to write. `GlyphMarginRects` and
+  `LineDecorationRects` were always empty and are removed.
+- `EditorDecorationColors` has a new field, `line_highlight`; struct
+  literals need `..default()`.

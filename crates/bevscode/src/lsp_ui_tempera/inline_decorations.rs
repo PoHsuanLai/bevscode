@@ -5,7 +5,6 @@ use bevy_instanced_text::{
     CornerRadii, DisplayLayout, MonoCellWidth, RowRect, RowVertical, SourceByte,
 };
 
-use crate::plugin::DocumentHighlightRects;
 use crate::text_view::CellPx;
 
 use crate::lsp_ui::components::DocumentHighlightData;
@@ -19,14 +18,14 @@ type HighlightEditors<'w, 's> = Query<
         Entity,
         &'static MonoCellWidth,
         &'static DisplayLayout,
-        &'static mut DocumentHighlightRects,
+        &'static mut crate::display_map::RowDecorations,
         Option<&'static InlineDecorationsTheme>,
     ),
     With<CodeEditor>,
 >;
 
 /// Collect a [`RowRect`] for every [`DocumentHighlightData`] into its owning
-/// editor's [`DocumentHighlightRects`], drawn under the text.
+/// editor's `DocumentHighlights` row layer, drawn under the text.
 pub fn render_document_highlights(
     highlights: Query<&DocumentHighlightData>,
     mut editors: HighlightEditors,
@@ -84,8 +83,11 @@ pub fn render_document_highlights(
                 corners: CornerRadii::ZERO,
             });
         }
-        if rects.0 != next {
-            rects.0 = next;
-        }
+        crate::display_map::set_row_layer(
+            &mut rects,
+            crate::display_map::RowPlacement::Under,
+            crate::display_map::RowLayer::DocumentHighlights,
+            next,
+        );
     }
 }

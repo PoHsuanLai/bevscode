@@ -24,20 +24,17 @@ mod markers;
 #[cfg(feature = "lsp")]
 mod lsp;
 
-pub use self::bars::{
-    DecorationKind, GutterDecorationBar, GutterDecorations, LineDecoration, LineDecorationRects,
-};
+pub use self::bars::{DecorationKind, GutterDecorationBar, GutterDecorations, LineDecoration};
 pub use self::chevrons::GutterFoldChevron;
-pub use self::click::{GlyphMarginClicked, GlyphMarginRects};
+pub use self::click::GlyphMarginClicked;
 pub use self::icons::IconAtlas;
 pub use self::markers::{GlyphKind, GlyphMarker, GlyphMarkers, GutterIcon};
 
 pub use self::click::on_glyph_margin_press;
 pub use self::common::buffer_line_at_y;
 
-pub(crate) use self::bars::{sync_gutter_decoration_bars, update_line_decoration_overlays};
+pub(crate) use self::bars::sync_gutter_decoration_bars;
 pub(crate) use self::chevrons::{drive_chevron_rotation, sync_fold_chevron_icons};
-pub(crate) use self::click::update_glyph_margin_overlays;
 pub(crate) use self::icons::setup_icon_atlas;
 pub(crate) use self::markers::sync_gutter_icons;
 

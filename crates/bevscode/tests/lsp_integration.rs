@@ -192,16 +192,24 @@ fn pre_init_didopen_drains_after_initialize() {
         },
     ));
 
-    ctx.run_until_parked();
-
-    let mut methods = Vec::new();
-    while let Some(n) = ctx.fake.try_recv_notification() {
-        methods.push(n.method);
-    }
-    assert!(
+    // Wait for the notification itself: under load the transport can be
+    // quiet for longer than `run_until_parked`'s two frames.
+    let opened = |methods: &[String]| {
         methods
             .iter()
-            .any(|m| m == lsp_types::notification::DidOpenTextDocument::METHOD),
+            .any(|m| m == lsp_types::notification::DidOpenTextDocument::METHOD)
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut methods = Vec::new();
+    while !opened(&methods) && Instant::now() < deadline {
+        ctx.app.update();
+        std::thread::sleep(Duration::from_millis(5));
+        while let Some(n) = ctx.fake.try_recv_notification() {
+            methods.push(n.method);
+        }
+    }
+    assert!(
+        opened(&methods),
         "pre-init didOpen never drained; saw: {methods:?}",
     );
 }

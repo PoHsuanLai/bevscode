@@ -11,7 +11,6 @@
 use crate::types::{CodeEditor, GutterContainer};
 use crate::ui_kit::GutterTokens;
 use bevy::prelude::*;
-use bevy_instanced_text::RowRect;
 
 use super::common::{diff_place, group_pools_by_editor, RowGeometry};
 
@@ -51,23 +50,6 @@ pub struct GutterDecorations(pub Vec<LineDecoration>);
 pub struct GutterDecorationBar {
     pub editor: Entity,
     pub line: usize,
-}
-
-/// Stub Component preserved for the merge-overlay pipeline; no
-/// longer populated (bars render as child Nodes now). Removable
-/// once every merge-overlay consumer stops listing it.
-#[derive(Component, Default, Clone, Reflect)]
-#[reflect(Component, Default)]
-pub struct LineDecorationRects(pub Vec<RowRect>);
-
-pub(crate) fn update_line_decoration_overlays(
-    mut q: Query<&mut LineDecorationRects, With<CodeEditor>>,
-) {
-    for mut rects in q.iter_mut() {
-        if !rects.0.is_empty() {
-            rects.0.clear();
-        }
-    }
 }
 
 pub(crate) fn sync_gutter_decoration_bars(

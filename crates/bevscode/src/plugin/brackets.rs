@@ -33,7 +33,7 @@ type BracketHighlightQuery<'w, 's> = Query<
         Option<&'static DisplayLayout>,
         crate::settings::EditorColors,
         &'static BracketConfig,
-        &'static mut BracketMatchRects,
+        &'static mut crate::display_map::RowDecorations,
     ),
     With<CodeEditor>,
 >;
@@ -186,9 +186,12 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
     {
         let theme = theme.palette();
         let (Some(bracket_match), Some(layout)) = (&bracket_state.current_match, layout) else {
-            if !bracket_rects.0.is_empty() {
-                bracket_rects.0.clear();
-            }
+            crate::display_map::set_row_layer(
+                &mut bracket_rects,
+                crate::display_map::RowPlacement::Over,
+                crate::display_map::RowLayer::BracketBox,
+                Vec::new(),
+            );
             continue;
         };
 
@@ -196,9 +199,12 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             brackets.style,
             BracketHighlightStyle::Box | BracketHighlightStyle::Both
         ) {
-            if !bracket_rects.0.is_empty() {
-                bracket_rects.0.clear();
-            }
+            crate::display_map::set_row_layer(
+                &mut bracket_rects,
+                crate::display_map::RowPlacement::Over,
+                crate::display_map::RowLayer::BracketBox,
+                Vec::new(),
+            );
             continue;
         }
         let char_width = layout.char_width;
@@ -281,9 +287,12 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             });
         }
 
-        if bracket_rects.0 != new_rects {
-            bracket_rects.0 = new_rects;
-        }
+        crate::display_map::set_row_layer(
+            &mut bracket_rects,
+            crate::display_map::RowPlacement::Over,
+            crate::display_map::RowLayer::BracketBox,
+            new_rects,
+        );
     }
 }
 

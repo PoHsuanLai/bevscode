@@ -1,33 +1,15 @@
 //! Glyph-margin click handling. Pointer presses inside the glyph
 //! margin trigger [`GlyphMarginClicked`] with the resolved buffer line
 //! so hosts can wire breakpoints / step markers / etc.
-//!
-//! Also holds [`GlyphMarginRects`], a leftover Component that the
-//! merge-overlay pipeline still references but that no longer carries
-//! any rects (icons render as child Nodes now).
 
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
-use bevy_instanced_text::{DisplayLayout, RowRect};
+use bevy_instanced_text::DisplayLayout;
 
 use crate::settings::GutterConfig;
 use crate::types::CodeEditor;
-
-/// Stub Component preserved for the merge-overlay pipeline; no
-/// longer populated (icons render as child Nodes now).
-#[derive(Component, Default, Clone, Reflect)]
-#[reflect(Component, Default)]
-pub struct GlyphMarginRects(pub Vec<RowRect>);
-
-pub(crate) fn update_glyph_margin_overlays(mut q: Query<&mut GlyphMarginRects, With<CodeEditor>>) {
-    for mut rects in q.iter_mut() {
-        if !rects.0.is_empty() {
-            rects.0.clear();
-        }
-    }
-}
 
 /// Triggered on the editor when the user presses inside its glyph-margin
 /// column.
