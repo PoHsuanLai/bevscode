@@ -42,10 +42,14 @@ pub fn splice_inlays_into_line_styles(
     mut commands: Commands,
     editors: SpliceInlaysEditorsQuery,
     hints: Query<&InlayHintData>,
+    mut theme_removed: RemovedComponents<InlineDecorationsTheme>,
 ) {
+    let theme_removed: bevy::platform::collections::HashSet<Entity> =
+        theme_removed.read().collect();
     let default_theme = InlineDecorationsTheme::default();
     for (editor_entity, buffer, line_styles, caps, hint_state, theme) in editors.iter() {
-        let theme_changed = theme.as_ref().is_some_and(Ref::is_changed);
+        let theme_changed =
+            theme.as_ref().is_some_and(Ref::is_changed) || theme_removed.contains(&editor_entity);
         let theme = theme.as_deref().unwrap_or(&default_theme);
         // Only run when something that could affect the splice changed:
         // hint state arrived, or LineStyles got a fresh write whose

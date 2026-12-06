@@ -82,12 +82,12 @@ type FoldStateChangedQuery<'w, 's> = Query<
 /// fingerprint of its folded set, and each region's fold flag by start line.
 #[derive(Component, Default, Debug, Reflect)]
 #[reflect(Component, Default, Debug)]
-pub struct FoldTransitions {
+pub(crate) struct FoldTransitions {
     fingerprint: Option<u64>,
     known: HashMap<usize, bool>,
 }
 
-pub fn emit_fold_state_changed(mut q: FoldStateChangedQuery, mut commands: Commands) {
+pub(crate) fn emit_fold_state_changed(mut q: FoldStateChangedQuery, mut commands: Commands) {
     for (entity, state, mut transitions) in &mut q {
         // Cheap fingerprint: XOR-fold of folded regions' start_line. Stable
         // under reordering (XOR is commutative) but flips bit-precisely when

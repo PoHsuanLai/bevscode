@@ -156,12 +156,14 @@ type SyntaxTreeChangedQuery<'w, 's> = Query<
 /// The lines of an editor whose styles are stale, and the edits since
 /// `produce_line_styles` last restyled it (filled from
 /// [`OnEdit`](bevy_instanced_text_editor::OnEdit) and syntax-tree changes).
-/// `rows: None` means restyle the whole window.
+/// `None`: nothing is stale.
 #[derive(Component, Default, Debug)]
 pub(crate) struct StaleLineStyles(Option<StaleLines>);
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct StaleLines {
+    /// The stale buffer rows, inclusive; `None` restyles the whole window
+    /// (and `edits` is then empty: a full restyle doesn't shift keys).
     rows: Option<(u32, u32)>,
     edits: Vec<bevy_instanced_text_editor::ByteEdit>,
 }
@@ -602,5 +604,63 @@ mod shift_tests {
         let mut map = original.clone();
         shift_by_line(&mut map, &delta(1, 1, 1));
         assert_eq!(map, original);
+    }
+}
+
+#[cfg(test)]
+mod stale_line_styles_tests {
+    use super::*;
+    use bevy_instanced_text_editor::{ByteEdit, EditPoint};
+
+    fn edit(row: u32) -> ByteEdit {
+        let at = EditPoint {
+            row,
+            column_byte: 0,
+        };
+        ByteEdit {
+            start_byte: 0,
+            old_end_byte: 0,
+            new_end_byte: 1,
+            start_position: at,
+            old_end_position: at,
+            new_end_position: at,
+            start_char: 0,
+            old_end_char: 0,
+            new_end_char: 1,
+            removed: String::new(),
+            inserted: "x".into(),
+        }
+    }
+
+    #[test]
+    fn marks_widen_the_rows_and_keep_the_edits() {
+        let mut stale = StaleLineStyles::default();
+        stale.mark(Some((5, 6)), Some(edit(5)));
+        stale.mark(Some((2, 3)), Some(edit(2)));
+        stale.mark(Some((4, 9)), None);
+        assert_eq!(
+            stale.0,
+            Some(StaleLines {
+                rows: Some((2, 9)),
+                edits: vec![edit(5), edit(2)],
+            })
+        );
+    }
+
+    #[test]
+    fn a_whole_window_mark_drops_the_edits_and_stays_whole() {
+        let mut stale = StaleLineStyles::default();
+        stale.mark(Some((1, 1)), Some(edit(1)));
+        stale.mark(None, None);
+        assert_eq!(stale.0, Some(StaleLines::default()));
+        stale.mark(Some((3, 3)), Some(edit(3)));
+        assert_eq!(stale.0, Some(StaleLines::default()));
+    }
+
+    #[test]
+    fn the_first_mark_can_be_whole_window() {
+        let mut stale = StaleLineStyles::default();
+        stale.mark(None, None);
+        assert_eq!(stale.0, Some(StaleLines::default()));
     }
 }

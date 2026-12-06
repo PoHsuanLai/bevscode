@@ -53,6 +53,11 @@ pub(crate) struct LinkScanInputs {
     theme: Ref<'static, EditorTheme>,
     misc: Ref<'static, Misc>,
     hovered: Ref<'static, HoveredLink>,
+    cell: Option<Ref<'static, bevy_instanced_text::MonoCellWidth>>,
+    font: Option<Ref<'static, bevy::text::TextFont>>,
+    line_height: Option<Ref<'static, bevy::text::LineHeight>>,
+    wrap: Option<Ref<'static, TextWrap>>,
+    folds: Option<Ref<'static, crate::types::FoldState>>,
 }
 
 impl LinkScanInputsItem<'_, '_> {
@@ -65,6 +70,11 @@ impl LinkScanInputsItem<'_, '_> {
             || self.theme.is_changed()
             || self.misc.is_changed()
             || self.hovered.is_changed()
+            || self.cell.as_ref().is_some_and(Ref::is_changed)
+            || self.font.as_ref().is_some_and(Ref::is_changed)
+            || self.line_height.as_ref().is_some_and(Ref::is_changed)
+            || self.wrap.as_ref().is_some_and(Ref::is_changed)
+            || self.folds.as_ref().is_some_and(Ref::is_changed)
     }
 }
 

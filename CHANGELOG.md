@@ -481,8 +481,9 @@ editor they came from.
 
 ### Migration
 
-- `InlineDecorationsTheme` is a component, not a resource: insert it on the
-  editors it styles.
+- `InlineDecorationsTheme` is a component, not a resource: insert it on each
+  editor it styles (there is no global theme any more; an editor without one
+  uses the default colours).
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`
   (`position.0` for the index).
 - `SelectionState`: `has_multiple_cursors` → `has_multiple_selections`,
