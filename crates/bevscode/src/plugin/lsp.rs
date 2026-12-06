@@ -40,10 +40,6 @@ impl EditorLspPlugin {
 
 impl Plugin for EditorLspPlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<bevy_lsp::LspPlugin>() {
-            app.add_plugins(bevy_lsp::LspPlugin);
-        }
-
         app.register_type::<crate::types::events::CompletionApplied>()
             .register_type::<crate::types::events::CompletionDismissed>()
             .register_type::<crate::types::events::CompletionRequested>()
@@ -148,6 +144,14 @@ impl Plugin for EditorLspPlugin {
         app.add_systems(
             PostUpdate,
             advance_tabstop_session.in_set(crate::input::queue_filter::QueueFilterSet),
+        );
+    }
+
+    fn finish(&self, app: &mut App) {
+        crate::plugin::require_plugin::<bevy_lsp::LspPlugin>(
+            app,
+            "EditorLspPlugin",
+            "`bevy_lsp::LspPlugin`",
         );
     }
 }

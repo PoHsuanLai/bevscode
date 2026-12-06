@@ -30,22 +30,6 @@ pub struct LspUiTemperaPlugin;
 
 impl Plugin for LspUiTemperaPlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<crate::ui_kit::BevscodePalettePlugin>() {
-            app.add_plugins(crate::ui_kit::BevscodePalettePlugin);
-        }
-
-        if !app.is_plugin_added::<bevy_markdown::BevyMarkdownPlugin>() {
-            app.add_plugins(bevy_markdown::BevyMarkdownPlugin);
-        }
-        if !app
-            .world()
-            .contains_resource::<bevy_markdown::MarkdownHighlighter>()
-        {
-            app.insert_resource(bevy_markdown::MarkdownHighlighter(std::sync::Arc::new(
-                bevy_markdown::tree_sitter::TreeSitterHighlighter::with_default_colors(),
-            )));
-        }
-
         use crate::lsp_ui::components::*;
         app.add_observer(reparent_on_add::<CompletionPopupData>);
         app.add_observer(reparent_on_add::<HoverPopupData>);
@@ -92,6 +76,34 @@ impl Plugin for LspUiTemperaPlugin {
             )
                 .before(LspUiViewSet),
         );
+    }
+
+    fn finish(&self, app: &mut App) {
+        crate::plugin::require_plugin::<crate::ui_kit::BevscodePalettePlugin>(
+            app,
+            "LspUiTemperaPlugin",
+            "`bevscode::ui_kit::BevscodePalettePlugin` (in `CodeEditorPlugins`)",
+        );
+        crate::plugin::require_plugin::<tempera::TemperaCorePlugin>(
+            app,
+            "LspUiTemperaPlugin",
+            "`bevscode::deps::tempera::TemperaPlugins`",
+        );
+        crate::plugin::require_plugin::<bevy_markdown::BevyMarkdownPlugin>(
+            app,
+            "LspUiTemperaPlugin",
+            "`bevy_markdown::BevyMarkdownPlugin`",
+        );
+        // Code blocks in hover docs are highlighted unless the app chose a
+        // highlighter of its own.
+        if !app
+            .world()
+            .contains_resource::<bevy_markdown::MarkdownHighlighter>()
+        {
+            app.insert_resource(bevy_markdown::MarkdownHighlighter(std::sync::Arc::new(
+                bevy_markdown::tree_sitter::TreeSitterHighlighter::with_default_colors(),
+            )));
+        }
     }
 }
 

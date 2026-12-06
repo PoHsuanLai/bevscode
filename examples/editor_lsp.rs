@@ -34,6 +34,15 @@ fn main() {
             }),
     );
 
+    // bevscode adds no other crate's plugins: these are what it needs.
+    app.add_plugins(bevy_instanced_text::InstancedTextPlugins);
+    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
+    app.add_plugins(bevy_tree_sitter::TreeSitterPlugin);
+    app.add_plugins((
+        bevscode::deps::tempera::TemperaPlugins,
+        bevscode::deps::bevy_resvg::plugin::SvgPlugin,
+    ));
+    app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
     app.add_plugins(CodeEditorPlugins);
 
     app.add_systems(Startup, (setup_camera, spawn_editor))

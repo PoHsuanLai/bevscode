@@ -23,6 +23,14 @@ fn main() {
                     ..default()
                 }),
         )
+        // bevscode adds no other crate's plugins: these are what it needs.
+        .add_plugins(bevy_instanced_text::InstancedTextPlugins)
+        .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
+        .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+        .add_plugins((
+            bevscode::deps::tempera::TemperaPlugins,
+            bevscode::deps::bevy_resvg::plugin::SvgPlugin,
+        ))
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, (setup_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor_with_treesitter)

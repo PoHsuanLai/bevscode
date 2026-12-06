@@ -404,18 +404,20 @@ impl Plugin for SyntaxPlugin {
             init_editor_syntax.in_set(crate::plugin::ApplyStateSet),
         );
 
-        {
-            if !app.is_plugin_added::<bevy_tree_sitter::TreeSitterPlugin>() {
-                app.add_plugins(bevy_tree_sitter::TreeSitterPlugin);
-            }
+        app.add_systems(
+            Update,
+            (react_language_changed, sync_editor_parse_source)
+                .chain()
+                .in_set(crate::plugin::ApplyStateSet)
+                .before(bevy_tree_sitter::ParseSet),
+        );
+    }
 
-            app.add_systems(
-                Update,
-                (react_language_changed, sync_editor_parse_source)
-                    .chain()
-                    .in_set(crate::plugin::ApplyStateSet)
-                    .before(bevy_tree_sitter::ParseSet),
-            );
-        }
+    fn finish(&self, app: &mut App) {
+        crate::plugin::require_plugin::<bevy_tree_sitter::TreeSitterPlugin>(
+            app,
+            "SyntaxPlugin",
+            "`bevy_tree_sitter::TreeSitterPlugin`",
+        );
     }
 }

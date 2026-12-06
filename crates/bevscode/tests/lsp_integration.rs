@@ -295,9 +295,17 @@ fn make_editor_lsp_app() -> App {
         bevy::text::TextPlugin,
         bevy_instanced_text::GlyphAtlasPlugin,
     ));
-    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(bevscode::plugin::CodeEditorPlugin);
     app.add_plugins(bevscode::plugin::EditorLspPlugin);
+    // What bevscode needs and leaves to the app, added after its plugins.
+    app.add_plugins((
+        bevy::input_focus::InputDispatchPlugin,
+        bevy_instanced_text::InstancedTextPlugin,
+        bevy_instanced_text_editor::InstancedTextEditPlugin,
+        LspPlugin,
+    ));
+    app.finish();
+    app.cleanup();
     app.world_mut()
         .spawn((bevy::window::Window::default(), bevy::window::PrimaryWindow));
     app

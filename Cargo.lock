@@ -4489,6 +4489,7 @@ dependencies = [
  "bevy_instanced_text",
  "bevy_instanced_text_editor",
  "bevy_lsp",
+ "bevy_markdown",
  "bevy_tree_sitter",
  "lsp-types",
 ]
@@ -9102,7 +9103,10 @@ version = "0.0.0"
 dependencies = [
  "bevscode",
  "bevy",
+ "bevy_instanced_text",
+ "bevy_instanced_text_editor",
  "bevy_lsp",
+ "bevy_markdown",
  "bevy_tree_sitter",
  "console_error_panic_hook",
  "lsp-types",

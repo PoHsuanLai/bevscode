@@ -113,6 +113,49 @@ Behaviour changes:
 - Typing `}` on a blank line removes one indent unit (one tab with tab
   indentation; it used to need `tab_width` tabs and remove that many).
 
+### Plugin assembly is the app's job
+
+bevscode no longer adds any other crate's plugins. Adding `CodeEditorPlugins`
+together with a plugin it used to add itself (or `TerminalPlugin`'s text
+stack) no longer panics, and the order of the adds no longer matters. Each
+plugin checks its prerequisites in `finish()` and panics with the plugin to add
+if one is missing.
+
+The app now adds:
+
+```rust
+App::new()
+    .add_plugins(DefaultPlugins)
+    .add_plugins(bevy_instanced_text::InstancedTextPlugins)
+    .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
+    .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
+    .add_plugins((
+        bevscode::deps::tempera::TemperaPlugins,
+        bevscode::deps::bevy_resvg::plugin::SvgPlugin,
+    ))
+    // `lsp` feature:
+    .add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin))
+    .add_plugins(CodeEditorPlugins)
+```
+
+- `CodeEditorPlugins` no longer contains `GlyphAtlasPlugin`,
+  `InstancedTextRenderPlugin`, `InstancedTextPlugin` or
+  `InstancedTextEditPlugin`.
+- `CodeEditorPlugin` no longer adds `InputFocusPlugin` / `InputDispatchPlugin`
+  (both are in `DefaultPlugins`), and no longer registers the `LspRequest`
+  message itself: with the `lsp` feature it needs `bevy_lsp::LspPlugin`.
+- `SyntaxPlugin` no longer adds `TreeSitterPlugin`; `EditorLspPlugin` no longer
+  adds `LspPlugin`; `LspUiTemperaPlugin` no longer adds `BevyMarkdownPlugin`;
+  `BevscodePalettePlugin` no longer adds tempera's `ThemePlugin`;
+  `EditorUiPlugin` no longer adds `SvgPlugin` (needed when `ImagePlugin` is
+  present).
+- `EditorTemperaPlugin` is removed: add `TemperaPlugins` yourself.
+- `bevscode::deps` re-exports `tempera` and `bevy_resvg`, so the app adds the
+  versions bevscode was built against.
+- A headless app or test that drives `app.update()` without `app.run()` should
+  call `app.finish(); app.cleanup();` first, as `run` does: the gutter icon
+  systems are registered there, once it is known whether `ImagePlugin` is in.
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`

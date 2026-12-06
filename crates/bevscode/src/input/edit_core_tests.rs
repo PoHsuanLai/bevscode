@@ -29,11 +29,13 @@ fn make_app() -> App {
     app.add_message::<bevy::window::WindowEvent>();
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
+    crate::test_support::add_editor_prerequisites(&mut app);
     app.init_resource::<EditLog>();
     app.add_observer(log_edits);
     // Focused input is only dispatched when a primary window exists.
     app.world_mut()
         .spawn((bevy::window::Window::default(), bevy::window::PrimaryWindow));
+    crate::test_support::finish(&mut app);
     app
 }
 
