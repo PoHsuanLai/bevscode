@@ -17,9 +17,6 @@ pub use bevy_instanced_text_editor::{
 
 pub use crate::text_view::CellPx;
 
-/// Key-repeat state specialized to the editor's [`crate::input::EditorAction`].
-pub type KeyRepeatState = crate::input::key_repeat::KeyRepeatState<crate::input::EditorAction>;
-
 pub use brackets::*;
 pub use events::*;
 pub use fold::*;

@@ -14,6 +14,12 @@ use bevy_camera::visibility::RenderLayers;
 
 const DIVIDER_PX: u32 = 1;
 
+#[path = "support/editor_keymap.rs"]
+mod editor_keymap;
+#[cfg(feature = "lsp")]
+#[path = "support/editor_lsp_keymap.rs"]
+mod editor_lsp_keymap;
+
 fn main() {
     App::new()
         .add_plugins(
@@ -41,6 +47,7 @@ fn main() {
             bevscode::deps::bevy_resvg::plugin::SvgPlugin,
         ))
         .add_plugins(lsp_prerequisites)
+        .add_observer(editor_keymap::editor_keymap)
         .add_plugins(CodeEditorPlugins)
         .add_plugins(TerminalPlugin)
         .add_plugins(bevsterm::TerminalPtyPlugin)
@@ -217,5 +224,6 @@ fn setup(mut commands: Commands) {
 /// these too.
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]
-    _app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
+    _app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin))
+        .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 }

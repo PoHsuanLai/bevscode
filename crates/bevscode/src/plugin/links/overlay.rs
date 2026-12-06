@@ -43,8 +43,10 @@ pub(crate) struct LinkOverlayRow {
 
 pub(crate) fn update_link_overlays(
     mut editor_query: Query<LinkOverlayRow, With<CodeEditor>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
 ) {
+    let no_keys = ButtonInput::<KeyCode>::default();
+    let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
     let ctrl_held = keyboard.pressed(KeyCode::ControlLeft)
         || keyboard.pressed(KeyCode::ControlRight)
         || keyboard.pressed(KeyCode::SuperLeft)

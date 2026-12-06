@@ -1,123 +1,62 @@
-//! Code-folding handlers — ToggleFold, Fold, Unfold, FoldAll, UnfoldAll,
+//! Code-folding command observers — ToggleFold, Fold, Unfold, FoldAll, UnfoldAll,
 //! plus the change-detection system that fans `is_folded` transitions
 //! onto the message bus as `FoldStateChanged`.
 
 use bevy_instanced_text_editor::RopeBuffer;
 use std::collections::HashMap;
 
-use crate::input::action_events::*;
+use crate::input::commands::{Fold, FoldAll, ToggleFold, Unfold, UnfoldAll};
 use crate::types::events::FoldStateChanged;
 use crate::types::*;
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 
-pub fn handle_toggle_fold(
-    mut events: MessageReader<ToggleFoldRequested>,
-    input_focus: Res<InputFocus>,
-    mut q: Query<
-        (
-            &CursorState,
-            &crate::text_view::InstancedText<RopeBuffer>,
-            &mut FoldState,
-        ),
-        With<CodeEditor>,
-    >,
-) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
+type FoldAtCaretQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static CursorState,
+        &'static crate::text_view::InstancedText<RopeBuffer>,
+        &'static mut FoldState,
+    ),
+    With<CodeEditor>,
+>;
+
+fn at_caret(entity: Entity, q: &mut FoldAtCaretQuery, f: impl FnOnce(&mut FoldState, usize)) {
     let Ok((cursor, buffer, mut fold_state)) = q.get_mut(entity) else {
         return;
     };
     let line = buffer.char_to_line(cursor.position.0);
-    fold_state.toggle_fold_at_line(line);
+    f(&mut fold_state, line);
 }
 
-pub fn handle_fold(
-    mut events: MessageReader<FoldRequested>,
-    input_focus: Res<InputFocus>,
-    mut q: Query<
-        (
-            &CursorState,
-            &crate::text_view::InstancedText<RopeBuffer>,
-            &mut FoldState,
-        ),
-        With<CodeEditor>,
-    >,
-) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok((cursor, buffer, mut fold_state)) = q.get_mut(entity) else {
-        return;
-    };
-    let line = buffer.char_to_line(cursor.position.0);
-    fold_state.fold_at_line(line);
+pub fn on_toggle_fold(trigger: On<ToggleFold>, mut q: FoldAtCaretQuery) {
+    at_caret(trigger.event().entity, &mut q, |f, line| {
+        f.toggle_fold_at_line(line);
+    });
 }
 
-pub fn handle_unfold(
-    mut events: MessageReader<UnfoldRequested>,
-    input_focus: Res<InputFocus>,
-    mut q: Query<
-        (
-            &CursorState,
-            &crate::text_view::InstancedText<RopeBuffer>,
-            &mut FoldState,
-        ),
-        With<CodeEditor>,
-    >,
-) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok((cursor, buffer, mut fold_state)) = q.get_mut(entity) else {
-        return;
-    };
-    let line = buffer.char_to_line(cursor.position.0);
-    fold_state.unfold_at_line(line);
+pub fn on_fold(trigger: On<Fold>, mut q: FoldAtCaretQuery) {
+    at_caret(trigger.event().entity, &mut q, |f, line| {
+        f.fold_at_line(line);
+    });
 }
 
-pub fn handle_fold_all(
-    mut events: MessageReader<FoldAllRequested>,
-    input_focus: Res<InputFocus>,
-    mut q: Query<&mut FoldState, With<CodeEditor>>,
-) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok(mut fold_state) = q.get_mut(entity) else {
-        return;
-    };
-    fold_state.fold_all();
+pub fn on_unfold(trigger: On<Unfold>, mut q: FoldAtCaretQuery) {
+    at_caret(trigger.event().entity, &mut q, |f, line| {
+        f.unfold_at_line(line);
+    });
 }
 
-pub fn handle_unfold_all(
-    mut events: MessageReader<UnfoldAllRequested>,
-    input_focus: Res<InputFocus>,
-    mut q: Query<&mut FoldState, With<CodeEditor>>,
-) {
-    if events.read().next().is_none() {
-        return;
+pub fn on_fold_all(trigger: On<FoldAll>, mut q: Query<&mut FoldState, With<CodeEditor>>) {
+    if let Ok(mut fold_state) = q.get_mut(trigger.event().entity) {
+        fold_state.fold_all();
     }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok(mut fold_state) = q.get_mut(entity) else {
-        return;
-    };
-    fold_state.unfold_all();
+}
+
+pub fn on_unfold_all(trigger: On<UnfoldAll>, mut q: Query<&mut FoldState, With<CodeEditor>>) {
+    if let Ok(mut fold_state) = q.get_mut(trigger.event().entity) {
+        fold_state.unfold_all();
+    }
 }
 
 /// Watches `Changed<FoldState>` and emits one `FoldStateChanged` per

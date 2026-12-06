@@ -9,6 +9,13 @@ fn main() {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[path = "../../support/editor_keymap.rs"]
+mod editor_keymap;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../support/editor_lsp_keymap.rs"]
+mod editor_lsp_keymap;
+
+#[cfg(target_arch = "wasm32")]
 fn main() {
     use bevscode::lsp_ui::attach_lsp;
     use bevscode::prelude::*;
@@ -46,6 +53,8 @@ fn main() {
         ))
         .add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin))
         .add_plugins(CodeEditorPlugins)
+        .add_observer(editor_keymap::editor_keymap)
+        .add_observer(editor_lsp_keymap::editor_lsp_keymap)
         .add_systems(Startup, (setup_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor)
         .run();

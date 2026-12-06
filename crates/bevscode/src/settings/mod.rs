@@ -61,8 +61,6 @@ pub use ui::*;
 pub use views::*;
 pub use wrapping::*;
 
-pub use crate::input::key_repeat::KeyRepeatSettings;
-
 #[cfg(feature = "lsp")]
 pub use lsp::*;
 #[cfg(feature = "lsp")]

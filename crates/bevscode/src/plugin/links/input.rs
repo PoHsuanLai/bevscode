@@ -87,8 +87,10 @@ pub struct LinkHitView {
 pub fn on_ctrl_click_open_url(
     trigger: On<PointerPress>,
     editor_query: Query<LinkHitView, With<CodeEditor>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
 ) {
+    let no_keys = ButtonInput::<KeyCode>::default();
+    let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
     if trigger.event().button != PointerButton::Primary {
         return;
     }

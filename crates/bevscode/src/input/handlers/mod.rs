@@ -1,4 +1,4 @@
-//! Per-action handler systems for IDE-specific actions (multi-cursor,
+//! Observers for the editor commands in [`super::commands`] (multi-cursor,
 //! folding, goto-line, LSP requests).
 
 pub mod folding;
@@ -10,17 +10,27 @@ pub mod multi_cursor;
 #[cfg(feature = "lsp")]
 pub mod lsp_followup;
 
-/// Helper: resolve the focused editor entity. Returns `None` when the
-/// editor isn't focused or when the focused entity isn't a `CodeEditor`.
-///
-/// All handler systems early-return on `None`; they never act on a
-/// non-focused editor.
-#[macro_export]
-macro_rules! editor_focused_entity {
-    ($input_focus:expr) => {
-        match $input_focus.get() {
-            Some(e) => e,
-            None => return,
-        }
-    };
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+/// Whether a modal part of the editor (the LSP rename field) owns the
+/// keyboard, so commands that open UI or move carets wait.
+#[derive(SystemParam)]
+pub struct ModalGuard<'w, 's> {
+    #[cfg(feature = "lsp")]
+    rename: Query<'w, 's, &'static crate::lsp_ui::state::LspRenamePopup>,
+    #[cfg(not(feature = "lsp"))]
+    _marker: std::marker::PhantomData<(&'w (), &'s ())>,
+}
+
+impl ModalGuard<'_, '_> {
+    pub fn blocks(&self, _editor: Entity) -> bool {
+        #[cfg(feature = "lsp")]
+        return self
+            .rename
+            .get(_editor)
+            .is_ok_and(|rename| rename.is_visible());
+        #[cfg(not(feature = "lsp"))]
+        false
+    }
 }

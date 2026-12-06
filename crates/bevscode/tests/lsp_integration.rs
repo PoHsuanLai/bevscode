@@ -472,7 +472,7 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
     );
 
     app.world_mut()
-        .write_message(bevscode::input::action_events::RequestCompletionRequested);
+        .trigger(bevscode::input::commands::RequestCompletion { entity: editor });
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         app.update();
@@ -493,7 +493,7 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
     );
 
     app.world_mut()
-        .write_message(bevscode::input::action_events::RenameSymbolRequested);
+        .trigger(bevscode::input::commands::RenameSymbol { entity: editor });
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         app.update();

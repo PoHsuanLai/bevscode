@@ -89,26 +89,37 @@ State is plain ECS — query it from any system:
 use bevy_instanced_text_editor::RopeBuffer;
 
 fn status_bar(
-    editors: Query<(&TextBuffer<RopeBuffer>, &CursorState), With<CodeEditor>>,
+    editors: Query<(&InstancedText<RopeBuffer>, &CursorState), With<CodeEditor>>,
 ) {
     for (buffer, cursor) in &editors { /* … */ }
 }
 ```
 
-To handle a built-in editor action (save, open, completion request, …), add a handler system with `EditorAppExt`:
+The editor maps only the keys it can't work without: typing, motion, copy/paste, undo/redo, Tab/Shift+Tab, PageUp/PageDown and Escape. Bind everything else in your app by triggering a command on the editor, or by queueing a `CodeEdit`:
 
 ```rust
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input_focus::FocusedInput;
 use bevscode::prelude::*;
 
 App::new()
     .add_plugins(CodeEditorPlugins)
-    .add_editor_action_handler(my_save_handler)
+    .add_observer(keymap)
     .run();
 
-fn my_save_handler(mut events: MessageReader<SaveRequested>) {
-    for ev in events.read() { /* … */ }
+fn keymap(
+    input: On<FocusedInput<KeyboardInput>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut commands: Commands,
+) {
+    let (entity, key) = (input.event().focused_entity, &input.event().input);
+    if key.state.is_pressed() && keys.pressed(KeyCode::ControlLeft) && key.key_code == KeyCode::KeyG {
+        commands.trigger(ToggleGotoLine { entity });
+    }
 }
 ```
+
+Save and open are your app's: read the buffer (`InstancedText<RopeBuffer>`) when your own shortcut fires. `examples/support/editor_keymap.rs` is a fuller keymap.
 
 ## License
 

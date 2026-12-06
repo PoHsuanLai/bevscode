@@ -16,6 +16,12 @@
 use bevscode::prelude::*;
 use bevy::prelude::*;
 
+#[path = "support/editor_keymap.rs"]
+mod editor_keymap;
+#[cfg(feature = "lsp")]
+#[path = "support/editor_lsp_keymap.rs"]
+mod editor_lsp_keymap;
+
 fn main() {
     App::new()
         .add_plugins(
@@ -43,6 +49,7 @@ fn main() {
             bevscode::deps::bevy_resvg::plugin::SvgPlugin,
         ))
         .add_plugins(lsp_prerequisites)
+        .add_observer(editor_keymap::editor_keymap)
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, (setup_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor)
@@ -149,5 +156,6 @@ if __name__ == "__main__":
 /// these too.
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]
-    _app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
+    _app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin))
+        .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 }

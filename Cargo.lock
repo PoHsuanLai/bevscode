@@ -962,7 +962,6 @@ dependencies = [
  "bevy_tree_sitter",
  "bytemuck",
  "fuzzy-matcher",
- "leafwing-input-manager",
  "lsp-types",
  "ropey",
  "serde",
