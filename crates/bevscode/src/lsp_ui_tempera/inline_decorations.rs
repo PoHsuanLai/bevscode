@@ -12,22 +12,28 @@ use crate::lsp_ui::components::DocumentHighlightData;
 pub use crate::lsp_ui::components::InlineDecorationsTheme;
 use crate::types::CodeEditor;
 
+type HighlightEditors<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static MonoCellWidth,
+        &'static DisplayLayout,
+        &'static mut DocumentHighlightRects,
+        Option<&'static InlineDecorationsTheme>,
+    ),
+    With<CodeEditor>,
+>;
+
 /// Collect a [`RowRect`] for every [`DocumentHighlightData`] into its owning
 /// editor's [`DocumentHighlightRects`], drawn under the text.
 pub fn render_document_highlights(
     highlights: Query<&DocumentHighlightData>,
-    mut editors: Query<
-        (
-            Entity,
-            &MonoCellWidth,
-            &DisplayLayout,
-            &mut DocumentHighlightRects,
-        ),
-        With<CodeEditor>,
-    >,
-    theme: Res<InlineDecorationsTheme>,
+    mut editors: HighlightEditors,
 ) {
-    for (editor_entity, mono, layout, mut rects) in &mut editors {
+    let default_theme = InlineDecorationsTheme::default();
+    for (editor_entity, mono, layout, mut rects, theme) in &mut editors {
+        let theme = theme.unwrap_or(&default_theme);
         let mut next = Vec::new();
 
         for highlight in highlights.iter() {

@@ -65,21 +65,30 @@ pub fn on_unfold_all(trigger: On<UnfoldAll>, mut q: Query<&mut FoldState, With<C
 /// without per-region diffing hosts would see a flood of false positives on
 /// every keystroke.
 ///
-/// Uses a per-entity fingerprint over the folded-line set as a fast-path:
+/// Uses a per-editor fingerprint over the folded-line set ([`FoldTransitions`])
+/// as a fast-path:
 /// async reparse completions rebuild `regions` but preserve `is_folded`, so
 /// the fingerprint stays stable and we skip the per-region diff entirely.
 /// Without this fast path, sqlite3.c's thousands of regions cost ~8 ms per
 /// reparse just to discover nothing flipped.
-type FoldStateChangedQuery<'w, 's> =
-    Query<'w, 's, (Entity, &'static FoldState), (With<CodeEditor>, Changed<FoldState>)>;
+type FoldStateChangedQuery<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static FoldState, &'static mut FoldTransitions),
+    (With<CodeEditor>, Changed<FoldState>),
+>;
 
-pub fn emit_fold_state_changed(
-    q: FoldStateChangedQuery,
-    mut commands: Commands,
-    mut last_known: Local<HashMap<(Entity, usize), bool>>,
-    mut last_fingerprint: Local<HashMap<Entity, u64>>,
-) {
-    for (entity, state) in q.iter() {
+/// What [`emit_fold_state_changed`] last saw of an editor's folds: the
+/// fingerprint of its folded set, and each region's fold flag by start line.
+#[derive(Component, Default, Debug, Reflect)]
+#[reflect(Component, Default, Debug)]
+pub struct FoldTransitions {
+    fingerprint: Option<u64>,
+    known: HashMap<usize, bool>,
+}
+
+pub fn emit_fold_state_changed(mut q: FoldStateChangedQuery, mut commands: Commands) {
+    for (entity, state, mut transitions) in &mut q {
         // Cheap fingerprint: XOR-fold of folded regions' start_line. Stable
         // under reordering (XOR is commutative) but flips bit-precisely when
         // any region's is_folded flag toggles.
@@ -92,18 +101,17 @@ pub fn emit_fold_state_changed(
             }
         }
         let fp = fp ^ folded_count.wrapping_mul(0xBF58476D1CE4E5B9);
-        if last_fingerprint.get(&entity).copied() == Some(fp) {
+        if transitions.fingerprint == Some(fp) {
             continue;
         }
-        last_fingerprint.insert(entity, fp);
+        transitions.fingerprint = Some(fp);
 
         // Fingerprint changed — fall back to the per-region diff to find
         // exactly which lines flipped.
-        let mut seen: HashMap<(Entity, usize), bool> = HashMap::with_capacity(state.regions.len());
+        let mut seen: HashMap<usize, bool> = HashMap::with_capacity(state.regions.len());
         for region in &state.regions {
-            let key = (entity, region.start_line);
-            seen.insert(key, region.is_folded);
-            let prev = last_known.get(&key).copied();
+            seen.insert(region.start_line, region.is_folded);
+            let prev = transitions.known.get(&region.start_line).copied();
             if prev != Some(region.is_folded) {
                 commands.trigger(FoldStateChanged {
                     entity,
@@ -112,12 +120,9 @@ pub fn emit_fold_state_changed(
                 });
             }
         }
-        // Drop entries for regions that no longer exist (re-parse merged/split
-        // them or the editor was despawned). Re-introducing the same start_line
-        // counts as a fresh transition, which is the right behavior.
-        last_known.retain(|key, _| key.0 != entity || seen.contains_key(key));
-        for (key, val) in seen {
-            last_known.insert(key, val);
-        }
+        // Regions that no longer exist (a re-parse merged or split them) are
+        // dropped: re-introducing the same start_line counts as a fresh
+        // transition, which is the right behavior.
+        transitions.known = seen;
     }
 }

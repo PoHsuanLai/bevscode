@@ -144,8 +144,8 @@ fn spawn_test_editor(app: &mut App, text: &str) -> Entity {
         .insert(editor_state_bundle)
         .insert(language)
         .id();
-    // Run Startup once so `init_editor_syntax` attaches `EditorSyntaxState` /
-    // `ParseSourceComp` / `SyntaxTree` to the entity.
+    // `init_editor_syntax` attached `EditorSyntaxState` / `ParseSourceComp` /
+    // `SyntaxTree` on spawn; one update picks up the grammar inserted after.
     app.update();
     entity
 }

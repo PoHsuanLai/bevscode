@@ -18,6 +18,7 @@ type SpliceInlaysEditorsQuery<'w, 's> = Query<
         Ref<'static, bevy_instanced_text::LineStyles>,
         &'static bevy_lsp::LspServerCapabilities,
         Ref<'static, LspInlayHints>,
+        Option<Ref<'static, InlineDecorationsTheme>>,
     ),
     With<CodeEditor>,
 >;
@@ -41,15 +42,17 @@ pub fn splice_inlays_into_line_styles(
     mut commands: Commands,
     editors: SpliceInlaysEditorsQuery,
     hints: Query<&InlayHintData>,
-    theme: Res<InlineDecorationsTheme>,
 ) {
-    for (editor_entity, buffer, line_styles, caps, hint_state) in editors.iter() {
+    let default_theme = InlineDecorationsTheme::default();
+    for (editor_entity, buffer, line_styles, caps, hint_state, theme) in editors.iter() {
+        let theme_changed = theme.as_ref().is_some_and(Ref::is_changed);
+        let theme = theme.as_deref().unwrap_or(&default_theme);
         // Only run when something that could affect the splice changed:
         // hint state arrived, or LineStyles got a fresh write whose
         // virtuals we need to re-insert. `line_styles.is_changed()` also
         // returns true on the frame after our own insert, but that pass
         // finds no diff vs the current map and bails without inserting.
-        if !hint_state.is_changed() && !line_styles.is_changed() {
+        if !hint_state.is_changed() && !line_styles.is_changed() && !theme_changed {
             continue;
         }
 
@@ -100,7 +103,7 @@ pub fn splice_inlays_into_line_styles(
                 continue;
             }
             changed = true;
-            *spans = splice_inlays_into_spans(spans, inlays, &theme);
+            *spans = splice_inlays_into_spans(spans, inlays, theme);
         }
 
         if changed && next != *line_styles.by_line {

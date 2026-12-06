@@ -195,7 +195,7 @@ pub(crate) fn update_diagnostic_underlines(
 
         if out_rects.0 != new_rects {
             if !new_rects.is_empty() {
-                bevy::log::info!(
+                bevy::log::debug!(
                     "[LSP] squiggles: emitted {} rects from {} diagnostics (visible rows {}..{})",
                     new_rects.len(),
                     diagnostics.iter().count(),

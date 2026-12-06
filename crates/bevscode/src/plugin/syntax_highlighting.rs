@@ -289,8 +289,15 @@ impl bevy_tree_sitter::ParseSource for EditorParseSource {
     }
 }
 
-pub fn init_editor_syntax(mut commands: Commands, editors: InitEditorSyntaxQuery) {
-    for (entity, grammar) in editors.iter() {
+/// Give a new editor its syntax state and parse source, with a provider
+/// for its [`TreeSitterGrammar`](bevy_tree_sitter::TreeSitterGrammar) if it
+/// has one (a grammar set later goes through `react_language_changed`).
+pub fn init_editor_syntax(
+    trigger: On<Add<CodeEditor>>,
+    editors: InitEditorSyntaxQuery,
+    mut commands: Commands,
+) {
+    if let Ok((entity, grammar)) = editors.get(trigger.event().entity) {
         let mut syntax_state = EditorSyntaxState::new();
 
         if let Some(g) = grammar {
@@ -398,11 +405,7 @@ impl Plugin for SyntaxPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(record_edits_for_incremental_parsing);
 
-        app.add_systems(Startup, init_editor_syntax);
-        app.add_systems(
-            Update,
-            init_editor_syntax.in_set(crate::plugin::ApplyStateSet),
-        );
+        app.add_observer(init_editor_syntax);
 
         app.add_systems(
             Update,

@@ -147,6 +147,11 @@ pub fn drive_scroll_animator(
 ) {
     let dt = time.delta_secs();
     for (mut animator, mut scroll, computed) in q.iter_mut() {
+        // At rest: read only, so neither component is marked changed (a
+        // changed `ScrollPosition` re-runs layout).
+        if animator.anim.is_none() && (scroll.0 - animator.target).length() <= 0.5 {
+            continue;
+        }
         let viewport = computed.size() * computed.inverse_scale_factor();
         let target = animator.target;
 

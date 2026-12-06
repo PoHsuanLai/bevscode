@@ -19,7 +19,7 @@ use bevy_instanced_text::{
     MonoCellWidth, TextLayoutSystems, TextWrap,
 };
 use bevy_instanced_text_editor::RopeBuffer;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// Per-buffer-line map in the collection type [`LineStyles`] stores.
 type LineMap<V> = bevy::platform::collections::HashMap<BufferLine, V>;
@@ -58,16 +58,6 @@ impl Plugin for DisplayMapPlugin {
             TextLayoutSystems.in_set(crate::plugin::RenderingSet),
         );
 
-        app.add_systems(
-            Startup,
-            insert_styling_components.after(crate::plugin::syntax_highlighting::init_editor_syntax),
-        );
-        app.add_systems(
-            Update,
-            insert_styling_components
-                .after(crate::plugin::syntax_highlighting::init_editor_syntax)
-                .in_set(crate::plugin::ApplyStateSet),
-        );
         // Edits are applied and reported in `PostUpdate`; restyle and re-hide
         // lines after that and before layout, so the frame that shows an
         // edit already styles it.
@@ -75,26 +65,11 @@ impl Plugin for DisplayMapPlugin {
             PostUpdate,
             LayoutSyncSet.after(bevy_instanced_text_editor::EditorSystems::Emit),
         );
-        app.init_resource::<PendingLineEdits>();
         app.add_observer(collect_line_edits);
         app.add_systems(
             PostUpdate,
             (produce_hidden_lines, produce_line_styles, sync_layout_wrap).in_set(LayoutSyncSet),
         );
-    }
-}
-
-/// On startup, attach default `HiddenLines` / `LineStyles` Components to
-/// every `CodeEditor` entity that doesn't already have them. The producer
-/// systems write into these on subsequent ticks.
-pub(crate) fn insert_styling_components(
-    mut commands: Commands,
-    editors: Query<Entity, (With<CodeEditor>, Without<LineStyles>)>,
-) {
-    for entity in editors.iter() {
-        commands
-            .entity(entity)
-            .insert((HiddenLines::default(), LineStyles::default()));
     }
 }
 
@@ -178,31 +153,56 @@ type SyntaxTreeChangedQuery<'w, 's> = Query<
     (With<CodeEditor>, Changed<bevy_tree_sitter::SyntaxTree>),
 >;
 
-type DirtyLinesMap = HashMap<
-    Entity,
-    (
-        Option<(u32, u32)>,
-        Vec<bevy_instanced_text_editor::ByteEdit>,
-    ),
->;
+/// The lines of an editor whose styles are stale, and the edits since
+/// `produce_line_styles` last restyled it (filled from
+/// [`OnEdit`](bevy_instanced_text_editor::OnEdit) and syntax-tree changes).
+/// `rows: None` means restyle the whole window.
+#[derive(Component, Default, Debug)]
+pub(crate) struct StaleLineStyles(Option<StaleLines>);
 
-/// Each editor's edits since `produce_line_styles` last ran, filled from
-/// [`OnEdit`](bevy_instanced_text_editor::OnEdit).
-#[derive(Resource, Default)]
-pub(crate) struct PendingLineEdits(HashMap<Entity, Vec<bevy_instanced_text_editor::ByteEdit>>);
+#[derive(Debug, Clone, Default)]
+struct StaleLines {
+    rows: Option<(u32, u32)>,
+    edits: Vec<bevy_instanced_text_editor::ByteEdit>,
+}
+
+impl StaleLineStyles {
+    /// Widen the stale rows by `rows` (`None`: everything) and, while the
+    /// restyle can still be incremental, record `edit`.
+    fn mark(
+        &mut self,
+        rows: Option<(u32, u32)>,
+        edit: Option<bevy_instanced_text_editor::ByteEdit>,
+    ) {
+        let Some(stale) = self.0.as_mut() else {
+            self.0 = Some(StaleLines {
+                rows,
+                edits: edit.into_iter().collect(),
+            });
+            return;
+        };
+        match (stale.rows.as_mut(), rows) {
+            (Some((lo, hi)), Some((new_lo, new_hi))) => {
+                *lo = (*lo).min(new_lo);
+                *hi = (*hi).max(new_hi);
+                stale.edits.extend(edit);
+            }
+            // Once the whole window is stale the edits no longer matter.
+            _ => *stale = StaleLines::default(),
+        }
+    }
+}
 
 pub(crate) fn collect_line_edits(
     trigger: On<bevy_instanced_text_editor::OnEdit>,
-    editors: Query<(), With<CodeEditor>>,
-    mut pending: ResMut<PendingLineEdits>,
+    mut editors: Query<&mut StaleLineStyles, With<CodeEditor>>,
 ) {
     let event = trigger.event();
-    if editors.contains(event.entity) {
-        pending
-            .0
-            .entry(event.entity)
-            .or_default()
-            .extend(event.edits.iter().cloned());
+    if let Ok(mut stale) = editors.get_mut(event.entity) {
+        for delta in event.edits.iter().cloned() {
+            let rows = Some((delta.start_position.row, delta.new_end_position.row));
+            stale.mark(rows, Some(delta));
+        }
     }
 }
 
@@ -212,41 +212,12 @@ pub(crate) fn produce_line_styles(
     content_changed: Query<Entity, (With<CodeEditor>, Changed<InstancedText<RopeBuffer>>)>,
     full_rebuild_changed: FullRebuildChangedQuery,
     syntax_tree_changed: SyntaxTreeChangedQuery,
-    mut pending: ResMut<PendingLineEdits>,
-    mut dirty_lines: Local<DirtyLinesMap>,
+    mut stale_styles: Query<&mut StaleLineStyles, With<CodeEditor>>,
 ) {
     let _span = bevy::prelude::info_span!("produce_line_styles").entered();
-    for (entity, edits) in pending.0.drain() {
-        for delta in edits {
-            let dirty_range = Some((delta.start_position.row, delta.new_end_position.row));
-            match dirty_lines.entry(entity) {
-                std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert((dirty_range, vec![delta]));
-                }
-                std::collections::hash_map::Entry::Occupied(mut o) => {
-                    let entry = o.get_mut();
-                    match (entry.0.as_mut(), dirty_range) {
-                        (Some((lo, hi)), Some((new_lo, new_hi))) => {
-                            *lo = (*lo).min(new_lo);
-                            *hi = (*hi).max(new_hi);
-                            entry.1.push(delta);
-                        }
-                        _ => *entry = (None, Vec::new()),
-                    }
-                }
-            }
-        }
-    }
-
     for (entity, syntax_tree) in syntax_tree_changed.iter() {
-        let incoming = (syntax_tree.dirty_rows, Vec::new());
-        let entry = dirty_lines.entry(entity).or_insert(incoming);
-        match (entry.0.as_mut(), syntax_tree.dirty_rows) {
-            (Some((lo, hi)), Some((new_lo, new_hi))) => {
-                *lo = (*lo).min(new_lo);
-                *hi = (*hi).max(new_hi);
-            }
-            _ => entry.0 = None,
+        if let Ok(mut stale) = stale_styles.get_mut(entity) {
+            stale.mark(syntax_tree.dirty_rows, None);
         }
     }
 
@@ -257,9 +228,11 @@ pub(crate) fn produce_line_styles(
     let any_dirty =
         !full_rebuild.is_empty() || !content_only.is_empty() || !syntax_changed.is_empty();
     if !any_dirty {
-        dirty_lines.retain(|e, _| {
-            content_only.contains(e) || full_rebuild.contains(e) || syntax_changed.contains(e)
-        });
+        for mut stale in &mut stale_styles {
+            if stale.0.is_some() {
+                stale.0 = None;
+            }
+        }
         return;
     }
 
@@ -302,7 +275,9 @@ pub(crate) fn produce_line_styles(
                 .entity(entity)
                 .insert(LineStyles::new(LineMap::default()));
             syntax.covered = 0..0;
-            dirty_lines.remove(&entity);
+            if let Ok(mut stale) = stale_styles.get_mut(entity) {
+                stale.0 = None;
+            }
             continue;
         }
 
@@ -318,10 +293,13 @@ pub(crate) fn produce_line_styles(
                 .saturating_add(HIGHLIGHT_LOOKAHEAD_LINES)
                 .min(total_lines);
 
-        let (dirty_range, pending_deltas) = if needs_full {
-            (None, Vec::new())
-        } else {
-            dirty_lines.get(&entity).cloned().unwrap_or_default()
+        let stale = stale_styles
+            .get_mut(entity)
+            .ok()
+            .and_then(|mut stale| stale.0.take());
+        let (dirty_range, pending_deltas) = match stale {
+            Some(stale) if !needs_full => (stale.rows, stale.edits),
+            _ => (None, Vec::new()),
         };
 
         let highlight_lines: Box<dyn Iterator<Item = usize>> = match dirty_range {
@@ -436,7 +414,6 @@ pub(crate) fn produce_line_styles(
             commands.entity(entity).insert(LineStyles::new(by_line));
             syntax.covered = new_covered;
         }
-        dirty_lines.remove(&entity);
     }
 }
 
