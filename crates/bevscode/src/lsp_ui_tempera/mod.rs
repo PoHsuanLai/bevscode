@@ -70,21 +70,17 @@ impl Plugin for LspUiTemperaPlugin {
 
         use crate::lsp_ui::{
             completion::LspCompletionPopup,
-            lifecycle::{
-                CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, RenameLifecycle,
-                SignatureLifecycle,
-            },
             state::{LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup},
             systems::tick_popup_dismiss,
         };
         app.add_systems(
             Update,
             (
-                tick_popup_dismiss::<HoverLifecycle, LspHoverPopup>,
-                tick_popup_dismiss::<CompletionLifecycle, LspCompletionPopup>,
-                tick_popup_dismiss::<SignatureLifecycle, LspSignatureHelpPopup>,
-                tick_popup_dismiss::<CodeActionsLifecycle, LspCodeActionsPopup>,
-                tick_popup_dismiss::<RenameLifecycle, LspRenamePopup>,
+                tick_popup_dismiss::<LspHoverPopup>,
+                tick_popup_dismiss::<LspCompletionPopup>,
+                tick_popup_dismiss::<LspSignatureHelpPopup>,
+                tick_popup_dismiss::<LspCodeActionsPopup>,
+                tick_popup_dismiss::<LspRenamePopup>,
             )
                 .before(LspUiViewSet),
         );

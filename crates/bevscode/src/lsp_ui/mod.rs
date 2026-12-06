@@ -24,8 +24,8 @@ pub mod prelude {
     };
 
     pub use super::lifecycle::{
-        CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycleData,
-        RenameLifecycle, SignatureLifecycle,
+        CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle,
+        PopupLifecycleData, RenameLifecycle, SignatureLifecycle,
     };
 
     pub use super::state::{
@@ -65,8 +65,8 @@ pub use completion::{
 };
 pub use components::InlineDecorationsTheme;
 pub use lifecycle::{
-    CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycleData, RenameLifecycle,
-    SignatureLifecycle,
+    CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,
+    RenameLifecycle, SignatureLifecycle,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use session::spawn_language_service;

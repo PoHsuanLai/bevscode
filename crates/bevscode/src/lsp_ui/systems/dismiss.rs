@@ -1,7 +1,5 @@
 //! Popup dismiss timers: tick each feature's grace timer and reset on expiry.
 
-use std::ops::DerefMut;
-
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 
@@ -9,7 +7,8 @@ use crate::types::CodeEditor;
 
 use super::super::completion::LspCompletionPopup;
 use super::super::state::{
-    LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup, PopupLifecycleData,
+    LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup, PopupLifecycle,
+    PopupLifecycleData,
 };
 
 /// Returns `true` when the lifecycle's `dismiss_after` timer expired
@@ -39,24 +38,29 @@ pub trait DismissiblePopup: Component<Mutability = Mutable> {
     fn dismiss(&mut self);
 }
 
-macro_rules! impl_dismissible_popup {
-    ($($ty:ty),* $(,)?) => {
-        $(
-            impl DismissiblePopup for $ty {
-                fn dismiss(&mut self) {
-                    <$ty>::dismiss(self);
-                }
-            }
-        )*
-    };
+impl DismissiblePopup for LspHoverPopup {
+    fn dismiss(&mut self) {
+        LspHoverPopup::dismiss(self);
+    }
 }
 
-impl_dismissible_popup!(
-    LspHoverPopup,
-    LspCompletionPopup,
-    LspSignatureHelpPopup,
-    LspCodeActionsPopup,
-);
+impl DismissiblePopup for LspCompletionPopup {
+    fn dismiss(&mut self) {
+        LspCompletionPopup::dismiss(self);
+    }
+}
+
+impl DismissiblePopup for LspSignatureHelpPopup {
+    fn dismiss(&mut self) {
+        LspSignatureHelpPopup::dismiss(self);
+    }
+}
+
+impl DismissiblePopup for LspCodeActionsPopup {
+    fn dismiss(&mut self) {
+        LspCodeActionsPopup::dismiss(self);
+    }
+}
 
 impl DismissiblePopup for LspRenamePopup {
     fn dismiss(&mut self) {
@@ -66,11 +70,10 @@ impl DismissiblePopup for LspRenamePopup {
 
 /// Ticks a popup's dismiss-grace timer and calls [`DismissiblePopup::dismiss`]
 /// when the grace period expires while the pointer is outside the popup.
-pub fn tick_popup_dismiss<L, P>(time: Res<Time>, mut q: Query<(&mut L, &mut P), With<CodeEditor>>)
-where
-    L: DerefMut<Target = PopupLifecycleData> + Component<Mutability = Mutable>,
-    P: DismissiblePopup,
-{
+pub fn tick_popup_dismiss<P: DismissiblePopup>(
+    time: Res<Time>,
+    mut q: Query<(&mut PopupLifecycle<P>, &mut P), With<CodeEditor>>,
+) {
     for (mut lc, mut state) in q.iter_mut() {
         if tick_dismiss_grace(&mut lc, time.delta()) {
             state.dismiss();

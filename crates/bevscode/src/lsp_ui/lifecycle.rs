@@ -1,13 +1,12 @@
+use std::marker::PhantomData;
+
 use bevy::prelude::*;
 use bevy_lsp::LspRequestId;
 use lsp_types::*;
 
 /// Dismiss-side and request-tracking lifecycle state shared by LSP popups.
 ///
-/// Not a `Component` itself — wrapped by the five typed lifecycle
-/// Components ([`HoverLifecycle`] et al.) so each popup gets its own
-/// instance on the editor entity and a `Query<&mut HoverLifecycle>`
-/// doesn't conflict with `Query<&mut CompletionLifecycle>`.
+/// Not a `Component` itself: [`PopupLifecycle`] holds one per popup kind.
 #[derive(Default, Debug)]
 pub struct PopupLifecycleData {
     /// Most recently issued request ID, cleared on [`Self::dismiss`].
@@ -94,31 +93,44 @@ impl PopupLifecycleData {
     }
 }
 
-macro_rules! lifecycle_component {
-    ($lifecycle:ident) => {
-        #[derive(Component, Default, Debug)]
-        pub struct $lifecycle(pub PopupLifecycleData);
-
-        impl std::ops::Deref for $lifecycle {
-            type Target = PopupLifecycleData;
-            fn deref(&self) -> &Self::Target {
-                &self.0
-            }
-        }
-
-        impl std::ops::DerefMut for $lifecycle {
-            fn deref_mut(&mut self) -> &mut Self::Target {
-                &mut self.0
-            }
-        }
-    };
+/// The [`PopupLifecycleData`] of the popup `P` on an editor. Keyed by the
+/// popup's state component, so each popup kind gets its own component and a
+/// `Query<&mut HoverLifecycle>` doesn't conflict with
+/// `Query<&mut CompletionLifecycle>`.
+#[derive(Component, Deref, DerefMut)]
+pub struct PopupLifecycle<P: 'static> {
+    #[deref]
+    pub data: PopupLifecycleData,
+    popup: PhantomData<fn() -> P>,
 }
 
-lifecycle_component!(HoverLifecycle);
-lifecycle_component!(CompletionLifecycle);
-lifecycle_component!(SignatureLifecycle);
-lifecycle_component!(CodeActionsLifecycle);
-lifecycle_component!(RenameLifecycle);
+impl<P: 'static> PopupLifecycle<P> {
+    /// The lifecycle of popup `P`, starting from `data`.
+    pub fn new(data: PopupLifecycleData) -> Self {
+        Self {
+            data,
+            popup: PhantomData,
+        }
+    }
+}
+
+impl<P: 'static> Default for PopupLifecycle<P> {
+    fn default() -> Self {
+        Self::new(PopupLifecycleData::default())
+    }
+}
+
+impl<P: 'static> std::fmt::Debug for PopupLifecycle<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PopupLifecycle").field(&self.data).finish()
+    }
+}
+
+pub type HoverLifecycle = PopupLifecycle<super::state::LspHoverPopup>;
+pub type CompletionLifecycle = PopupLifecycle<super::completion::LspCompletionPopup>;
+pub type SignatureLifecycle = PopupLifecycle<super::state::LspSignatureHelpPopup>;
+pub type CodeActionsLifecycle = PopupLifecycle<super::state::LspCodeActionsPopup>;
+pub type RenameLifecycle = PopupLifecycle<super::state::LspRenamePopup>;
 
 #[cfg(test)]
 mod tests {
