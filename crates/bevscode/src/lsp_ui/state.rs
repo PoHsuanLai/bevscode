@@ -467,6 +467,6 @@ impl LspRenamePopup {
 }
 
 pub use super::lifecycle::{
-    CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycleData, RenameLifecycle,
-    SignatureLifecycle,
+    CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,
+    RenameLifecycle, SignatureLifecycle,
 };

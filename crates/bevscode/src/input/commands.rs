@@ -24,52 +24,106 @@
 
 use bevy::prelude::*;
 
-macro_rules! editor_command {
-    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
-        $(
-            $(#[$doc])*
-            #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
-            #[reflect(Clone, Debug, PartialEq)]
-            pub struct $name {
-                /// The editor the command is for.
-                pub entity: Entity,
-            }
-        )*
-    };
+/// Fold the region at the primary caret, or unfold it if folded.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ToggleFold {
+    /// The editor the command is for.
+    pub entity: Entity,
 }
 
-editor_command!(
-    /// Fold the region at the primary caret, or unfold it if folded.
-    ToggleFold,
-    /// Fold the region at the primary caret.
-    Fold,
-    /// Unfold the region at the primary caret.
-    Unfold,
-    /// Fold every region.
-    FoldAll,
-    /// Unfold every region.
-    UnfoldAll,
-    /// Add a caret at the next occurrence of the primary selection (or the
-    /// word under the caret).
-    AddCursorAtNextOccurrence,
-    /// Add a caret on the line above the primary caret.
-    AddCursorAbove,
-    /// Add a caret on the line below the primary caret.
-    AddCursorBelow,
-    /// Keep only the primary selection.
-    ClearSecondaryCursors,
-    /// Open or close the editor's go-to-line state ([`GotoLineState`](crate::types::GotoLineState)).
-    ToggleGotoLine,
-);
+/// Fold the region at the primary caret.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct Fold {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
 
+/// Unfold the region at the primary caret.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct Unfold {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Fold every region.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct FoldAll {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Unfold every region.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct UnfoldAll {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Add a caret at the next occurrence of the primary selection (or the
+/// word under the caret).
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct AddCursorAtNextOccurrence {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Add a caret on the line above the primary caret.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct AddCursorAbove {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Add a caret on the line below the primary caret.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct AddCursorBelow {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Keep only the primary selection.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ClearSecondaryCursors {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Open or close the editor's go-to-line state ([`GotoLineState`](crate::types::GotoLineState)).
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ToggleGotoLine {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Open completion at the primary caret. Ignored when the editor is
+/// read-only.
 #[cfg(feature = "lsp")]
-editor_command!(
-    /// Open completion at the primary caret.
-    RequestCompletion,
-    /// Start renaming the symbol at the primary caret. Ignored when the
-    /// editor is read-only.
-    RenameSymbol,
-);
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct RequestCompletion {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Start renaming the symbol at the primary caret. Ignored when the
+/// editor is read-only.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct RenameSymbol {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
 
 pub(crate) fn register(app: &mut App) {
     app.register_type::<ToggleFold>()

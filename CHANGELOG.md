@@ -235,6 +235,22 @@ feature and `default = ["clipboard", "leafwing"]` are gone (default is
 - Systems that read `ButtonInput<KeyCode>` treat a missing resource as no
   keys held, instead of failing.
 
+### No `macro_rules!`
+
+Declarative macros are replaced by derives and generics:
+
+- The command events in `bevscode::input::commands` are written out as plain
+  `#[derive(EntityEvent)]` structs. They are unchanged for callers.
+- The LSP popup lifecycle components are one generic component,
+  `lsp_ui::PopupLifecycle<P>`, keyed by the popup's state component.
+  `HoverLifecycle`, `CompletionLifecycle`, `SignatureLifecycle`,
+  `CodeActionsLifecycle` and `RenameLifecycle` are aliases of it. Each still
+  derefs to `PopupLifecycleData`; the inner value is the field `data` (was `.0`).
+- `tick_popup_dismiss` takes only the popup type:
+  `tick_popup_dismiss::<LspHoverPopup>` (was `::<HoverLifecycle, LspHoverPopup>`).
+- `bevy_lsp::LspServerCapabilities`' predicates are plain methods; their
+  names and behaviour are unchanged.
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`

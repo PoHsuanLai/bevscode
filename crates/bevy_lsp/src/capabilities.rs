@@ -20,34 +20,6 @@ fn one_of_bool<T>(cap: &Option<OneOf<bool, T>>) -> bool {
     }
 }
 
-macro_rules! simple_cap {
-    ($cap:expr, $enum_ty:ident) => {
-        !matches!($cap, None | Some($enum_ty::Simple(false)))
-    };
-}
-
-macro_rules! one_of_predicates {
-    ($( $(#[$meta:meta])* $fn_name:ident => $field:ident ),* $(,)?) => {
-        $(
-            $(#[$meta])*
-            pub fn $fn_name(&self) -> bool {
-                self.cap(|c| one_of_bool(&c.$field))
-            }
-        )*
-    };
-}
-
-macro_rules! simple_predicates {
-    ($( $(#[$meta:meta])* $fn_name:ident => $field:ident : $enum_ty:ident ),* $(,)?) => {
-        $(
-            $(#[$meta])*
-            pub fn $fn_name(&self) -> bool {
-                self.cap(|c| simple_cap!(c.$field, $enum_ty))
-            }
-        )*
-    };
-}
-
 impl LspServerCapabilities {
     pub fn new() -> Self {
         Self { inner: None }
@@ -107,50 +79,154 @@ impl LspServerCapabilities {
         self.cap(|c| c.diagnostic_provider.is_some())
     }
 
-    one_of_predicates! {
-        /// Returns `true` if the server supports `textDocument/definition`.
-        supports_definition => definition_provider,
-        /// Returns `true` if the server supports `textDocument/references`.
-        supports_references => references_provider,
-        /// Returns `true` if the server supports `textDocument/formatting`.
-        supports_formatting => document_formatting_provider,
-        /// Returns `true` if the server supports `textDocument/inlayHint`.
-        supports_inlay_hints => inlay_hint_provider,
-        /// Returns `true` if the server supports `textDocument/documentHighlight`.
-        supports_document_highlight => document_highlight_provider,
-        /// Returns `true` if the server supports `textDocument/rename`.
-        supports_rename => rename_provider,
-        /// Returns `true` if the server supports `textDocument/documentSymbol`.
-        supports_document_symbol => document_symbol_provider,
-        /// Returns `true` if the server supports `workspace/symbol`.
-        supports_workspace_symbol => workspace_symbol_provider,
-        /// Returns `true` if the server supports `textDocument/rangeFormatting`.
-        supports_range_formatting => document_range_formatting_provider,
-        /// Returns `true` if the server supports `textDocument/moniker`.
-        supports_moniker => moniker_provider,
+    /// Returns `true` if the server supports `textDocument/definition`.
+    pub fn supports_definition(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.definition_provider))
     }
 
-    simple_predicates! {
-        /// Returns `true` if the server supports `textDocument/hover`.
-        supports_hover => hover_provider: HoverProviderCapability,
-        /// Returns `true` if the server supports `textDocument/codeAction`.
-        supports_code_actions => code_action_provider: CodeActionProviderCapability,
-        /// Returns `true` if the server supports `textDocument/declaration`.
-        supports_declaration => declaration_provider: DeclarationCapability,
-        /// Returns `true` if the server supports `textDocument/typeDefinition`.
-        supports_type_definition => type_definition_provider: TypeDefinitionProviderCapability,
-        /// Returns `true` if the server supports `textDocument/implementation`.
-        supports_implementation => implementation_provider: ImplementationProviderCapability,
-        /// Returns `true` if the server supports `textDocument/foldingRange`.
-        supports_folding_range => folding_range_provider: FoldingRangeProviderCapability,
-        /// Returns `true` if the server supports `textDocument/selectionRange`.
-        supports_selection_range => selection_range_provider: SelectionRangeProviderCapability,
-        /// Returns `true` if the server supports `textDocument/documentColor`.
-        supports_document_color => color_provider: ColorProviderCapability,
-        /// Returns `true` if the server supports `textDocument/linkedEditingRange`.
-        supports_linked_editing_range => linked_editing_range_provider: LinkedEditingRangeServerCapabilities,
-        /// Returns `true` if the server supports `textDocument/prepareCallHierarchy`.
-        supports_call_hierarchy => call_hierarchy_provider: CallHierarchyServerCapability,
+    /// Returns `true` if the server supports `textDocument/references`.
+    pub fn supports_references(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.references_provider))
+    }
+
+    /// Returns `true` if the server supports `textDocument/formatting`.
+    pub fn supports_formatting(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.document_formatting_provider))
+    }
+
+    /// Returns `true` if the server supports `textDocument/inlayHint`.
+    pub fn supports_inlay_hints(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.inlay_hint_provider))
+    }
+
+    /// Returns `true` if the server supports `textDocument/documentHighlight`.
+    pub fn supports_document_highlight(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.document_highlight_provider))
+    }
+
+    /// Returns `true` if the server supports `textDocument/rename`.
+    pub fn supports_rename(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.rename_provider))
+    }
+
+    /// Returns `true` if the server supports `textDocument/documentSymbol`.
+    pub fn supports_document_symbol(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.document_symbol_provider))
+    }
+
+    /// Returns `true` if the server supports `workspace/symbol`.
+    pub fn supports_workspace_symbol(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.workspace_symbol_provider))
+    }
+
+    /// Returns `true` if the server supports `textDocument/rangeFormatting`.
+    pub fn supports_range_formatting(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.document_range_formatting_provider))
+    }
+
+    /// Returns `true` if the server supports `textDocument/moniker`.
+    pub fn supports_moniker(&self) -> bool {
+        self.cap(|c| one_of_bool(&c.moniker_provider))
+    }
+
+    /// Returns `true` if the server supports `textDocument/hover`.
+    pub fn supports_hover(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.hover_provider,
+                None | Some(HoverProviderCapability::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/codeAction`.
+    pub fn supports_code_actions(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.code_action_provider,
+                None | Some(CodeActionProviderCapability::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/declaration`.
+    pub fn supports_declaration(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.declaration_provider,
+                None | Some(DeclarationCapability::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/typeDefinition`.
+    pub fn supports_type_definition(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.type_definition_provider,
+                None | Some(TypeDefinitionProviderCapability::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/implementation`.
+    pub fn supports_implementation(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.implementation_provider,
+                None | Some(ImplementationProviderCapability::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/foldingRange`.
+    pub fn supports_folding_range(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.folding_range_provider,
+                None | Some(FoldingRangeProviderCapability::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/selectionRange`.
+    pub fn supports_selection_range(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.selection_range_provider,
+                None | Some(SelectionRangeProviderCapability::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/documentColor`.
+    pub fn supports_document_color(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.color_provider,
+                None | Some(ColorProviderCapability::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/linkedEditingRange`.
+    pub fn supports_linked_editing_range(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.linked_editing_range_provider,
+                None | Some(LinkedEditingRangeServerCapabilities::Simple(false))
+            )
+        })
+    }
+
+    /// Returns `true` if the server supports `textDocument/prepareCallHierarchy`.
+    pub fn supports_call_hierarchy(&self) -> bool {
+        self.cap(|c| {
+            !matches!(
+                c.call_hierarchy_provider,
+                None | Some(CallHierarchyServerCapability::Simple(false))
+            )
+        })
     }
 
     /// Trigger characters advertised for `textDocument/signatureHelp`.
