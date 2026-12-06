@@ -40,19 +40,20 @@ pub fn on_lsp_prepare_rename(
 /// editors, the rest goes to the app as [`WorkspaceEditRequested`].
 pub fn on_lsp_rename(
     trigger: On<LspRenameResponse>,
-    mut popups: Query<&mut LspRenamePopup, With<CodeEditor>>,
+    mut popups: Query<(&mut LspRenamePopup, Option<&LspDocumentOf>), With<CodeEditor>>,
     mut edits: WorkspaceEdits,
     mut commands: Commands,
 ) {
     let ev = trigger.event();
-    let Ok(mut rename_state) = popups.get_mut(ev.entity) else {
+    let Ok((mut rename_state, link)) = popups.get_mut(ev.entity) else {
         return;
     };
+    let client = link.map_or(ev.entity, |l| l.0);
     rename_state.dismiss();
     let Some(edit) = &ev.edit else {
         return;
     };
-    match edits.apply(edit) {
+    match edits.apply(client, edit) {
         Ok(rest) if is_empty(&rest) => {}
         Ok(rest) => {
             commands.trigger(WorkspaceEditRequested {

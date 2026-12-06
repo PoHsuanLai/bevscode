@@ -1157,18 +1157,62 @@ fn server_apply_edit_is_applied_and_answered() {
 #[test]
 fn document_lifecycle_sends_did_save_and_did_close() {
     use bevscode::lsp_ui::DocumentSaved;
+    use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue};
     use bevy_lsp::LspOutbound;
 
+    #[derive(Resource, Default)]
+    struct Dispatched(Vec<LspOutbound>);
+
     let mut app = make_editor_lsp_app();
-    let (_, editor, uri) = attach_editor_with_encoding(&mut app, "fn main() {}", None);
+    app.init_resource::<Dispatched>().add_systems(
+        Update,
+        (|requests: Res<bevy::ecs::message::Messages<LspRequest>>,
+          mut seen: ResMut<Dispatched>| {
+            seen.0.extend(
+                requests
+                    .iter_current_update_messages()
+                    .map(|r| r.payload.clone()),
+            );
+        })
+        .after(bevscode::lsp_ui::session::send_pending_did_save)
+        .before(bevy_lsp::LspSystems::DispatchRequests),
+    );
+    let (service, editor, uri) = attach_editor_with_encoding(&mut app, "fn main() {}", None);
+    let (twin, _) = attach_to(&mut app, service, "fn main() {}", "doc.rs");
 
+    // An edit still waiting in the debounce goes out before the save.
+    let at = app
+        .world()
+        .get::<bevscode::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>>(editor)
+        .unwrap()
+        .revision();
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(editor)
+        .unwrap()
+        .push(CodeEdit::ReplaceMany {
+            at,
+            edits: vec![(0..0, "x".into())],
+        });
+    app.update();
+    app.world_mut().resource_mut::<Dispatched>().0.clear();
     app.world_mut().trigger(DocumentSaved { entity: editor });
-    assert!(sent(&app).iter().any(|p| matches!(
-        p,
-        LspOutbound::DidSave { uri: u, text: None } if *u == uri
-    )));
+    app.update();
+    let seen = std::mem::take(&mut app.world_mut().resource_mut::<Dispatched>().0);
+    let change = seen
+        .iter()
+        .position(|p| matches!(p, LspOutbound::DidChange { .. }));
+    let save = seen
+        .iter()
+        .position(|p| matches!(p, LspOutbound::DidSave { uri: u, text: None } if *u == uri));
+    assert!(change.is_some() && save.is_some(), "both sent: {seen:?}");
+    assert!(change < save, "didChange first: {seen:?}");
 
+    // The document stays open while another editor holds it.
     app.world_mut().despawn(editor);
+    assert!(!sent(&app)
+        .iter()
+        .any(|p| matches!(p, LspOutbound::DidClose { .. })));
+    app.world_mut().despawn(twin);
     assert!(sent(&app).iter().any(|p| matches!(
         p,
         LspOutbound::DidClose { uri: u } if *u == uri

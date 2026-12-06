@@ -290,9 +290,12 @@ editor they came from.
 
 ### Server edits take one path
 
-- **One undo step per server edit.** New `CodeEdit::ReplaceMany(Vec<(Range<usize>, String)>)`
-  in `bevy_instanced_text_editor` replaces several ranges of the original
-  text as one undoable step. Rename, formatting, code actions and the
+- **One undo step per server edit.** New `CodeEdit::ReplaceMany { at, edits }`
+  in `bevy_instanced_text_editor` replaces several ranges of the text as it
+  was at revision `at` (`RopeBuffer::revision`, a new `TextRevision`) as one
+  undoable step. Edits applied in between, such as keys typed in the same
+  frame, are mapped through; a revision whose journal was already drained
+  is dropped with a warning. Rename, formatting, code actions and the
   server's edits use it: a rename across ten sites undoes with one undo.
 - **Every open editor gets its part.** `lsp_ui::WorkspaceEdits` applies an
   LSP `WorkspaceEdit` to each open editor whose `LspDocument` holds an edited
@@ -300,12 +303,17 @@ editor they came from.
   files) is triggered as `WorkspaceEditRequested`, and only when something
   is left. Before, a rename changed only the editor it started in.
   `WorkspaceEditRequested` moved to `lsp_ui::workspace_edit` and gained
-  `reply`. Versioned edits for a document the editor has since changed, and
-  edits past its end, are refused, and then nothing is applied.
+  `reply`. Only editors attached to the server the edit came from take part.
+  `documentChanges` wins over `changes` when an edit has both. Versioned
+  edits for a document the editor has since changed (including changes not
+  yet sent to the server), and edits past its end, are refused, and then
+  nothing is applied.
 - **The server's `workspace/applyEdit` is applied and answered.** When it
   touches only open documents the editor replies `applied: true`; otherwise
   the rest goes to the app with `reply` set, and the app answers with
-  `WorkspaceEditRequested::respond`.
+  `WorkspaceEditRequested::respond`. The open editors have applied their
+  part by then, so an app that refuses the rest leaves the edit half done
+  and should say so in `failure_reason`.
 - **Answers to the server's other requests.** `workspace/configuration` is
   answered from the new `lsp_ui::LspWorkspaceSettings` component on the
   `LspClient` (`null` items without it). `client/registerCapability`,
@@ -315,10 +323,14 @@ editor they came from.
   remain the app's.
 - `workspace/inlayHint/refresh` makes the editors request their hints again.
 - **Document lifecycle.** Removing or replacing an editor's `LspDocumentOf`,
-  or despawning the editor, sends `textDocument/didClose`. The app triggers
-  the new `lsp_ui::DocumentSaved` after writing a file, which sends
+  or despawning the editor, sends `textDocument/didClose`, unless another
+  editor still holds the document on the same server. The app triggers the
+  new `lsp_ui::DocumentSaved` after writing a file, which sends
   `textDocument/didSave` (with the text when the server asks for it,
-  `LspServerCapabilities::save_includes_text`).
+  `LspServerCapabilities::save_includes_text`) right after any edits still
+  waiting in the change debounce.
+- `LspDocument::has_pending_changes` says whether changes are queued that
+  the server hasn't been sent yet.
 - `execute_code_action` takes a `&mut WorkspaceEdits`.
 - Formatting edits are applied all or nothing: one edit past the end of the
   document drops the response instead of skipping that edit.

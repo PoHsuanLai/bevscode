@@ -73,7 +73,7 @@ pub fn execute_code_action(
     match action {
         CodeActionOrCommand::Action(action) => {
             if let Some(edit) = &action.edit {
-                match edits.apply(edit) {
+                match edits.apply(document_of.map_or(entity, |l| l.0), edit) {
                     Ok(rest) if is_empty(&rest) => {}
                     Ok(rest) => commands.trigger(WorkspaceEditRequested {
                         entity,

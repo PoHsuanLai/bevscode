@@ -47,16 +47,6 @@ pub fn sync_lsp_document(time: Res<Time>, mut query: Query<LspDocumentSyncRow, W
             continue;
         }
 
-        match std::mem::take(&mut batcher.batch) {
-            DidChangeBatch::Clean => {}
-            DidChangeBatch::Incremental { pending, .. } => {
-                for change in pending {
-                    lsp_document.push_change(change);
-                }
-            }
-            DidChangeBatch::FullDocument { .. } => {
-                lsp_document.push_full_sync(buffer.chunks().collect());
-            }
-        }
+        batcher.flush_into(&mut lsp_document, || buffer.chunks().collect());
     }
 }

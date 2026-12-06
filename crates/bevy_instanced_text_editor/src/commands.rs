@@ -31,11 +31,18 @@ pub enum CodeEdit {
         range: Range<usize>,
         text: String,
     },
-    /// Replace several ranges at once, as one undoable step. Every range is
-    /// in char offsets of the text before any of them applies (the shape of
-    /// a language server's edit list); ranges must not overlap. Selections
-    /// shift as for [`Replace`](Self::Replace). Applied once.
-    ReplaceMany(Vec<(Range<usize>, String)>),
+    /// Replace several ranges at once, as one undoable step: the shape of a
+    /// language server's edit list. Every range is in char offsets of the
+    /// text at revision `at` ([`RopeBuffer::revision`](crate::RopeBuffer::revision)),
+    /// before any of them applies; edits made since (keys queued earlier
+    /// this frame) are mapped through, and if they can no longer be (the
+    /// command waited past a frame) nothing is applied. Ranges must not
+    /// overlap, except inserts at one offset, which land in list order.
+    /// Selections shift as for [`Replace`](Self::Replace). Applied once.
+    ReplaceMany {
+        at: crate::TextRevision,
+        edits: Vec<(Range<usize>, String)>,
+    },
     /// Accept a completion: replace the identifier chars (alphanumeric and
     /// `_`) from `start` (a char offset) toward the primary caret with
     /// `text`. Applied once, after this frame's `TextEdit`s, so a letter

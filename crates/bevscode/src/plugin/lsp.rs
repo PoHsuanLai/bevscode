@@ -102,6 +102,12 @@ impl Plugin for EditorLspPlugin {
             )
                 .before(bevy_lsp::LspSystems::FlushDocumentChanges),
         );
+        app.add_systems(
+            Update,
+            crate::lsp_ui::session::send_pending_did_save
+                .after(bevy_lsp::LspSystems::FlushDocumentChanges)
+                .before(bevy_lsp::LspSystems::DispatchRequests),
+        );
 
         app.add_systems(
             Update,

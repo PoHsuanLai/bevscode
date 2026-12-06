@@ -288,6 +288,24 @@ impl LspDidChangeBatcher {
         matches!(self.batch, DidChangeBatch::Clean)
     }
 
+    /// Hand the batched changes to `document` now, without waiting for the
+    /// debounce.
+    pub fn flush_into(
+        &mut self,
+        document: &mut bevy_lsp::LspDocument,
+        text: impl FnOnce() -> String,
+    ) {
+        match std::mem::take(&mut self.batch) {
+            DidChangeBatch::Clean => {}
+            DidChangeBatch::Incremental { pending, .. } => {
+                for change in pending {
+                    document.push_change(change);
+                }
+            }
+            DidChangeBatch::FullDocument { .. } => document.push_full_sync(text()),
+        }
+    }
+
     pub fn queue_incremental(&mut self, delay_ms: u64, change: TextDocumentContentChangeEvent) {
         let duration = std::time::Duration::from_millis(delay_ms);
         match &mut self.batch {

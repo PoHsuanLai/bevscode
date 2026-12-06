@@ -42,6 +42,12 @@ impl LspDocument {
         self.version
     }
 
+    /// Whether changes are queued that the server hasn't been sent yet: the
+    /// text is then ahead of [`Self::version`].
+    pub fn has_pending_changes(&self) -> bool {
+        !self.pending_changes.is_empty()
+    }
+
     pub(crate) fn take_changes(
         &mut self,
     ) -> Option<(LspDocumentVersion, Vec<TextDocumentContentChangeEvent>)> {

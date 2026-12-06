@@ -14,8 +14,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue, RopeBuffer};
 use bevy_lsp::{
-    lsp_position_to_rope_char, LspDocument, LspInboundRequestId, LspOutbound, LspRequest,
-    LspServerCapabilities, PositionEncoding,
+    lsp_position_to_rope_char, LspDocument, LspDocumentOf, LspInboundRequestId, LspOutbound,
+    LspRequest, LspServerCapabilities, PositionEncoding,
 };
 use lsp_types::{
     ApplyWorkspaceEditResponse, DocumentChangeOperation, DocumentChanges, OneOf, TextEdit, Url,
@@ -42,7 +42,9 @@ pub struct WorkspaceEditRequested {
 
 impl WorkspaceEditRequested {
     /// The answer to the server's `workspace/applyEdit`, if it asked: write
-    /// the returned request with a `MessageWriter<LspRequest>`.
+    /// the returned request with a `MessageWriter<LspRequest>`. The open
+    /// editors already applied their part, so answering `applied: false`
+    /// leaves the edit half done; say which part failed in `failure_reason`.
     pub fn respond(&self, applied: bool, failure_reason: Option<String>) -> Option<LspRequest> {
         let request_id = self.reply?;
         Some(LspRequest::direct(
@@ -111,6 +113,8 @@ type EditorRow = (
     &'static InstancedText<RopeBuffer>,
     Option<&'static LspServerCapabilities>,
     &'static mut CodeEditQueue,
+    Option<&'static LspDocumentOf>,
+    Option<&'static crate::lsp_ui::state::LspDidChangeBatcher>,
 );
 
 /// Applies server edits to the open editors.
@@ -127,43 +131,61 @@ impl WorkspaceEdits<'_, '_> {
         editor: Entity,
         edits: &[TextEdit],
     ) -> Result<(), WorkspaceEditError> {
-        let Ok((_, doc, buffer, caps, mut queue)) = self.editors.get_mut(editor) else {
+        let Ok((_, doc, buffer, caps, mut queue, ..)) = self.editors.get_mut(editor) else {
             return Ok(());
         };
         let encoding = caps.map_or(PositionEncoding::Utf16, |c| c.position_encoding());
         let ranges = text_edits_to_ranges(buffer.rope(), encoding, edits)
             .ok_or_else(|| WorkspaceEditError::OutOfRange(doc.uri.clone()))?;
         if !ranges.is_empty() {
-            queue.push(CodeEdit::ReplaceMany(ranges));
+            queue.push(CodeEdit::ReplaceMany {
+                at: buffer.revision(),
+                edits: ranges,
+            });
         }
         Ok(())
     }
 
-    /// Apply the edits for every open document and return the rest. On
-    /// `Err` nothing is applied.
-    pub fn apply(&mut self, edit: &WorkspaceEdit) -> Result<WorkspaceEdit, WorkspaceEditError> {
-        let open: HashMap<Url, i32> = self
+    /// Apply the edits for every document open in an editor of `client` (the
+    /// `LspClient` the edit came from) and return the rest. On `Err` nothing
+    /// is applied.
+    pub fn apply(
+        &mut self,
+        client: Entity,
+        edit: &WorkspaceEdit,
+    ) -> Result<WorkspaceEdit, WorkspaceEditError> {
+        let of_client =
+            |entity: Entity, link: Option<&LspDocumentOf>| link.map_or(entity, |l| l.0) == client;
+        // The version the server knows, or `None` once the text is ahead of it.
+        let open: HashMap<Url, Option<i32>> = self
             .editors
             .iter()
-            .map(|(_, doc, ..)| (doc.uri.clone(), doc.version().0))
+            .filter(|(entity, .., link, _)| of_client(*entity, *link))
+            .map(|(_, doc, .., batcher)| {
+                let unsent = doc.has_pending_changes() || batcher.is_some_and(|b| !b.is_clean());
+                (doc.uri.clone(), (!unsent).then_some(doc.version().0))
+            })
             .collect();
         let split = split(edit, &open)?;
 
         // Convert everything first, so a bad edit leaves every editor alone.
         let mut queued = Vec::new();
-        for (entity, doc, buffer, caps, _) in self.editors.iter() {
+        for (entity, doc, buffer, caps, _, link, _) in self.editors.iter() {
+            if !of_client(entity, link) {
+                continue;
+            }
             let Some(edits) = split.local.get(&doc.uri) else {
                 continue;
             };
             let encoding = caps.map_or(PositionEncoding::Utf16, |c| c.position_encoding());
             let ranges = text_edits_to_ranges(buffer.rope(), encoding, edits)
                 .ok_or_else(|| WorkspaceEditError::OutOfRange(doc.uri.clone()))?;
-            queued.push((entity, ranges));
+            queued.push((entity, buffer.revision(), ranges));
         }
-        for (entity, ranges) in queued {
-            if let Ok((.., mut queue)) = self.editors.get_mut(entity) {
-                if !ranges.is_empty() {
-                    queue.push(CodeEdit::ReplaceMany(ranges));
+        for (entity, at, edits) in queued {
+            if let Ok((_, _, _, _, mut queue, ..)) = self.editors.get_mut(entity) {
+                if !edits.is_empty() {
+                    queue.push(CodeEdit::ReplaceMany { at, edits });
                 }
             }
         }
@@ -197,10 +219,18 @@ fn text_edits(edits: &[OneOf<TextEdit, lsp_types::AnnotatedTextEdit>]) -> Vec<Te
 }
 
 /// Separate the edits for open documents (`open` maps URI to the version the
-/// editor holds) from the rest.
-fn split(edit: &WorkspaceEdit, open: &HashMap<Url, i32>) -> Result<Split, WorkspaceEditError> {
+/// server knows, `None` when the editor holds changes it hasn't sent) from
+/// the rest. `documentChanges`, when present, wins over `changes`, as the
+/// spec asks of a client that supports it.
+fn split(
+    edit: &WorkspaceEdit,
+    open: &HashMap<Url, Option<i32>>,
+) -> Result<Split, WorkspaceEditError> {
     let mut local: HashMap<Url, Vec<TextEdit>> = HashMap::new();
     let mut rest = edit.clone();
+    if rest.document_changes.is_some() {
+        rest.changes = None;
+    }
 
     if let Some(changes) = rest.changes.as_mut() {
         changes.retain(|uri, edits| {
@@ -218,7 +248,11 @@ fn split(edit: &WorkspaceEdit, open: &HashMap<Url, i32>) -> Result<Split, Worksp
         let Some(&version) = open.get(uri) else {
             return Ok(false);
         };
-        if doc_edit.text_document.version.is_some_and(|v| v != version) {
+        if doc_edit
+            .text_document
+            .version
+            .is_some_and(|v| version != Some(v))
+        {
             return Err(WorkspaceEditError::StaleVersion(uri.clone()));
         }
         if local.contains_key(uri) {
@@ -279,7 +313,7 @@ pub fn on_lsp_apply_edit(
         edit: WorkspaceEdit::default(),
         reply: Some(ev.request_id),
     };
-    match edits.apply(&ev.edit) {
+    match edits.apply(ev.entity, &ev.edit) {
         Ok(rest) if is_empty(&rest) => {
             lsp_requests.write(request.respond(true, None).expect("has a reply"));
         }
@@ -329,7 +363,7 @@ mod tests {
 
     #[test]
     fn open_documents_are_taken_and_the_rest_is_left() {
-        let open = HashMap::from([(uri("a.rs"), 3)]);
+        let open = HashMap::from([(uri("a.rs"), Some(3))]);
         let edit = WorkspaceEdit {
             changes: Some(HashMap::from([
                 (uri("a.rs"), vec![edit_at(0, "x")]),
@@ -345,7 +379,7 @@ mod tests {
 
     #[test]
     fn nothing_left_is_empty() {
-        let open = HashMap::from([(uri("a.rs"), 1)]);
+        let open = HashMap::from([(uri("a.rs"), Some(1))]);
         let edit = WorkspaceEdit {
             document_changes: Some(DocumentChanges::Edits(vec![doc_edit("a.rs", Some(1))])),
             ..Default::default()
@@ -355,7 +389,7 @@ mod tests {
 
     #[test]
     fn a_stale_version_fails_the_whole_edit() {
-        let open = HashMap::from([(uri("a.rs"), 2)]);
+        let open = HashMap::from([(uri("a.rs"), Some(2))]);
         let edit = WorkspaceEdit {
             document_changes: Some(DocumentChanges::Edits(vec![doc_edit("a.rs", Some(1))])),
             ..Default::default()
@@ -367,8 +401,31 @@ mod tests {
     }
 
     #[test]
+    fn unsent_changes_make_any_versioned_edit_stale() {
+        let open = HashMap::from([(uri("a.rs"), None)]);
+        let edit = WorkspaceEdit {
+            document_changes: Some(DocumentChanges::Edits(vec![doc_edit("a.rs", Some(1))])),
+            ..Default::default()
+        };
+        assert!(split(&edit, &open).is_err());
+    }
+
+    #[test]
+    fn document_changes_win_over_changes() {
+        let open = HashMap::from([(uri("a.rs"), Some(1))]);
+        let edit = WorkspaceEdit {
+            changes: Some(HashMap::from([(uri("a.rs"), vec![edit_at(0, "x")])])),
+            document_changes: Some(DocumentChanges::Edits(vec![doc_edit("a.rs", Some(1))])),
+            ..Default::default()
+        };
+        let split = split(&edit, &open).unwrap();
+        assert_eq!(split.local[&uri("a.rs")].len(), 1, "applied once");
+        assert!(is_empty(&split.rest));
+    }
+
+    #[test]
     fn file_operations_stay_for_the_app() {
-        let open = HashMap::from([(uri("a.rs"), 1)]);
+        let open = HashMap::from([(uri("a.rs"), Some(1))]);
         let create =
             DocumentChangeOperation::Op(lsp_types::ResourceOp::Create(lsp_types::CreateFile {
                 uri: uri("new.rs"),

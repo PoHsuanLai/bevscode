@@ -49,7 +49,7 @@ pub use keyboard::{key_to_code_edit, on_editor_keyboard, TabMovesFocus};
 pub use line_index::{shift_line, LineShift};
 pub use plugin::InstancedTextEditPlugin;
 pub use rewrite::{AutoClose, AutoEdits, AutoIndentMode, PairAction};
-pub use text::{point_at_byte, ByteEdit, EditPoint, RopeBuffer};
+pub use text::{map_char_offset, point_at_byte, ByteEdit, EditPoint, RopeBuffer, TextRevision};
 pub use text_state::{is_auto_pair_neighbor, EditHistoryState, IndentConfig, OnEdit, TextEditor};
 
 pub use bevy_instanced_text::{
