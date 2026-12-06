@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy_instanced_text::{
     visible_buffer_range, BufferLine, FormattedSpan, HiddenLines, InstancedText, LineStyles,
-    MonoCellWidth, TextLayoutSystems, TextWrap,
+    TextLayoutSystems, TextWrap,
 };
 use bevy_instanced_text_editor::RopeBuffer;
 use std::collections::HashSet;
@@ -26,8 +26,7 @@ type LineMap<V> = bevy::platform::collections::HashMap<BufferLine, V>;
 
 use super::styling::segs_to_runs;
 use crate::plugin::syntax_highlighting::EditorSyntaxState;
-use crate::settings::{EditorTheme, Indentation, SyntaxColors, Wrapping};
-use crate::text_view::CellPx;
+use crate::settings::{EditorTheme, SyntaxColors};
 use crate::types::CodeEditor;
 use crate::types::FoldState;
 
@@ -68,7 +67,7 @@ impl Plugin for DisplayMapPlugin {
         app.add_observer(collect_line_edits);
         app.add_systems(
             PostUpdate,
-            (produce_hidden_lines, produce_line_styles, sync_layout_wrap).in_set(LayoutSyncSet),
+            (produce_hidden_lines, produce_line_styles).in_set(LayoutSyncSet),
         );
     }
 }
@@ -446,67 +445,6 @@ pub(crate) fn shift_by_line<V>(map: &mut LineMap<V>, delta: &bevy_instanced_text
     }
     for (k, v) in to_insert {
         map.insert(k, v);
-    }
-}
-
-type SyncLayoutWrapQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static ComputedNode,
-        &'static MonoCellWidth,
-        &'static mut TextWrap,
-        &'static mut TextLayout,
-        &'static Wrapping,
-        &'static Indentation,
-    ),
-    With<CodeEditor>,
->;
-
-/// Refresh `TextWrap` and the `TextLayout` line breaking from `Wrapping` +
-/// `Indentation`.
-pub(crate) fn sync_layout_wrap(mut editors: SyncLayoutWrapQuery) {
-    for (computed, mono, mut wrap, mut layout, wrapping, indentation) in editors.iter_mut() {
-        let char_width = mono.px();
-        let wrap_enabled = !matches!(wrapping.word_wrap, crate::settings::WordWrapMode::Off);
-        let width: Option<f32> = if wrap_enabled {
-            let inv = computed.inverse_scale_factor();
-            let viewport_text_w = (computed.size().x * inv
-                - computed.content_inset().min_inset.x * inv)
-                .max(char_width);
-            let budget = match wrapping.word_wrap {
-                crate::settings::WordWrapMode::WordWrapColumn
-                | crate::settings::WordWrapMode::Bounded => {
-                    (wrapping.word_wrap_column as f32) * char_width
-                }
-                _ => viewport_text_w,
-            };
-            Some(budget.max(char_width))
-        } else {
-            None
-        };
-        let indent_px = if wrap_enabled
-            && !matches!(
-                wrapping.wrapping_indent,
-                crate::settings::WrappingIndent::None
-            ) {
-            indentation.tab_size as f32 * char_width
-        } else {
-            0.0
-        };
-        let next = TextWrap { width, indent_px };
-        if *wrap != next {
-            *wrap = next;
-        }
-        // Soft wrap off maps onto Bevy's no-wrap line breaking.
-        let linebreak = if wrap_enabled {
-            LineBreak::WordBoundary
-        } else {
-            LineBreak::NoWrap
-        };
-        if layout.linebreak != linebreak {
-            layout.linebreak = linebreak;
-        }
     }
 }
 

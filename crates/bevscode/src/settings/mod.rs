@@ -18,23 +18,18 @@
 
 mod auto_edit;
 mod cursor;
-mod find;
 mod folding;
 mod guides;
-mod minimap;
 mod misc;
 mod padding;
-mod performance;
 mod render_settings;
 mod rulers;
 mod scroll;
 mod selection_config;
-mod sticky_scroll;
 mod syntax;
 mod theme;
 mod ui;
 mod views;
-mod wrapping;
 
 #[cfg(feature = "lsp")]
 mod lsp;
@@ -43,23 +38,18 @@ mod suggest;
 
 pub use auto_edit::*;
 pub use cursor::*;
-pub use find::*;
 pub use folding::*;
 pub use guides::*;
-pub use minimap::*;
 pub use misc::*;
 pub use padding::*;
-pub use performance::*;
 pub use render_settings::*;
 pub use rulers::*;
 pub use scroll::*;
 pub use selection_config::*;
-pub use sticky_scroll::*;
 pub use syntax::*;
 pub use theme::*;
 pub use ui::*;
 pub use views::*;
-pub use wrapping::*;
 
 #[cfg(feature = "lsp")]
 pub use lsp::*;

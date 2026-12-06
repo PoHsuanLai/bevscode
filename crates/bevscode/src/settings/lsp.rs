@@ -55,21 +55,6 @@ pub struct CompletionConfig {
 
     /// Maximum number of completion items to show
     pub max_items: usize,
-
-    /// Completion window width (pixels)
-    pub window_width: f32,
-
-    /// Completion window background color
-    pub window_background: Color,
-
-    /// Selected item background color
-    pub selected_background: Color,
-
-    /// Completion text color
-    pub text_color: Color,
-
-    /// Selected item text color
-    pub selected_text_color: Color,
 }
 
 /// Hover information settings
@@ -87,21 +72,6 @@ pub struct HoverConfig {
     /// user can move the cursor onto the popup chrome (e.g. to scroll
     /// long docs) without the popup vanishing under them.
     pub hiding_delay_ms: u32,
-
-    /// Hover window max width (pixels)
-    pub max_width: f32,
-
-    /// Hover window background color
-    pub background_color: Color,
-
-    /// Hover text color
-    pub text_color: Color,
-
-    /// Hover border color
-    pub border_color: Color,
-
-    /// Hover border width (pixels)
-    pub border_width: f32,
 }
 
 impl Default for CompletionConfig {
@@ -111,11 +81,6 @@ impl Default for CompletionConfig {
             trigger_characters: vec![".".to_string(), "::".to_string()],
             min_word_length: 3,
             max_items: 10,
-            window_width: 300.0,
-            window_background: Color::srgba(0.15, 0.15, 0.15, 0.95),
-            selected_background: Color::srgb(0.25, 0.35, 0.5),
-            text_color: Color::srgb(0.85, 0.85, 0.85),
-            selected_text_color: Color::srgb(1.0, 1.0, 1.0),
         }
     }
 }
@@ -126,11 +91,6 @@ impl Default for HoverConfig {
             enabled: true,
             delay_ms: 300,
             hiding_delay_ms: 300,
-            max_width: 500.0,
-            background_color: Color::srgba(0.15, 0.15, 0.15, 0.95),
-            text_color: Color::srgb(0.85, 0.85, 0.85),
-            border_color: Color::srgb(0.3, 0.3, 0.3),
-            border_width: 1.0,
         }
     }
 }

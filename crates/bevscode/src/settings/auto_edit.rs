@@ -1,5 +1,6 @@
-//! Auto-edit behavior — Monaco `autoClosing*`, `autoSurround`, `autoIndent`,
-//! `formatOn*`, `linkedEditing`, `trimAutoWhitespace`, plus the bracket pair list.
+//! Auto-edit behavior — Monaco `autoClosingBrackets`/`Quotes`/`Delete`/
+//! `Overtype`, `autoSurround`, `autoIndent`, plus the bracket pair list.
+//! Format-on-type/paste and linked editing are LSP features the app wires.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -9,16 +10,10 @@ use serde::{Deserialize, Serialize};
 pub struct AutoEdit {
     pub auto_closing_brackets: AutoClosingPairs,
     pub auto_closing_quotes: AutoClosingPairs,
-    pub auto_closing_comments: AutoClosingPairs,
     pub auto_closing_delete: AutoClosingAuto,
     pub auto_closing_overtype: AutoClosingAuto,
     pub auto_surround: AutoSurround,
     pub auto_indent: AutoIndent,
-    pub auto_indent_on_paste: bool,
-    pub format_on_type: bool,
-    pub format_on_paste: bool,
-    pub linked_editing: bool,
-    pub trim_auto_whitespace: bool,
     pub pairs: Vec<(char, char)>,
 }
 
@@ -67,16 +62,10 @@ impl Default for AutoEdit {
         Self {
             auto_closing_brackets: AutoClosingPairs::LanguageDefined,
             auto_closing_quotes: AutoClosingPairs::LanguageDefined,
-            auto_closing_comments: AutoClosingPairs::LanguageDefined,
             auto_closing_delete: AutoClosingAuto::Auto,
             auto_closing_overtype: AutoClosingAuto::Auto,
             auto_surround: AutoSurround::LanguageDefined,
             auto_indent: AutoIndent::Advanced,
-            auto_indent_on_paste: true,
-            format_on_type: false,
-            format_on_paste: false,
-            linked_editing: false,
-            trim_auto_whitespace: true,
             pairs: vec![('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')],
         }
     }

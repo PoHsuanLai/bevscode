@@ -25,8 +25,7 @@ use crate::plugin::scroll_animator::ScrollAnimator;
 
 use crate::plugin::{ApplyStateSet, InputSet};
 use crate::settings::{
-    BracketConfig, CursorLine, EditorTheme, EditorUi, GutterConfig, Indentation, Performance,
-    SyntaxColors, Wrapping,
+    BracketConfig, CursorLine, EditorTheme, EditorUi, GutterConfig, Indentation, SyntaxColors,
 };
 use crate::types::{
     BracketMatchRects, BracketMatchState, CaretRects, CodeEditor, CursorLineRects, CursorState,
@@ -80,8 +79,6 @@ fn spawn_editor(app: &mut App, text: &str) -> Entity {
         SyntaxColors::default(),
         EditorUi::default(),
         Indentation::default(),
-        Wrapping::default(),
-        Performance::default(),
         GutterConfig::default(),
         CursorLine::default(),
     );
@@ -380,4 +377,43 @@ fn animator_drives_current_to_target_within_duration() {
         "ScrollPosition.y never reached target after 30 frames: final={final_v:.2}, target={target_y:.2}\n{}",
         dump(),
     );
+}
+
+/// Soft-wrapped text never scrolls sideways to reveal the caret: with
+/// `TextLayout` breaking lines (and `TextWrap::width` left `None`, wrapping
+/// to the node), a caret far along a long line keeps `target.x` at 0. The
+/// same caret without wrap scrolls right.
+#[test]
+fn wrapped_text_does_not_reveal_the_caret_sideways() {
+    for (linebreak, scrolls) in [
+        (bevy::text::LineBreak::WordBoundary, false),
+        (bevy::text::LineBreak::NoWrap, true),
+    ] {
+        let mut app = make_test_app();
+        app.add_systems(
+            Update,
+            crate::plugin::ui_elements::auto_scroll_to_cursor
+                .run_if(crate::plugin::ui_elements::should_auto_scroll)
+                .in_set(ApplyStateSet),
+        );
+        let text = format!("{}\n", "word ".repeat(100));
+        let entity = spawn_editor(&mut app, &text);
+        app.world_mut()
+            .get_mut::<bevy::text::TextLayout>(entity)
+            .unwrap()
+            .linebreak = linebreak;
+        // The widest line, as layout would report it unwrapped.
+        app.world_mut()
+            .get_mut::<ContentMetrics>(entity)
+            .unwrap()
+            .max_content_width = 4000.0;
+        app.world_mut()
+            .get_mut::<CursorState>(entity)
+            .unwrap()
+            .position = 400.into();
+        app.update();
+        app.update();
+        let x = app.world().get::<ScrollAnimator>(entity).unwrap().target.x;
+        assert_eq!(x > 0.0, scrolls, "{linebreak:?}: target.x = {x}");
+    }
 }

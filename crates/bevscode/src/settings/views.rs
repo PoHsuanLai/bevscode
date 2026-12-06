@@ -9,7 +9,7 @@
 use bevy::ecs::query::QueryData;
 use bevy::text::TextFont;
 use bevy::ui::{ComputedNode, ScrollPosition};
-use bevy_instanced_text::{DisplayLayout, InstancedText, MonoCellWidth, TextWrap};
+use bevy_instanced_text::{DisplayLayout, InstancedText, MonoCellWidth};
 use bevy_instanced_text_editor::{CursorState, RopeBuffer};
 
 use crate::settings::ScrollConfig;
@@ -113,7 +113,7 @@ pub struct GutterLayoutView {
 }
 
 /// Scroll-target shape — animator + content metrics + scroll config +
-/// mutable cursor + optional [`TextWrap`] (for wrap-aware horizontal
+/// mutable cursor + optional `TextLayout` (for wrap-aware horizontal
 /// gating). Mutability lets the auto-scroll system both *seed* the
 /// animator's target and record the cursor offset it scrolled to.
 #[derive(QueryData)]
@@ -124,5 +124,5 @@ pub struct ScrollTargetView {
     pub cursor: &'static CursorState,
     pub scrolled_to: &'static mut crate::plugin::ui_elements::ScrolledToCursor,
     pub scroll_cfg: &'static ScrollConfig,
-    pub bounds: Option<&'static TextWrap>,
+    pub text_layout: Option<&'static bevy::text::TextLayout>,
 }

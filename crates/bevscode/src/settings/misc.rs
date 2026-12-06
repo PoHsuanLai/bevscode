@@ -1,7 +1,6 @@
-//! Catch-all editor toggles — Monaco `readOnly`, `contextmenu`, `links`,
-//! `dragAndDrop`, `mouseStyle`, `accessibilitySupport` and `tabFocusMode`.
-//! Monaco's `automaticLayout` has no equivalent: the host lays the editor's
-//! `Node` out.
+//! Catch-all editor toggles — Monaco `readOnly`, `links` and `tabFocusMode`.
+//! The pointer cursor policy beyond text/gutter/link is the host's
+//! (`EntityCursor`), and the host lays the editor's `Node` out.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -10,41 +9,15 @@ use serde::{Deserialize, Serialize};
 #[reflect(Component, Default, Debug)]
 pub struct Misc {
     pub read_only: bool,
-    pub contextmenu: bool,
     pub links: bool,
-    pub drag_and_drop: bool,
-    pub mouse_style: MouseStyle,
-    pub accessibility_support: AccessibilitySupport,
     pub tab_focus_mode: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
-#[reflect(Debug, PartialEq)]
-pub enum MouseStyle {
-    #[default]
-    Text,
-    Default,
-    Copy,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
-#[reflect(Debug, PartialEq)]
-pub enum AccessibilitySupport {
-    #[default]
-    Auto,
-    Off,
-    On,
 }
 
 impl Default for Misc {
     fn default() -> Self {
         Self {
             read_only: false,
-            contextmenu: true,
             links: true,
-            drag_and_drop: true,
-            mouse_style: MouseStyle::Text,
-            accessibility_support: AccessibilitySupport::Auto,
             tab_focus_mode: false,
         }
     }

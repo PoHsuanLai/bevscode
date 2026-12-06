@@ -1,7 +1,6 @@
 //! IntelliSense / suggestions / hover / inlay hints — Monaco
 //! `quickSuggestions*`, `suggestOnTriggerCharacters`, `acceptSuggestionOn*`,
-//! `snippetSuggestions`, `tabCompletion`, `wordBasedSuggestions`,
-//! `parameterHints`, `hover`, `inlayHints`, `inlineSuggest`, `codeLens`.
+//! `tabCompletion`, `parameterHints`, `hover`, `inlayHints`.
 //!
 //! Cfg-gated on the `lsp` feature.
 
@@ -12,19 +11,13 @@ use serde::{Deserialize, Serialize};
 #[reflect(Component, Default, Debug)]
 pub struct Suggest {
     pub quick_suggestions: QuickSuggestions,
-    pub quick_suggestions_delay_ms: u32,
     pub on_trigger_characters: bool,
     pub accept_on_enter: AcceptSuggestionOnEnter,
     pub accept_on_commit_character: bool,
-    pub snippet_suggestions: SnippetSuggestions,
     pub tab_completion: TabCompletion,
     pub parameter_hints: ParameterHints,
     pub hover: Hover,
     pub inlay_hints: InlayHints,
-    pub inline_suggest: InlineSuggest,
-    pub code_lens: bool,
-    pub show_unused: bool,
-    pub show_deprecated: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Reflect)]
@@ -55,16 +48,6 @@ pub enum AcceptSuggestionOnEnter {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
 #[reflect(Debug, PartialEq)]
-pub enum SnippetSuggestions {
-    Top,
-    Bottom,
-    #[default]
-    Inline,
-    None,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
-#[reflect(Debug, PartialEq)]
 pub enum TabCompletion {
     On,
     #[default]
@@ -76,7 +59,6 @@ pub enum TabCompletion {
 #[reflect(Debug)]
 pub struct ParameterHints {
     pub enabled: bool,
-    pub cycle: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Reflect)]
@@ -85,9 +67,6 @@ pub struct Hover {
     pub enabled: bool,
     pub delay_ms: u32,
     pub hiding_delay_ms: u32,
-    pub sticky: bool,
-    pub above: bool,
-    pub show_long_line_warning: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Reflect)]
@@ -109,24 +88,6 @@ pub enum InlayHintsEnabled {
     Off,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Reflect)]
-#[reflect(Debug)]
-pub struct InlineSuggest {
-    pub enabled: bool,
-    pub show_toolbar: InlineSuggestShowToolbar,
-    pub suppress_suggestions: bool,
-    pub keep_on_blur: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
-#[reflect(Debug, PartialEq)]
-pub enum InlineSuggestShowToolbar {
-    Always,
-    #[default]
-    OnHover,
-    Never,
-}
-
 impl Default for QuickSuggestions {
     fn default() -> Self {
         Self {
@@ -139,10 +100,7 @@ impl Default for QuickSuggestions {
 
 impl Default for ParameterHints {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            cycle: true,
-        }
+        Self { enabled: true }
     }
 }
 
@@ -152,9 +110,6 @@ impl Default for Hover {
             enabled: true,
             delay_ms: 300,
             hiding_delay_ms: 300,
-            sticky: true,
-            above: true,
-            show_long_line_warning: true,
         }
     }
 }
@@ -170,34 +125,17 @@ impl Default for InlayHints {
     }
 }
 
-impl Default for InlineSuggest {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            show_toolbar: InlineSuggestShowToolbar::OnHover,
-            suppress_suggestions: false,
-            keep_on_blur: false,
-        }
-    }
-}
-
 impl Default for Suggest {
     fn default() -> Self {
         Self {
             quick_suggestions: QuickSuggestions::default(),
-            quick_suggestions_delay_ms: 10,
             on_trigger_characters: true,
             accept_on_enter: AcceptSuggestionOnEnter::On,
             accept_on_commit_character: true,
-            snippet_suggestions: SnippetSuggestions::Inline,
             tab_completion: TabCompletion::Off,
             parameter_hints: ParameterHints::default(),
             hover: Hover::default(),
             inlay_hints: InlayHints::default(),
-            inline_suggest: InlineSuggest::default(),
-            code_lens: true,
-            show_unused: true,
-            show_deprecated: true,
         }
     }
 }

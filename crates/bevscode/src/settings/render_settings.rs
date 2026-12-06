@@ -1,6 +1,5 @@
-//! Rendering toggles — Monaco `renderWhitespace`, `renderControlCharacters`,
-//! `renderFinalNewline`, `renderValidationDecorations`, `stopRenderingLineAfter`,
-//! and the `colorDecorators*` family.
+//! Rendering toggles — Monaco `renderWhitespace`, `renderFinalNewline`,
+//! `renderValidationDecorations` and `stopRenderingLineAfter`.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -9,13 +8,9 @@ use serde::{Deserialize, Serialize};
 #[reflect(Component, Default, Debug)]
 pub struct RenderSettings {
     pub render_whitespace: RenderWhitespace,
-    pub render_control_characters: bool,
     pub render_final_newline: RenderFinalNewline,
     pub render_validation_decorations: RenderValidationDecorations,
     pub stop_rendering_line_after: u32,
-    pub color_decorators: bool,
-    pub color_decorators_activated_on: ColorDecoratorsActivatedOn,
-    pub color_decorators_limit: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
@@ -47,26 +42,13 @@ pub enum RenderValidationDecorations {
     Off,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
-#[reflect(Debug, PartialEq)]
-pub enum ColorDecoratorsActivatedOn {
-    #[default]
-    ClickAndHover,
-    Click,
-    Hover,
-}
-
 impl Default for RenderSettings {
     fn default() -> Self {
         Self {
             render_whitespace: RenderWhitespace::Selection,
-            render_control_characters: true,
             render_final_newline: RenderFinalNewline::On,
             render_validation_decorations: RenderValidationDecorations::Editable,
             stop_rendering_line_after: 10_000,
-            color_decorators: true,
-            color_decorators_activated_on: ColorDecoratorsActivatedOn::ClickAndHover,
-            color_decorators_limit: 500,
         }
     }
 }

@@ -753,7 +753,10 @@ pub(crate) fn auto_scroll_to_cursor(mut editor_query: AutoScrollQuery) {
             target.y = target.y.clamp(0.0, max_scroll);
         }
 
-        let wrap_on = scroll_target.bounds.is_some_and(|b| b.width.is_some());
+        // Soft-wrapped text never scrolls sideways.
+        let wrap_on = scroll_target
+            .text_layout
+            .is_some_and(|l| l.linebreak != bevy::text::LineBreak::NoWrap);
         if wrap_on {
             target.x = 0.0;
         } else {

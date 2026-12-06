@@ -484,7 +484,7 @@ fn run_detect_indentation(
 
 /// Keep the editor's own `EntityCursor` in step with what the pointer is
 /// over: an arrow over the gutter, a hand over a link while Ctrl/Cmd is held,
-/// otherwise `Misc::mouse_style`. The host's `CursorIconPlugin` (or Feathers)
+/// otherwise the text cursor. The host's `CursorIconPlugin` (or Feathers)
 /// copies the hovered entity's `EntityCursor` to the window; the editor never
 /// touches a window.
 fn sync_entity_cursor(mut editors: CursorEditorQuery, keyboard: Option<Res<ButtonInput<KeyCode>>>) {
@@ -503,11 +503,7 @@ fn sync_entity_cursor(mut editors: CursorEditorQuery, keyboard: Option<Res<Butto
         } else if misc.links && hovered_link.0.is_some() && ctrl_held {
             SystemCursorIcon::Pointer
         } else {
-            match misc.mouse_style {
-                crate::settings::MouseStyle::Text => SystemCursorIcon::Text,
-                crate::settings::MouseStyle::Default => SystemCursorIcon::Default,
-                crate::settings::MouseStyle::Copy => SystemCursorIcon::Copy,
-            }
+            SystemCursorIcon::Text
         };
         let next = bevy::picking::cursor::EntityCursor::System(target);
         if *cursor != next {
