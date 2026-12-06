@@ -54,8 +54,18 @@ impl VisibleLines {
 
     /// The first row of `buffer_line`, at scroll `scroll_y`.
     pub fn first_row_of(&self, buffer_line: u32, scroll_y: f32) -> Option<VisibleLine> {
-        self.rows_at(scroll_y)
-            .find(|row| row.buffer_line == buffer_line && !row.continuation)
+        // Rows are in buffer-line order.
+        let i = self
+            .lines
+            .partition_point(|row| row.buffer_line < buffer_line);
+        let row = self
+            .lines
+            .get(i)
+            .filter(|row| row.buffer_line == buffer_line)?;
+        Some(VisibleLine {
+            y: row.y + self.scroll_y - scroll_y,
+            ..*row
+        })
     }
 
     /// The buffer line of the row at `y` (px from the editor node's top),
@@ -74,6 +84,7 @@ type PublishQuery<'w, 's> = Query<
         Ref<'static, DisplayLayout>,
         Ref<'static, FoldState>,
         &'static ScrollPosition,
+        &'static bevy::ui::ComputedNode,
         &'static mut VisibleLines,
     ),
     With<CodeEditor>,
@@ -82,25 +93,38 @@ type PublishQuery<'w, 's> = Query<
 /// Publish each editor's [`VisibleLines`] after its layout, when the layout
 /// or the folds changed.
 pub fn publish_visible_lines(mut editors: PublishQuery) {
-    for (layout, folds, scroll, mut visible) in &mut editors {
+    for (layout, folds, scroll, node, mut visible) in &mut editors {
         if !layout.is_changed() && !folds.is_changed() {
             continue;
         }
+        // Fold starts, folded if any region starting there is.
+        let mut fold_starts: bevy::platform::collections::HashMap<usize, bool> = Default::default();
+        for region in &folds.regions {
+            *fold_starts.entry(region.start_line).or_default() |= region.is_folded;
+        }
+        // The scroll the rows were laid out at, recovered from the first
+        // row (`y_top = text_area_top - scroll + display_row * line_height`),
+        // not today's `ScrollPosition`, which may have moved since.
+        let text_area_top = node.content_inset().min_inset.y * node.inverse_scale_factor();
+        let scroll_y = layout.lines.first().map_or(scroll.y, |row| {
+            text_area_top + row.display_row.0 as f32 * layout.line_height - row.y_top
+        });
         let next = VisibleLines {
-            scroll_y: scroll.y,
+            scroll_y,
             lines: layout
                 .lines
                 .iter()
                 .map(|row| {
-                    let line = row.buffer_row.as_usize();
-                    let foldable = !row.is_wrap_continuation && folds.is_foldable_line(line);
+                    let fold = (!row.is_wrap_continuation)
+                        .then(|| fold_starts.get(&row.buffer_row.as_usize()).copied())
+                        .flatten();
                     VisibleLine {
                         buffer_line: row.buffer_row.0,
                         y: row.y_top,
                         height: row.line_height.unwrap_or(layout.line_height),
                         continuation: row.is_wrap_continuation,
-                        foldable,
-                        folded: foldable && folds.is_folded_line(line),
+                        foldable: fold.is_some(),
+                        folded: fold == Some(true),
                     }
                 })
                 .collect(),

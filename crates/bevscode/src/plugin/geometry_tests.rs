@@ -391,3 +391,52 @@ fn line_numbers_skip_the_rows_a_wrapped_line_continues_on() {
     expected.extend(["2", "3", "4"]);
     assert_eq!(text.split('\n').collect::<Vec<_>>(), expected);
 }
+
+/// `VisibleLines::scroll_y` is the scroll the rows were laid out at, even
+/// when `ScrollPosition` moved after the layout.
+#[test]
+fn visible_lines_record_the_layouts_scroll() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    app.world_mut()
+        .get_mut::<bevy::ui::ScrollPosition>(entity)
+        .unwrap()
+        .y = 30.0;
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    let visible = app
+        .world()
+        .get::<crate::display_map::VisibleLines>(entity)
+        .unwrap();
+    assert_eq!(visible.scroll_y, 0.0);
+    let first = visible.rows_at(30.0).next().unwrap();
+    assert_eq!(first.y, visible.lines[0].y - 30.0);
+}
+
+/// A gutter spawned after the editor published its rows still gets them,
+/// though nothing it watches changes afterwards.
+#[test]
+fn a_gutter_spawned_late_is_filled() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, "a\nb\n");
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(bevy_instanced_text::MonoFontFaces::default());
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    app.add_systems(Update, crate::plugin::line_numbers::sync_gutter_text_view);
+    app.update();
+    app.update();
+    app.world_mut()
+        .run_system_once(crate::plugin::line_numbers::setup_gutter_text_view)
+        .unwrap();
+    app.update();
+
+    let mut views = app
+        .world_mut()
+        .query::<(&crate::types::GutterTextView, &InstancedText<String>)>();
+    let (_, text) = views.single(app.world()).unwrap();
+    assert_eq!(text.as_str(), "1\n2\n3");
+}

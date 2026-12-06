@@ -148,6 +148,10 @@ pub(crate) fn setup_gutter_text_view(
 /// (blank for a wrapped line's later rows), offset so each lands beside its
 /// editor row at the editor's current scroll.
 ///
+/// The number text has one line height, the editor's: rows whose layout
+/// overrides their height would put the numbers below them out of step
+/// (the editor's layout doesn't override any today).
+///
 /// Runs in PostUpdate before `TextLayoutSystems`.
 pub(crate) fn sync_gutter_text_view(
     mut commands: Commands,
@@ -220,7 +224,10 @@ pub(crate) fn sync_gutter_text_view(
             g_color.0 = theme.line_numbers;
         }
 
-        if !visible.is_changed()
+        // A gutter spawned after the rows were published starts empty.
+        let fresh = g_buffer.is_added() || (g_buffer.is_empty() && !visible.lines.is_empty());
+        if !fresh
+            && !visible.is_changed()
             && !ui.is_changed()
             && !render.is_changed()
             && !colors_changed
@@ -314,11 +321,10 @@ pub(crate) fn sync_gutter_text_font(
 }
 
 /// Track the [`GutterContainer`]'s `Node::width` to the resolved
-/// `GutterConfig::gutter_width` for its editor, and its `Node::top`
-/// to the editor's `Padding::top` — the single source of truth for
-/// the row-0 anchor shared with the code text view (see module docs).
-/// Runs each frame in PostUpdate before line-number layout so the
-/// container is sized + placed before its TextView child paints.
+/// `GutterConfig::gutter_width` for its editor. The container spans the
+/// editor's full height (top and bottom 0): rows come from `VisibleLines`
+/// in px from the editor's top, padding included. Runs each frame in
+/// PostUpdate before line-number layout.
 pub(crate) fn sync_gutter_container(
     editors: Query<&GutterConfig, With<CodeEditor>>,
     mut containers: Query<(&GutterContainer, &mut Node)>,
