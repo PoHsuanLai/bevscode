@@ -15,10 +15,9 @@
 //! screen-to-row through `text_view::row_at_y`: both read the
 //! `DisplayLayout`, so folds, soft wrap and per-row heights are accounted for.
 
-use crate::settings::{EditorRenderView, GutterConfig};
+use crate::settings::EditorRenderView;
 use crate::text_view::InstancedText;
 use crate::types::*;
-use bevy::picking::events::PointerMove;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -69,62 +68,6 @@ pub(crate) fn hit_to_local_px(
     let inv = computed.inverse_scale_factor();
     let size = computed.size() * inv;
     Some(Vec2::new((norm.x + 0.5) * size.x, (norm.y + 0.5) * size.y))
-}
-
-/// Fold-gutter click observer: toggle fold regions when the click lands in
-/// the narrow strip just before the gutter separator.
-pub fn on_fold_gutter_press(
-    trigger: On<PointerPress>,
-    mut editor_query: Query<
-        (
-            &ComputedNode,
-            &GutterConfig,
-            &mut FoldState,
-            &bevy_instanced_text::DisplayLayout,
-            &crate::settings::Folding,
-        ),
-        With<CodeEditor>,
-    >,
-) {
-    if trigger.event().button != PointerButton::Primary {
-        return;
-    }
-    let entity = trigger.event().entity;
-    let Ok((computed, gutter, mut fold_state, layout, folding)) = editor_query.get_mut(entity)
-    else {
-        return;
-    };
-    if !folding.enabled {
-        return;
-    }
-    let Some(local_pos) = hit_to_local_px(&trigger.event().hit, computed) else {
-        return;
-    };
-
-    let chevron_active = matches!(
-        folding.show_controls,
-        crate::settings::ShowFoldingControls::Always
-            | crate::settings::ShowFoldingControls::Mouseover
-    );
-    let strip_start = if chevron_active {
-        gutter.chevron.left
-    } else {
-        gutter.glyph.left
-    };
-    let strip_end = gutter.gutter_width + 5.0;
-    if local_pos.x < strip_start || local_pos.x >= strip_end {
-        return;
-    }
-
-    let Some(buffer_line) =
-        crate::plugin::gutter_decorations::buffer_line_at_y(layout, local_pos.y)
-    else {
-        return;
-    };
-
-    if fold_state.is_foldable_line(buffer_line) {
-        fold_state.toggle_fold_at_line(buffer_line);
-    }
 }
 
 /// Click-past-EOL observer: when `Folding::unfold_on_click_after_eol` is set,
@@ -224,55 +167,11 @@ pub fn on_alt_click(
     sel.refresh_primary_cursor(&mut cursor);
 }
 
-/// Track the buffer line currently under the pointer and whether the pointer
-/// sits over the gutter strip. Drives gutter chevron rendering for
-/// `Folding::show_controls::Mouseover` and the editor's `EntityCursor`
-/// (`sync_entity_cursor`).
-pub fn on_pointer_move_for_gutter_hover(
-    trigger: On<PointerMove>,
-    mut editor_query: Query<
-        (
-            &ComputedNode,
-            &GutterConfig,
-            &DisplayLayout,
-            &mut HoveredGutterLine,
-            &mut HoveredInGutter,
-        ),
-        With<CodeEditor>,
-    >,
-) {
-    let entity = trigger.event().entity;
-    let Ok((computed, gutter, layout, mut hovered, mut in_gutter)) = editor_query.get_mut(entity)
-    else {
-        return;
-    };
-    let Some(local_pos) = hit_to_local_px(&trigger.event().hit, computed) else {
-        if hovered.0.is_some() {
-            hovered.0 = None;
-        }
-        if in_gutter.0 {
-            in_gutter.0 = false;
-        }
-        return;
-    };
-
-    let over_gutter = local_pos.x < gutter.gutter_width;
-    if in_gutter.0 != over_gutter {
-        in_gutter.0 = over_gutter;
-    }
-
-    let next = crate::plugin::gutter_decorations::buffer_line_at_y(layout, local_pos.y);
-    if hovered.0 != next {
-        hovered.0 = next;
-    }
-}
-
 type HoverResetQuery<'w, 's> = Query<
     'w,
     's,
     (
         &'static mut HoveredGutterLine,
-        &'static mut HoveredInGutter,
         &'static mut crate::plugin::HoveredLink,
     ),
     With<CodeEditor>,
@@ -285,14 +184,11 @@ pub fn on_pointer_leave_reset_hover(
     trigger: On<bevy::picking::events::PointerLeave>,
     mut editors: HoverResetQuery,
 ) {
-    let Ok((mut line, mut in_gutter, mut link)) = editors.get_mut(trigger.event().entity) else {
+    let Ok((mut line, mut link)) = editors.get_mut(trigger.event().entity) else {
         return;
     };
     if line.0.is_some() {
         line.0 = None;
-    }
-    if in_gutter.0 {
-        in_gutter.0 = false;
     }
     if link.0.is_some() {
         link.0 = None;
@@ -317,7 +213,6 @@ mod hover_reset_tests {
             .spawn((
                 CodeEditor,
                 HoveredGutterLine(Some(3)),
-                HoveredInGutter(true),
                 crate::plugin::HoveredLink(Some(0)),
             ))
             .id();
@@ -340,7 +235,6 @@ mod hover_reset_tests {
 
         let world = app.world();
         assert_eq!(world.get::<HoveredGutterLine>(editor).unwrap().0, None);
-        assert!(!world.get::<HoveredInGutter>(editor).unwrap().0);
         assert_eq!(
             world.get::<crate::plugin::HoveredLink>(editor).unwrap().0,
             None

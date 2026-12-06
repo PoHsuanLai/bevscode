@@ -4,15 +4,15 @@
 //! entries are filtered here and rendered as glyph-margin icons
 //! instead (see `markers.rs`).
 //!
-//! Bars are *child UI Nodes* of the editor (`BackgroundColor`-tinted),
-//! not GPU overlays — so Taffy clips them to the gutter region and
-//! they cannot spill into the code area.
+//! Bars are child UI nodes of a [`ChangeBars`] part
+//! (`BackgroundColor`-tinted), clipped to it.
 
-use crate::types::{CodeEditor, GutterContainer};
+use crate::gutter::{ChangeBars, EditorPartOf};
+use crate::types::CodeEditor;
 use crate::ui_kit::GutterTokens;
 use bevy::prelude::*;
 
-use super::common::{diff_place, group_pools_by_editor, RowGeometry};
+use super::common::{diff_place, RowGeometry};
 
 /// One bar in the line-decoration strip.
 #[derive(Clone, Debug, Reflect)]
@@ -48,46 +48,41 @@ pub struct GutterDecorations(pub Vec<LineDecoration>);
 #[derive(Component, Reflect, Clone, Copy)]
 #[reflect(Component)]
 pub struct GutterDecorationBar {
-    pub editor: Entity,
     pub line: usize,
 }
+
+type BarEditors<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static GutterDecorations,
+        &'static crate::display_map::VisibleLines,
+        &'static bevy::ui::ScrollPosition,
+    ),
+    With<CodeEditor>,
+>;
 
 pub(crate) fn sync_gutter_decoration_bars(
     mut commands: Commands,
     tokens: Option<Res<GutterTokens>>,
-    editors: Query<
-        (
-            Entity,
-            &GutterDecorations,
-            crate::settings::GutterLayoutView,
-        ),
-        With<CodeEditor>,
-    >,
+    parts: Query<(Entity, &ChangeBars, &EditorPartOf, Option<&Children>)>,
+    editors: BarEditors,
     mut existing: Query<(
-        Entity,
-        &GutterDecorationBar,
+        &mut GutterDecorationBar,
         &mut Node,
         &mut BackgroundColor,
         &mut Visibility,
     )>,
-    containers: Query<(Entity, &GutterContainer)>,
 ) {
     let tokens = tokens.map(|t| t.clone()).unwrap_or_default();
-    let mut by_editor = group_pools_by_editor(
-        existing.iter().map(|(id, bar, ..)| (id, bar)),
-        |bar: &GutterDecorationBar| bar.editor,
-    );
 
-    for (editor_entity, decorations, gl) in editors.iter() {
-        if gl.gutter.bar.is_empty() {
+    for (part, bars, part_of, children) in &parts {
+        let Ok((decorations, visible, scroll)) = editors.get(part_of.0) else {
             continue;
-        }
-
-        let bar_width: f32 = tokens.bar_width.min(gl.gutter.bar.width);
-        // Bar centered inside its sub-column at the right edge of the
-        // decorations band. Centering keeps the bar in place when the
-        // chevron sub-column toggles on/off (folding controls visible).
-        let bar_left = gl.gutter.bar.place_square(bar_width).round().max(0.0);
+        };
+        let column = bars.width.max(0.0);
+        let bar_width: f32 = tokens.bar_width.min(column);
+        let bar_left = ((column - bar_width) * 0.5).round().max(0.0);
         let bar_radius = tokens.bar_radius.max(0.5);
 
         let active: Vec<&LineDecoration> = decorations
@@ -96,78 +91,69 @@ pub(crate) fn sync_gutter_decoration_bars(
             .filter(|d| !matches!(d.kind, DecorationKind::Deleted))
             .collect();
 
-        let pool = by_editor.entry(editor_entity).or_default();
+        let mut pool: Vec<Entity> = children
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|child| existing.contains(*child))
+            .collect();
 
-        // Pool slot N corresponds to `active[N]` permanently across
-        // frames. Hidden lines (collapsed by a fold) keep their slot
-        // hidden in place rather than skipped, so the remaining slots
-        // never need to swap colour or kind mid-frame. (Consistency
-        // with `markers.rs` / `chevrons.rs` — keeps decoration
-        // identity tied to the host's input ordering.)
+        // Pool slot N corresponds to `active[N]` across frames; hidden lines
+        // keep their slot hidden in place (as in `markers.rs`).
         for (idx, dec) in active.iter().enumerate() {
-            let geom = RowGeometry::compute(dec.line, gl.visible, gl.scroll.y);
             let line = dec.line;
-            let color = dec.color;
-
-            if let Some(geom) = geom {
-                let height_px = geom.line_height_px.round();
-                let bar_color = color.with_alpha(color.alpha() * tokens.bar_alpha);
+            let bar_color = dec.color.with_alpha(dec.color.alpha() * tokens.bar_alpha);
+            let Some(geom) = RowGeometry::compute(line, visible, scroll.y) else {
                 if let Some(&entity) = pool.get(idx) {
-                    if let Ok((_, _bar, mut node, mut bg, mut vis)) = existing.get_mut(entity) {
-                        diff_place(&mut node, bar_left, geom.top_px, bar_width, height_px);
-                        if bg.0 != bar_color {
-                            bg.0 = bar_color;
+                    if let Ok((_, _, _, mut vis)) = existing.get_mut(entity) {
+                        if *vis != Visibility::Hidden {
+                            *vis = Visibility::Hidden;
                         }
-                        if *vis != Visibility::Inherited {
-                            *vis = Visibility::Inherited;
-                        }
-                        commands.entity(entity).insert(GutterDecorationBar {
-                            editor: editor_entity,
-                            line,
-                        });
-                    }
-                } else {
-                    let id = commands
-                        .spawn((
-                            GutterDecorationBar {
-                                editor: editor_entity,
-                                line,
-                            },
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(bar_left),
-                                top: Val::Px(geom.top_px),
-                                width: Val::Px(bar_width),
-                                height: Val::Px(height_px),
-                                border_radius: BorderRadius::all(Val::Px(bar_radius)),
-                                ..default()
-                            },
-                            BackgroundColor(bar_color),
-                            bevy::picking::Pickable::IGNORE,
-                            Name::new("GutterDecorationBar"),
-                        ))
-                        .id();
-                    if let Some(parent) = containers
-                        .iter()
-                        .find_map(|(eid, c)| (c.editor == editor_entity).then_some(eid))
-                    {
-                        commands.entity(parent).add_child(id);
-                    }
-                    pool.push(id);
-                }
-            } else if let Some(&entity) = pool.get(idx) {
-                if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
-                    if *vis != Visibility::Hidden {
-                        *vis = Visibility::Hidden;
                     }
                 }
+                continue;
+            };
+            let height_px = geom.line_height_px.round();
+            if let Some(&entity) = pool.get(idx) {
+                if let Ok((mut bar, mut node, mut bg, mut vis)) = existing.get_mut(entity) {
+                    diff_place(&mut node, bar_left, geom.top_px, bar_width, height_px);
+                    if bg.0 != bar_color {
+                        bg.0 = bar_color;
+                    }
+                    if *vis != Visibility::Inherited {
+                        *vis = Visibility::Inherited;
+                    }
+                    if bar.line != line {
+                        bar.line = line;
+                    }
+                }
+            } else {
+                let id = commands
+                    .spawn((
+                        GutterDecorationBar { line },
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(bar_left),
+                            top: Val::Px(geom.top_px),
+                            width: Val::Px(bar_width),
+                            height: Val::Px(height_px),
+                            border_radius: BorderRadius::all(Val::Px(bar_radius)),
+                            ..default()
+                        },
+                        BackgroundColor(bar_color),
+                        bevy::picking::Pickable::IGNORE,
+                        Name::new("GutterDecorationBar"),
+                        ChildOf(part),
+                    ))
+                    .id();
+                pool.push(id);
             }
         }
 
-        // Any pool entries past `active.len()` came from a previous
-        // frame with more bars; hide them.
+        // Pool entries past `active.len()` came from a frame with more bars;
+        // hide them.
         for &entity in pool.iter().skip(active.len()) {
-            if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
+            if let Ok((_, _, _, mut vis)) = existing.get_mut(entity) {
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }

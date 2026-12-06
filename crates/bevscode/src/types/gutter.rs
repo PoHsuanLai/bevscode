@@ -1,21 +1,13 @@
-//! Gutter, cursor, separator and selection-highlight marker components.
+//! Gutter hover, cursor and selection-highlight marker components.
 
 use bevy::prelude::*;
 
-/// Buffer line currently under the pointer, used by gutter chevrons under
-/// `Folding::show_controls::Mouseover`. `None` when the pointer is outside
-/// the editor or has not moved since the last frame.
+/// Buffer line under the pointer while it is over one of the editor's
+/// gutter parts, used by fold chevrons under
+/// `Folding::show_controls::Mouseover`. `None` otherwise.
 #[derive(Component, Default, Clone, Copy, Reflect)]
 #[reflect(Component, Default)]
 pub struct HoveredGutterLine(pub Option<usize>);
-
-/// `true` when the pointer is over the gutter strip (line numbers,
-/// chevrons), not the text area. Drives `sync_entity_cursor` so the
-/// arrow shows over the gutter and the I-beam over text — matching
-/// VSCode / Sublime behavior.
-#[derive(Component, Default, Clone, Copy, Reflect)]
-#[reflect(Component, Default)]
-pub struct HoveredInGutter(pub bool);
 
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -23,29 +15,6 @@ pub struct EditorCursor {
     /// 0 = primary cursor; higher indices are multi-cursor additions.
     pub cursor_index: usize,
 }
-
-#[derive(Component, Default, Reflect)]
-#[reflect(Component, Default)]
-pub struct LineNumbers;
-
-#[derive(Component, Reflect)]
-#[reflect(Component)]
-pub struct GutterContainer {
-    pub editor: Entity,
-}
-
-#[derive(Component, Reflect)]
-#[reflect(Component)]
-pub struct GutterTextView {
-    /// Editor entity this gutter belongs to.
-    pub editor: Entity,
-}
-
-/// The 1 px line between the gutter and the text: a UI child of its editor,
-/// kept at the gutter's right edge. `EditorUi::show_separator` toggles it.
-#[derive(Component, Default, Reflect)]
-#[reflect(Component, Default)]
-pub struct Separator;
 
 #[derive(Component, Reflect)]
 #[reflect(Component)]

@@ -21,13 +21,10 @@ use bevy::prelude::*;
     bevy_instanced_text::TextSelectionColor =
         bevy_instanced_text::TextSelectionColor(crate::settings::DEFAULT_SELECTION),
     crate::settings::EditorDecorationColors,
-    crate::settings::EditorUi,
-    crate::settings::GutterConfig,
     crate::settings::Indentation,
     crate::settings::BracketConfig,
     crate::settings::CursorLine,
     crate::settings::Guides,
-    crate::settings::Padding,
     crate::settings::Rulers,
     crate::settings::RenderSettings,
     crate::settings::Folding,
@@ -53,9 +50,8 @@ use bevy::prelude::*;
     crate::plugin::GlyphMarkers,
     crate::plugin::GutterDecorations,
     crate::types::gutter::HoveredGutterLine,
-    crate::types::gutter::HoveredInGutter,
     // The host's `CursorIconPlugin` (or Feathers) shows it while hovered;
-    // `sync_entity_cursor` swaps it over the gutter and links.
+    // `sync_entity_cursor` swaps it over links.
     bevy::picking::cursor::EntityCursor =
         bevy::picking::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Text)
 )]

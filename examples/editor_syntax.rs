@@ -57,69 +57,71 @@ fn spawn_editor(mut commands: Commands) {
         CursorLine, RenderLineHighlight, RenderSettings, RenderWhitespace, RulerOption,
     };
 
-    commands.spawn((
-        CodeEditor,
+    bevscode::gutter::spawn_code_editor(
+        &mut commands,
         Node {
             width: percent(100),
             height: percent(100),
             ..default()
         },
-        Rulers(vec![
-            RulerOption {
-                column: 80,
-                color: None,
+        (
+            CodeEditor,
+            Rulers(vec![
+                RulerOption {
+                    column: 80,
+                    color: None,
+                },
+                RulerOption {
+                    column: 120,
+                    color: None,
+                },
+            ]),
+            CursorLine {
+                render_line_highlight: RenderLineHighlight::All,
+                ..Default::default()
             },
-            RulerOption {
-                column: 120,
-                color: None,
+            RenderSettings {
+                render_whitespace: RenderWhitespace::All,
+                ..Default::default()
             },
-        ]),
-        CursorLine {
-            render_line_highlight: RenderLineHighlight::All,
-            ..Default::default()
-        },
-        RenderSettings {
-            render_whitespace: RenderWhitespace::All,
-            ..Default::default()
-        },
-        // Soft wrap to the editor's width.
-        TextLayout::default(),
-        GlyphMarkers(vec![
-            GlyphMarker {
-                line: 5,
-                kind: GlyphKind::Breakpoint,
-                color: Color::srgba(0.93, 0.36, 0.39, 1.0),
-            },
-            GlyphMarker {
-                line: 12,
-                kind: GlyphKind::DebugCurrent,
-                color: Color::srgba(0.40, 0.83, 0.40, 1.0),
-            },
-            GlyphMarker {
-                line: 18,
-                kind: GlyphKind::DiagnosticWarning,
-                color: Color::srgba(0.97, 0.69, 0.0, 1.0),
-            },
-        ]),
-        GutterDecorations(vec![
-            LineDecoration {
-                line: 3,
-                kind: DecorationKind::Added,
-                color: Color::srgb(0.32, 0.71, 0.45),
-            },
-            LineDecoration {
-                line: 4,
-                kind: DecorationKind::Modified,
-                color: Color::srgb(0.31, 0.55, 0.85),
-            },
-            LineDecoration {
-                line: 7,
-                kind: DecorationKind::Deleted,
-                color: Color::srgb(0.86, 0.31, 0.31),
-            },
-        ]),
-        Name::new("CodeEditor"),
-    ));
+            // Soft wrap to the editor's width.
+            TextLayout::default(),
+            GlyphMarkers(vec![
+                GlyphMarker {
+                    line: 5,
+                    kind: GlyphKind::Breakpoint,
+                    color: Color::srgba(0.93, 0.36, 0.39, 1.0),
+                },
+                GlyphMarker {
+                    line: 12,
+                    kind: GlyphKind::DebugCurrent,
+                    color: Color::srgba(0.40, 0.83, 0.40, 1.0),
+                },
+                GlyphMarker {
+                    line: 18,
+                    kind: GlyphKind::DiagnosticWarning,
+                    color: Color::srgba(0.97, 0.69, 0.0, 1.0),
+                },
+            ]),
+            GutterDecorations(vec![
+                LineDecoration {
+                    line: 3,
+                    kind: DecorationKind::Added,
+                    color: Color::srgb(0.32, 0.71, 0.45),
+                },
+                LineDecoration {
+                    line: 4,
+                    kind: DecorationKind::Modified,
+                    color: Color::srgb(0.31, 0.55, 0.85),
+                },
+                LineDecoration {
+                    line: 7,
+                    kind: DecorationKind::Deleted,
+                    color: Color::srgb(0.86, 0.31, 0.31),
+                },
+            ]),
+        ),
+    );
 }
 
 fn setup_camera(mut commands: Commands) {

@@ -95,8 +95,8 @@
 //! (`percent(100)` both ways fills its parent, or the window at the root).
 //! One `Camera2d` at the default origin is all the rendering side needs.
 //!
-//! The editor requires an `EntityCursor` (an I-beam; an arrow over the gutter,
-//! a hand over a Ctrl/Cmd-held link). Bevy shows the hovered entity's cursor
+//! The editor requires an `EntityCursor` (an I-beam; a hand over a
+//! Ctrl/Cmd-held link). Bevy shows the hovered entity's cursor
 //! when the app adds `bevy::picking::cursor::CursorIconPlugin`, which
 //! `DefaultPlugins` leaves out; Feathers adds it.
 //!
@@ -153,6 +153,7 @@
 //! keymap and no leafwing dependency; save and open are the app's.
 
 pub mod display_map;
+pub mod gutter;
 pub mod input;
 pub mod plugin;
 pub mod settings;
@@ -215,15 +216,19 @@ pub mod prelude {
     pub use crate::input::commands::*;
     pub use crate::types::{Selection, SelectionCollection};
 
-    pub use crate::settings::{EditorDecorationColors, GutterConfig};
+    pub use crate::gutter::{
+        spawn_code_editor, ChangeBars, CodeEditorRow, EditorPartOf, EditorParts, FoldGutter,
+        GlyphMargin, GutterPlugin, GutterSeparator, LineNumbers, LineNumbersMode,
+    };
+    pub use crate::settings::EditorDecorationColors;
 
     #[cfg(feature = "lsp")]
     pub use crate::completion::{CompletionFilter, CompletionMenu, WordCompletion};
     #[cfg(feature = "lsp")]
     pub use crate::lsp_ui_tempera::{LspPopupRoot, LspUiTemperaPlugin, LspUiViewSet};
     pub use crate::settings::{
-        AutoEdit, BracketConfig, CursorLine, EditorUi, Folding, Guides, Indentation, Misc, Padding,
-        RenderSettings, Rulers, ScrollConfig, SelectionConfig, SyntaxColors,
+        AutoEdit, BracketConfig, CursorLine, Folding, Guides, Indentation, Misc, RenderSettings,
+        Rulers, ScrollConfig, SelectionConfig, SyntaxColors,
     };
     #[cfg(feature = "lsp")]
     pub use crate::settings::{DiagnosticColors, LspConfig, Suggest};

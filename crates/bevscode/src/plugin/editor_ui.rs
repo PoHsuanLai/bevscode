@@ -4,8 +4,7 @@ use crate::text_view::CellPx;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
 
-use crate::settings::*;
-use crate::types::{CodeEditor, Separator};
+use crate::types::CodeEditor;
 
 use super::gutter_decorations::{
     drive_chevron_rotation, setup_icon_atlas, sync_fold_chevron_icons, sync_gutter_decoration_bars,
@@ -13,7 +12,6 @@ use super::gutter_decorations::{
 };
 use super::links::update_link_overlays;
 use super::{
-    setup_gutter_text_view, sync_gutter_container, sync_gutter_text_font, sync_gutter_text_view,
     update_cursor_line_highlight, update_fold_highlights, update_indent_guides, update_rulers,
     update_selection_highlight, update_whitespace_markers,
 };
@@ -28,63 +26,12 @@ type IndentationDetectQuery<'w, 's> = Query<
     (With<CodeEditor>, Without<DetectIndentationDone>),
 >;
 
-type GutterLayoutQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static mut GutterConfig,
-        &'static MonoCellWidth,
-        &'static TextFont,
-        &'static bevy::text::LineHeight,
-        &'static EditorUi,
-        &'static crate::settings::Folding,
-        &'static RopeText,
-    ),
-    With<CodeEditor>,
->;
-
-type EditorPaddingQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static mut Node,
-        &'static GutterConfig,
-        &'static crate::settings::Padding,
-    ),
-    (
-        With<CodeEditor>,
-        Or<(Changed<GutterConfig>, Changed<crate::settings::Padding>)>,
-    ),
->;
-
-type SeparatorNodes<'w, 's> = Query<
-    'w,
-    's,
-    (&'static mut Node, &'static mut BackgroundColor),
-    (With<Separator>, Without<CodeEditor>),
->;
-
-type SeparatorEditorQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static GutterConfig,
-        crate::settings::EditorColors,
-        &'static EditorUi,
-        Option<&'static Children>,
-        Option<&'static bevy::camera::visibility::RenderLayers>,
-    ),
-    With<CodeEditor>,
->;
-
 type CursorEditorQuery<'w, 's> = Query<
     'w,
     's,
     (
         &'static mut bevy::picking::cursor::EntityCursor,
         &'static crate::settings::Misc,
-        &'static crate::types::HoveredInGutter,
         &'static crate::plugin::HoveredLink,
     ),
     With<CodeEditor>,
@@ -102,12 +49,6 @@ pub struct EditorUiPlugin;
 
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<crate::types::GutterTextView>()
-            .register_type::<crate::types::GutterContainer>()
-            .register_type::<crate::types::LineNumbers>()
-            .register_type::<crate::types::Separator>()
-            .register_type::<crate::settings::GutterConfig>()
-            .register_type::<crate::settings::EditorUi>();
         // The gutter icons need images: a headless app without `ImagePlugin`
         // gets the editor without them.
         let has_images = resource_exists::<Assets<Image>>;
@@ -120,29 +61,14 @@ impl Plugin for EditorUiPlugin {
                 sync_fold_chevron_icons,
                 drive_chevron_rotation.after(sync_fold_chevron_icons),
             )
-                .after(setup_gutter_text_view)
                 .run_if(has_images),
         );
-        app.add_systems(Update, setup_gutter_text_view);
 
         app.add_observer(sync_indent_config_on_change);
 
         app.add_observer(detect_indentation_on_buffer_insert);
         app.add_observer(detect_indentation_on_first_edit);
         app.add_systems(Update, sync_entity_cursor);
-
-        app.add_systems(
-            PostUpdate,
-            (
-                resolve_gutter_layout,
-                apply_editor_padding.after(resolve_gutter_layout),
-                sync_separators.after(resolve_gutter_layout),
-                sync_gutter_container.after(resolve_gutter_layout),
-                sync_gutter_text_font.after(resolve_gutter_layout),
-                sync_gutter_text_view.after(sync_gutter_text_font),
-            )
-                .before(bevy_instanced_text::TextLayoutSystems),
-        );
 
         app.add_systems(PostUpdate, update_font_metrics.in_set(super::RenderingSet));
         app.add_systems(
@@ -374,10 +300,8 @@ fn sync_entity_cursor(mut editors: CursorEditorQuery, keyboard: Option<Res<Butto
             KeyCode::SuperRight,
         ])
     });
-    for (mut cursor, misc, in_gutter, hovered_link) in editors.iter_mut() {
-        let target = if in_gutter.0 {
-            SystemCursorIcon::Default
-        } else if misc.links && hovered_link.0.is_some() && ctrl_held {
+    for (mut cursor, misc, hovered_link) in editors.iter_mut() {
+        let target = if misc.links && hovered_link.0.is_some() && ctrl_held {
             SystemCursorIcon::Pointer
         } else {
             SystemCursorIcon::Text
@@ -385,172 +309,6 @@ fn sync_entity_cursor(mut editors: CursorEditorQuery, keyboard: Option<Res<Butto
         let next = bevy::picking::cursor::EntityCursor::System(target);
         if *cursor != next {
             *cursor = next;
-        }
-    }
-}
-
-/// Resolve gutter column widths and left-edges in one left-to-right pass.
-/// Layout: `[ pad_l | glyph | numbers | decorations(chevron|bar) | pad_r ]`.
-fn resolve_gutter_layout(mut editors: GutterLayoutQuery) {
-    for (mut cfg, mono, font, line_height, ui, folding, buffer) in editors.iter_mut() {
-        let show_numbers = !matches!(ui.line_numbers, crate::settings::LineNumbers::Off);
-        let folding_enabled = matches!(
-            folding.show_controls,
-            crate::settings::ShowFoldingControls::Always
-                | crate::settings::ShowFoldingControls::Mouseover
-        );
-        let line_count = buffer.len_lines().max(1) as u32;
-        let digit_count = digit_count_for(line_count);
-        let min_chars = digit_count.max(ui.line_numbers_min_chars).max(1) as f32;
-        let line_height_px = crate::text_view::line_height_px(*line_height, font.font_size);
-
-        // 1) Widths — each band independent, then a chevron-bearing
-        //    decorations band combining the chevron sub-column and the
-        //    user-configured bar width.
-        let glyph_w = if ui.glyph_margin {
-            // Monaco sizes the glyph margin to line-height; `ui.glyph_margin_width`
-            // is a floor so small text never squashes icons below readability.
-            line_height_px.max(ui.glyph_margin_width)
-        } else {
-            0.0
-        };
-        let numbers_w = if show_numbers {
-            mono.px() * min_chars
-        } else {
-            0.0
-        };
-        // Chevron column scales with line-height (Monaco does the same)
-        // with a 16 px floor for tiny font sizes.
-        let chevron_w = if folding_enabled {
-            line_height_px.max(16.0)
-        } else {
-            0.0
-        };
-        let bar_w = ui.line_decorations_width.max(0.0);
-        let decorations_w = chevron_w + bar_w;
-        let bands_w = glyph_w + numbers_w + decorations_w;
-        let gutter_width = if bands_w > 0.0 {
-            ui.gutter_padding_left + ui.gutter_padding_right + bands_w
-        } else {
-            0.0
-        };
-
-        // 2) Left chain — single pass, every band starts where the
-        //    previous ended.
-        let mut x = ui.gutter_padding_left;
-        let glyph = GutterBand {
-            left: x,
-            width: glyph_w,
-        };
-        x += glyph_w;
-        let numbers = GutterBand {
-            left: x,
-            width: numbers_w,
-        };
-        x += numbers_w;
-        let decorations = GutterBand {
-            left: x,
-            width: decorations_w,
-        };
-        let chevron = GutterBand {
-            left: x,
-            width: chevron_w,
-        };
-        x += chevron_w;
-        let bar = GutterBand {
-            left: x,
-            width: bar_w,
-        };
-
-        let next = GutterConfig {
-            gutter_width,
-            editor_padding_left: gutter_width + ui.code_margin_left,
-            line_height_px,
-            glyph,
-            numbers,
-            decorations,
-            chevron,
-            bar,
-        };
-        // PartialEq is exact, but every input is rounded or clamped
-        // before arriving here (font-size px, mono.px() which is itself
-        // measured + dirty-thresholded). Avoids the change-detection
-        // flicker of the old per-field epsilon comparison.
-        if *cfg != next {
-            *cfg = next;
-        }
-    }
-}
-
-fn apply_editor_padding(mut editors: EditorPaddingQuery) {
-    for (mut node, cfg, padding) in editors.iter_mut() {
-        let l = Val::Px(cfg.editor_padding_left);
-        let t = Val::Px(padding.top);
-        let b = Val::Px(padding.bottom);
-        if node.padding.left != l {
-            node.padding.left = l;
-        }
-        if node.padding.top != t {
-            node.padding.top = t;
-        }
-        if node.padding.bottom != b {
-            node.padding.bottom = b;
-        }
-    }
-}
-
-/// One 1 px `Separator` child per editor at its gutter's right edge, in the
-/// editor's own UI tree, so it moves, clips and sizes with the node the host
-/// laid out. `EditorUi::show_separator` adds or removes it.
-fn sync_separators(
-    mut commands: Commands,
-    editors: SeparatorEditorQuery,
-    mut separators: SeparatorNodes,
-) {
-    for (editor, gutter, theme, ui, children, render_layers) in editors.iter() {
-        let theme = theme.palette();
-        let existing = children
-            .into_iter()
-            .flatten()
-            .copied()
-            .find(|child| separators.contains(*child));
-        let left = Val::Px(gutter.gutter_width);
-        match (ui.show_separator, existing) {
-            (true, Some(separator)) => {
-                let Ok((mut node, mut color)) = separators.get_mut(separator) else {
-                    continue;
-                };
-                if node.left != left {
-                    node.left = left;
-                }
-                if color.0 != theme.separator {
-                    color.0 = theme.separator;
-                }
-            }
-            (true, None) => {
-                let mut cmds = commands.spawn((
-                    Separator,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left,
-                        top: Val::Px(0.0),
-                        bottom: Val::Px(0.0),
-                        width: Val::Px(1.0),
-                        ..default()
-                    },
-                    BackgroundColor(theme.separator),
-                    bevy::picking::Pickable::IGNORE,
-                    Name::new("Separator"),
-                    ChildOf(editor),
-                ));
-                if let Some(layers) = render_layers {
-                    cmds.insert(layers.clone());
-                }
-            }
-            (false, Some(separator)) => {
-                commands.entity(separator).despawn();
-            }
-            (false, None) => {}
         }
     }
 }
@@ -594,16 +352,6 @@ fn update_font_metrics(
     }
 }
 
-fn digit_count_for(n: u32) -> u32 {
-    let mut digits = 1;
-    let mut v = n;
-    while v >= 10 {
-        v /= 10;
-        digits += 1;
-    }
-    digits
-}
-
 #[cfg(test)]
 mod background_tests {
     //! The editor's surface is Bevy's `BackgroundColor` on its node.
@@ -628,33 +376,14 @@ mod background_tests {
 
 #[cfg(test)]
 mod window_decoupling_tests {
-    //! The editor is a node the host lays out: no window queries, a cursor
-    //! the host's `CursorIconPlugin` resolves by hover, and a separator that
-    //! is a UI child of each editor.
+    //! The editor is a node the host lays out: no window queries, and a
+    //! cursor the host's `CursorIconPlugin` resolves by hover.
     use super::*;
     use bevy::picking::cursor::EntityCursor;
     use bevy::window::SystemCursorIcon;
 
-    fn spawn_editor(app: &mut App, gutter_width: f32) -> Entity {
-        app.world_mut()
-            .spawn((
-                CodeEditor,
-                GutterConfig {
-                    gutter_width,
-                    ..Default::default()
-                },
-            ))
-            .id()
-    }
-
-    fn separators_of(app: &mut App, editor: Entity) -> Vec<Entity> {
-        let mut q = app
-            .world_mut()
-            .query_filtered::<(Entity, &ChildOf), With<Separator>>();
-        q.iter(app.world())
-            .filter(|(_, parent)| parent.parent() == editor)
-            .map(|(e, _)| e)
-            .collect()
+    fn spawn_editor(app: &mut App) -> Entity {
+        app.world_mut().spawn(CodeEditor).id()
     }
 
     fn cursor_of(app: &App, editor: Entity) -> EntityCursor {
@@ -664,7 +393,7 @@ mod window_decoupling_tests {
     #[test]
     fn the_editor_asks_for_a_text_cursor() {
         let mut app = App::new();
-        let editor = spawn_editor(&mut app, 0.0);
+        let editor = spawn_editor(&mut app);
         assert_eq!(
             cursor_of(&app, editor),
             EntityCursor::System(SystemCursorIcon::Text)
@@ -676,23 +405,8 @@ mod window_decoupling_tests {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_systems(Update, sync_entity_cursor);
-        let editor = spawn_editor(&mut app, 0.0);
+        let editor = spawn_editor(&mut app);
 
-        app.world_mut()
-            .get_mut::<crate::types::HoveredInGutter>(editor)
-            .unwrap()
-            .0 = true;
-        app.update();
-        assert_eq!(
-            cursor_of(&app, editor),
-            EntityCursor::System(SystemCursorIcon::Default),
-            "the gutter shows an arrow"
-        );
-
-        app.world_mut()
-            .get_mut::<crate::types::HoveredInGutter>(editor)
-            .unwrap()
-            .0 = false;
         app.update();
         assert_eq!(
             cursor_of(&app, editor),
@@ -718,42 +432,5 @@ mod window_decoupling_tests {
             EntityCursor::System(SystemCursorIcon::Pointer),
             "Ctrl over a link shows a hand"
         );
-    }
-
-    #[test]
-    fn every_editor_gets_its_own_separator_at_its_gutter_edge() {
-        let mut app = App::new();
-        app.add_systems(Update, sync_separators);
-        let a = spawn_editor(&mut app, 40.0);
-        let b = spawn_editor(&mut app, 60.0);
-        app.update();
-
-        for (editor, left) in [(a, 40.0), (b, 60.0)] {
-            let seps = separators_of(&mut app, editor);
-            assert_eq!(seps.len(), 1, "one separator per editor");
-            let node = app.world().get::<Node>(seps[0]).unwrap();
-            assert_eq!(node.left, Val::Px(left));
-            assert_eq!(node.position_type, PositionType::Absolute);
-        }
-
-        app.world_mut()
-            .get_mut::<GutterConfig>(a)
-            .unwrap()
-            .gutter_width = 50.0;
-        app.update();
-        let sep = separators_of(&mut app, a)[0];
-        assert_eq!(
-            app.world().get::<Node>(sep).unwrap().left,
-            Val::Px(50.0),
-            "the separator follows the gutter"
-        );
-        assert_eq!(separators_of(&mut app, a).len(), 1, "and is not respawned");
-
-        app.world_mut()
-            .get_mut::<EditorUi>(b)
-            .unwrap()
-            .show_separator = false;
-        app.update();
-        assert!(separators_of(&mut app, b).is_empty(), "hidden on request");
     }
 }

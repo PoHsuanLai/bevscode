@@ -37,9 +37,6 @@ pub use self::scroll_animator::{ScrollAnimator, ScrollAnimatorPlugin};
 pub use self::syntax_highlighting::{EditorSyntaxState, SyntaxPlugin};
 
 pub(crate) use self::cursor::update_cursor_line_highlight;
-pub(crate) use self::line_numbers::{
-    setup_gutter_text_view, sync_gutter_container, sync_gutter_text_font, sync_gutter_text_view,
-};
 pub(crate) use self::ui_elements::{
     update_fold_highlights, update_indent_guides, update_rulers, update_selection_highlight,
     update_whitespace_markers,
@@ -121,15 +118,12 @@ impl Plugin for CodeEditorPlugin {
         app.add_observer(crate::input::queue_filter::note_escape);
         crate::input::commands::register(app);
 
-        app.add_observer(crate::input::on_fold_gutter_press);
         app.add_observer(crate::input::on_alt_click);
         app.add_observer(crate::input::on_click_past_eol_unfold);
-        app.add_observer(crate::input::on_pointer_move_for_gutter_hover);
         app.add_observer(crate::input::on_pointer_leave_reset_hover);
         app.add_observer(crate::plugin::links::on_ctrl_click_open_url);
         app.register_type::<crate::plugin::links::OpenLinkRequested>();
         app.add_observer(crate::plugin::links::on_pointer_move_for_link_hover);
-        app.add_observer(crate::plugin::gutter_decorations::on_glyph_margin_press);
         app.register_type::<crate::plugin::gutter_decorations::GlyphMarginClicked>();
 
         register_handler_systems(app);
@@ -203,6 +197,7 @@ impl PluginGroup for CodeEditorPlugins {
             .add(FoldingPlugin)
             .add(BracketPlugin)
             .add(EditorUiPlugin)
+            .add(crate::gutter::GutterPlugin)
             .add(ScrollAnimatorPlugin)
             .add(crate::display_map::DisplayMapPlugin);
         let group = group.add(crate::ui_kit::BevscodePalettePlugin);
@@ -244,7 +239,6 @@ fn register_editor_types(app: &mut App) {
         .register_type::<Guides>()
         .register_type::<Indentation>()
         .register_type::<Misc>()
-        .register_type::<Padding>()
         .register_type::<RenderLineHighlight>()
         .register_type::<RenderSettings>()
         .register_type::<RenderWhitespace>()

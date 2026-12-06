@@ -628,6 +628,27 @@ the way span decorations are.
   default member, so examples built without their `lsp` feature don't get
   bevscode's LSP layer without `LspPlugin`.
 
+### Composable gutter
+
+- The gutter is a set of parts the host places, each its own entity linked
+  to its editor by `EditorPartOf(editor)` (the editor lists them in
+  `EditorParts`): `LineNumbers { mode, min_chars }`, `FoldGutter`,
+  `GlyphMargin { min_width }`, `ChangeBars { width }` and
+  `GutterSeparator`, in `bevscode::gutter`. A part is a `Node`; put it
+  anywhere beside the editor, leave one out, or spawn two. The plugin
+  sizes each from its editor's font, line height and line count, gives it
+  the editor's `RenderLayers`, and fills it from `VisibleLines`.
+- `spawn_code_editor(commands, row, editor)` spawns the standard assembly:
+  a row node holding the glyph margin, line numbers, fold gutter, change
+  bars and a separator, then the editor filling the rest.
+- Parts' tops are assumed level with the editor's (a row of stretched
+  nodes, as `spawn_code_editor` builds, keeps them so).
+- Pressing a `FoldGutter` toggles the fold beside it; pressing a
+  `GlyphMargin` triggers `GlyphMarginClicked` on the editor; hovering any
+  part sets the editor's `HoveredGutterLine`.
+- An editor spawned without parts has no gutter (before, every
+  `CodeEditor` drew one).
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -709,3 +730,19 @@ the way span decorations are.
   `LineDecorationRects` were always empty and are removed.
 - `EditorDecorationColors` has a new field, `line_highlight`; struct
   literals need `..default()`.
+- An editor's gutter: spawn the parts. `spawn_code_editor(&mut commands,
+  row_node, (CodeEditor, ..))` gives the old layout; the row takes the
+  `Node` (and `RenderLayers`) the editor used to have.
+- `EditorUi` → the parts: `line_numbers` → `LineNumbers::mode`
+  (`settings::LineNumbers` → `gutter::LineNumbersMode`; `Off` → no
+  `LineNumbers` part), `glyph_margin` / `show_separator` → whether the
+  `GlyphMargin` / `GutterSeparator` part exists, `line_numbers_min_chars`
+  → `LineNumbers::min_chars`, `glyph_margin_width` →
+  `GlyphMargin::min_width`, `line_decorations_width` →
+  `ChangeBars::width`, `gutter_padding_*` / `code_margin_left` → the
+  parts' and the editor's `Node::padding`.
+- `Padding` → the editor's `Node::padding`.
+- `GutterConfig`, `GutterBand`, `GutterContainer`, `GutterTextView`,
+  `Separator`, `HoveredInGutter` and `GutterLayoutView` are removed.
+- `GutterFoldChevron`, `GutterIcon` and `GutterDecorationBar` lost their
+  `editor` field: they are children of the part, which names the editor.

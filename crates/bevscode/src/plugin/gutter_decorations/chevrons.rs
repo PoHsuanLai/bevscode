@@ -13,22 +13,25 @@ use bevy::curve::{Curve, EaseFunction, EasingCurve};
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
 
-use crate::types::{CodeEditor, FoldState, GutterContainer, HoveredGutterLine};
+use crate::gutter::{EditorPartOf, FoldGutter};
+use crate::types::{CodeEditor, FoldState, HoveredGutterLine};
 use crate::ui_kit::GutterTokens;
 
-use super::common::{diff_place, group_pools_by_editor, RowGeometry};
+use super::common::{diff_place, RowGeometry};
 use super::icons::IconAtlas;
 
 type ChevronEditorsQuery<'w, 's> = Query<
     'w,
     's,
     (
-        Entity,
         &'static FoldState,
-        crate::settings::GutterLayoutView,
         &'static crate::settings::Folding,
         crate::settings::EditorColors,
         &'static HoveredGutterLine,
+        &'static crate::display_map::VisibleLines,
+        &'static bevy::ui::ScrollPosition,
+        &'static TextFont,
+        &'static bevy::text::LineHeight,
     ),
     With<CodeEditor>,
 >;
@@ -37,7 +40,6 @@ type ChevronEditorsQuery<'w, 's> = Query<
 #[derive(Component, Reflect, Clone, Copy)]
 #[reflect(Component)]
 pub struct GutterFoldChevron {
-    pub editor: Entity,
     pub line: usize,
 }
 
@@ -85,45 +87,50 @@ pub(crate) fn sync_fold_chevron_icons(
     mut commands: Commands,
     atlas: Option<Res<IconAtlas>>,
     tokens: Option<Res<GutterTokens>>,
+    parts: Query<(Entity, &EditorPartOf, Option<&Children>), With<FoldGutter>>,
     editors: ChevronEditorsQuery,
     mut existing: Query<(
-        Entity,
-        &GutterFoldChevron,
+        &mut GutterFoldChevron,
         &mut Node,
         &mut ImageNode,
         &mut ChevronRotation,
         &mut Visibility,
     )>,
-    containers: Query<(Entity, &GutterContainer)>,
 ) {
     let Some(atlas) = atlas else {
         return;
     };
     let tokens = tokens.map(|t| t.clone()).unwrap_or_default();
 
-    let mut by_editor = group_pools_by_editor(
-        existing.iter().map(|(id, ch, ..)| (id, ch)),
-        |ch: &GutterFoldChevron| ch.editor,
-    );
-
-    for (editor_entity, fold, gl, folding, theme, hovered) in editors.iter() {
-        let theme = theme.palette();
-        if gl.gutter.chevron.is_empty() {
+    for (part, part_of, children) in &parts {
+        let Ok((fold, folding, theme, hovered, visible, scroll, font, line_height)) =
+            editors.get(part_of.0)
+        else {
             continue;
-        }
-        let desired = desired_chevrons(fold, folding.show_controls, hovered.0);
-
-        let color = theme.line_numbers;
-        let pool = by_editor.entry(editor_entity).or_default();
+        };
+        let column = crate::gutter::fold_gutter_width(
+            folding,
+            crate::gutter::editor_line_height(font, line_height),
+        );
+        let desired = if column > 0.0 {
+            desired_chevrons(fold, folding.show_controls, hovered.0)
+        } else {
+            Vec::new()
+        };
+        let color = theme.palette().line_numbers;
+        let mut pool: Vec<Entity> = children
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|child| existing.contains(*child))
+            .collect();
 
         for (idx, (line, folded)) in desired.iter().enumerate() {
-            let geom = RowGeometry::compute(*line, gl.visible, gl.scroll.y);
             let line = *line;
             let target_angle = if *folded { -FRAC_PI_2 } else { 0.0 };
-
-            let Some(geom) = geom else {
+            let Some(geom) = RowGeometry::compute(line, visible, scroll.y) else {
                 if let Some(&entity) = pool.get(idx) {
-                    if let Ok((_, _, _, _, _, mut vis)) = existing.get_mut(entity) {
+                    if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
                         if *vis != Visibility::Hidden {
                             *vis = Visibility::Hidden;
                         }
@@ -132,12 +139,11 @@ pub(crate) fn sync_fold_chevron_icons(
                 continue;
             };
 
-            let icon_size = (gl.gutter.chevron.width.min(geom.line_height_px)
-                * tokens.chevron_scale)
+            let icon_size = (column.min(geom.line_height_px) * tokens.chevron_scale)
                 .round()
                 .max(8.0);
             let optical_lift = (geom.line_height_px * 0.05).round();
-            let icon_left = gl.gutter.chevron.place_square(icon_size).round();
+            let icon_left = ((column - icon_size) * 0.5).round();
             // Bias the icon slightly above geometric centre so it
             // tracks the digits' optical centre (which sits above
             // the row's mid-line because of the descender).
@@ -145,7 +151,7 @@ pub(crate) fn sync_fold_chevron_icons(
                 (geom.top_px + (geom.line_height_px - icon_size) * 0.5 - optical_lift).round();
 
             if let Some(&entity) = pool.get(idx) {
-                if let Ok((_, _ch, mut node, mut image, mut rot, mut vis)) =
+                if let Ok((mut chevron, mut node, mut image, mut rot, mut vis)) =
                     existing.get_mut(entity)
                 {
                     diff_place(&mut node, icon_left, icon_top, icon_size, icon_size);
@@ -160,18 +166,14 @@ pub(crate) fn sync_fold_chevron_icons(
                     if *vis != Visibility::Inherited {
                         *vis = Visibility::Inherited;
                     }
-                    commands.entity(entity).insert(GutterFoldChevron {
-                        editor: editor_entity,
-                        line,
-                    });
+                    if chevron.line != line {
+                        chevron.line = line;
+                    }
                 }
             } else {
                 let id = commands
                     .spawn((
-                        GutterFoldChevron {
-                            editor: editor_entity,
-                            line,
-                        },
+                        GutterFoldChevron { line },
                         ImageNode::new(atlas.chevron_down.clone()).with_color(color),
                         Node {
                             position_type: PositionType::Absolute,
@@ -192,24 +194,18 @@ pub(crate) fn sync_fold_chevron_icons(
                         (
                             bevy::picking::Pickable::IGNORE,
                             Name::new("GutterFoldChevron"),
+                            ChildOf(part),
                         ),
                     ))
                     .id();
-                if let Some(parent) = containers
-                    .iter()
-                    .find_map(|(eid, c)| (c.editor == editor_entity).then_some(eid))
-                {
-                    commands.entity(parent).add_child(id);
-                }
                 pool.push(id);
             }
         }
 
-        // Any pool entries past `desired.len()` came from a previous
-        // frame with more chevrons (e.g. user just collapsed a region
-        // making one disappear); hide them.
+        // Pool entries past `desired.len()` came from a frame with more
+        // chevrons (e.g. a region just collapsed); hide them.
         for &entity in pool.iter().skip(desired.len()) {
-            if let Ok((_, _, _, _, _, mut vis)) = existing.get_mut(entity) {
+            if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }
