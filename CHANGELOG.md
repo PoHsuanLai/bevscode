@@ -429,8 +429,9 @@ editor they came from.
 - **Links are the app's to open.** Ctrl/Cmd+clicking a link triggers
   `OpenLinkRequested { entity, url }` on the editor; bevscode no longer
   spawns `xdg-open`/`open`/`start` itself (which also didn't build for the
-  web). Add `bevscode::plugin::links::open_link_with_os` as an observer
-  for the old behaviour.
+  web, and on Windows went through `cmd /C start`, which ran what
+  followed a `&` in the URL as a command). Observe it to open links; the
+  examples' opener is `examples/support/open_link.rs`.
 - **Starting a language server is the app's.** `lsp_ui::spawn_language_service`
   is removed; the examples' copy is `examples/support/language_service.rs`
   (spawn an `LspClient`, `start` it, send `Initialize`).
@@ -456,7 +457,8 @@ editor they came from.
   - `RenderSettings::render_validation_decorations` exists without the
     `lsp` feature.
   - Escape taken by a popup no longer also leaves tab focus mode.
-  - Any press on the text closes the hover popup (before, only Alt+click).
+  - A primary-button press on the text (click, Alt+click, Ctrl+click)
+    closes the hover popup (before, only Alt+click).
 
 ### Migration
 

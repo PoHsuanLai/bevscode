@@ -152,7 +152,9 @@ pub fn code_actions_popup_intercept(
 }
 
 /// Keep [`ModalOpen`](crate::types::ModalOpen) on editors whose rename
-/// field is shown, so the editor drops its keys while it is.
+/// field is shown, so the editor drops its keys while it is. Runs in
+/// `PreUpdate`, for the commands of the frame, and again just before the
+/// queue filters, for a field opened or closed during the frame.
 pub fn sync_rename_modal(
     editors: Query<
         (
@@ -206,8 +208,10 @@ type PopupKeysQuery<'w, 's> = Query<
 ///   waiting for its first answer).
 ///
 /// A taken Escape is marked on [`EscapePressed`], so go-to-line stays open.
+#[allow(clippy::too_many_arguments)]
 pub fn filter_popup_keys(
     input_focus: Res<bevy::input_focus::InputFocus>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     mut editors: PopupKeysQuery,
     mut rename_keys: ResMut<crate::lsp_ui::keyboard::RenameOwnedKeys>,
     mut escapes: ResMut<EscapePressed>,
@@ -273,6 +277,16 @@ pub fn filter_popup_keys(
         escapes.take(focused);
     }
 
+    // Ctrl+Alt+Up/Down (Cmd+Alt on macOS) add cursors; the caret motion the
+    // editor also queues for them is not the popup's.
+    let held = |codes: [KeyCode; 2]| keys.as_ref().is_some_and(|k| k.any_pressed(codes));
+    let adding_cursors = held([KeyCode::AltLeft, KeyCode::AltRight])
+        && held(if cfg!(target_os = "macos") {
+            [KeyCode::SuperLeft, KeyCode::SuperRight]
+        } else {
+            [KeyCode::ControlLeft, KeyCode::ControlRight]
+        });
+
     if !queue.is_empty() {
         let queued = queue.pending().to_vec();
         let mut kept = Vec::with_capacity(queued.len());
@@ -282,8 +296,8 @@ pub fn filter_popup_keys(
                 continue;
             }
             let key = match &edit {
-                TextEdit::Up(false) => Some(PopupKey::Up),
-                TextEdit::Down(false) => Some(PopupKey::Down),
+                TextEdit::Up(false) if !adding_cursors => Some(PopupKey::Up),
+                TextEdit::Down(false) if !adding_cursors => Some(PopupKey::Down),
                 TextEdit::Insert(text) if text.as_str() == "\n" => Some(PopupKey::Enter),
                 TextEdit::Insert(text) => {
                     let mut chars = text.chars();

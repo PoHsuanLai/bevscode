@@ -74,6 +74,7 @@ impl Plugin for EditorLspPlugin {
             .add_observer(crate::lsp_ui::rename::on_rename_symbol);
         app.register_type::<crate::completion::CompletionAccepted>()
             .register_type::<crate::completion::WordCompletion>();
+        app.add_systems(PreUpdate, crate::lsp_ui::interceptors::sync_rename_modal);
         app.add_systems(
             PostUpdate,
             (

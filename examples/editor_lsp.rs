@@ -23,6 +23,8 @@ mod editor_keymap;
 mod editor_lsp_keymap;
 #[path = "support/language_service.rs"]
 mod language_service;
+#[path = "support/open_link.rs"]
+mod open_link;
 
 fn main() {
     let mut app = App::new();
@@ -54,7 +56,7 @@ fn main() {
     app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
     app.add_plugins(CodeEditorPlugins);
     app.add_observer(editor_keymap::editor_keymap)
-        .add_observer(bevscode::plugin::links::open_link_with_os)
+        .add_observer(open_link::open_link)
         .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 
     app.add_systems(Startup, (setup_camera, spawn_editor))

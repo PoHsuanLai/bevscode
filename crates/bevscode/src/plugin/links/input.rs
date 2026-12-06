@@ -73,8 +73,8 @@ fn link_index_at_pointer(
 }
 
 /// Triggered on an editor when a link in its text is ctrl/cmd-clicked.
-/// Opening it is the app's call: add [`open_link_with_os`] as an observer
-/// to hand it to the platform's default handler, or observe this yourself.
+/// Opening it is the app's: observe this (the examples hand the URL to the
+/// platform's handler in `examples/support/open_link.rs`).
 #[derive(EntityEvent, Clone, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]
 pub struct OpenLinkRequested {
@@ -82,28 +82,6 @@ pub struct OpenLinkRequested {
     pub entity: Entity,
     /// The link's URL, as written in the text.
     pub url: String,
-}
-
-/// An opt-in [`OpenLinkRequested`] observer that opens the URL with the
-/// platform's default handler (`open`, `xdg-open`, `start`). Failures are
-/// logged, not raised. Not on the web, where an app opens links itself.
-///
-/// ```rust,no_run
-/// # use bevy::prelude::*;
-/// App::new().add_observer(bevscode::plugin::links::open_link_with_os);
-/// ```
-#[cfg(not(target_arch = "wasm32"))]
-pub fn open_link_with_os(trigger: On<OpenLinkRequested>) {
-    let url = trigger.event().url.as_str();
-    #[cfg(target_os = "macos")]
-    let (program, args) = ("open", vec![url]);
-    #[cfg(target_os = "windows")]
-    let (program, args) = ("cmd", vec!["/C", "start", "", url]);
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let (program, args) = ("xdg-open", vec![url]);
-    if let Err(err) = std::process::Command::new(program).args(args).spawn() {
-        warn!("bevscode: could not open {url}: {err}");
-    }
 }
 
 /// Ctrl+click observer: when the click lands on a detected URL, trigger

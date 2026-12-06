@@ -15,8 +15,6 @@ mod detection;
 mod input;
 mod overlay;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub use input::open_link_with_os;
 pub use input::{on_ctrl_click_open_url, on_pointer_move_for_link_hover, OpenLinkRequested};
 pub(crate) use overlay::update_link_overlays;
 
