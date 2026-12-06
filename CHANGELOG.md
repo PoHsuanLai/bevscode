@@ -488,7 +488,10 @@ Settings nothing read are gone, so a setting that exists does something.
   the editor requires `TextLayout::no_wrap()`; insert `TextLayout::default()`
   (word-boundary breaking) to wrap to the editor's width, and set
   `TextWrap { width, indent_px }` for a fixed width or a continuation indent
-  (in pixels).
+  (in pixels). Continuation rows are no longer indented by default (they
+  were indented one tab with `Wrapping`'s default `wrapping_indent: Same`);
+  set `TextWrap::indent_px` for a hanging indent. Soft-wrapped editors
+  still never scroll sideways to reveal the caret.
 - **Deleted fields:**
   - `AutoEdit`: `auto_closing_comments`, `auto_indent_on_paste`,
     `format_on_type`, `format_on_paste`, `linked_editing`,
@@ -499,7 +502,8 @@ Settings nothing read are gone, so a setting that exists does something.
   - `ScrollConfig`: everything but `reveal_horizontal_right_padding`
     (with `ScrollbarConfig`; scrollbars are Bevy's `Scrollbar`).
   - `SelectionConfig`: `multi_cursor_modifier`, `merge_overlapping`,
-    `column_selection`, `selection_highlight*`,
+    `column_selection`, `selection_highlight*`, `paste`
+    (`MultiCursorPaste`),
     `occurrences_highlight_delay_ms`, `empty_selection_clipboard`,
     `double_click_selects_block`.
   - `Guides`: all but `indentation`.
@@ -511,11 +515,13 @@ Settings nothing read are gone, so a setting that exists does something.
   - `LspConfig`: the completion and hover popup colours and sizes
     (`CompletionConfig::{window_width, window_background,
     selected_background, text_color, selected_text_color}`,
-    `HoverConfig::{max_width, background_color, text_color}`); popup
+    `HoverConfig::{max_width, background_color, text_color, border_color,
+    border_width}`); popup
     appearance is the styled layer's.
   - `EditorUi`: `select_on_line_numbers`, `show_gutter`, `placeholder`;
     `BracketConfig::colorization` (`BracketPairColorization`);
-    `Folding::strategy`; `CursorLine::border_alpha_multiplier`.
+    `Folding::strategy`; `CursorLine::{border_alpha_multiplier,
+    border_width}` (`border_thickness` is the one drawn).
 
 ### Migration
 

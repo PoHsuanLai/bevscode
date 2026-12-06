@@ -14,7 +14,6 @@ pub use bevy_instanced_text_editor::{CursorSettings, CursorStyle};
 pub struct CursorLine {
     pub render_line_highlight: RenderLineHighlight,
     pub only_when_focus: bool,
-    pub border_width: f32,
     pub border_thickness: f32,
     pub border_color: Color,
     pub highlight_word: bool,
@@ -36,7 +35,6 @@ impl Default for CursorLine {
         Self {
             render_line_highlight: RenderLineHighlight::Line,
             only_when_focus: false,
-            border_width: 1.0,
             border_thickness: 1.0,
             border_color: Color::srgba(0.4, 0.4, 0.4, 0.3),
             highlight_word: true,

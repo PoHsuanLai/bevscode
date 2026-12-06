@@ -72,12 +72,6 @@ pub struct HoverConfig {
     /// user can move the cursor onto the popup chrome (e.g. to scroll
     /// long docs) without the popup vanishing under them.
     pub hiding_delay_ms: u32,
-
-    /// Hover border color
-    pub border_color: Color,
-
-    /// Hover border width (pixels)
-    pub border_width: f32,
 }
 
 impl Default for CompletionConfig {
@@ -97,8 +91,6 @@ impl Default for HoverConfig {
             enabled: true,
             delay_ms: 300,
             hiding_delay_ms: 300,
-            border_color: Color::srgb(0.3, 0.3, 0.3),
-            border_width: 1.0,
         }
     }
 }

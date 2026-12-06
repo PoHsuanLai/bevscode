@@ -2,10 +2,10 @@
 //!
 //! Monaco parity:
 //! - `EditorUi` → `lineNumbers`, `lineNumbersMinChars`, `glyphMargin`,
-//!   `lineDecorationsWidth`, `selectOnLineNumbers`, `placeholder`.
+//!   `lineDecorationsWidth`.
 //! - `Indentation` → `tabSize`, `insertSpaces`, `detectIndentation`,
 //!   `indentSize`, `useTabStops`, `stickyTabStops`, `trimWhitespaceOnDelete`.
-//! - `BracketConfig` → `matchBrackets`, `bracketPairColorization`.
+//! - `BracketConfig` → `matchBrackets`.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
