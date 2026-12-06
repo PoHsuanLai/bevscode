@@ -175,9 +175,14 @@ pub enum MatchBrackets {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
 #[reflect(Debug, PartialEq)]
 pub enum BracketHighlightStyle {
+    /// An underline under each bracket.
     Underline,
+    /// A box around each bracket, like VS Code. (`Background`, its old
+    /// name, still reads as this.)
     #[default]
-    Background,
+    #[serde(alias = "Background")]
+    Box,
+    /// Both.
     Both,
 }
 
@@ -185,7 +190,7 @@ impl Default for BracketConfig {
     fn default() -> Self {
         Self {
             match_brackets: MatchBrackets::Always,
-            style: BracketHighlightStyle::Background,
+            style: BracketHighlightStyle::Box,
         }
     }
 }

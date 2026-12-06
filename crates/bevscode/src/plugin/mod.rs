@@ -31,9 +31,9 @@ pub use self::gutter_decorations::{
     DecorationKind, GlyphKind, GlyphMarginClicked, GlyphMarginRects, GlyphMarker, GlyphMarkers,
     GutterDecorations, GutterIcon, IconAtlas, LineDecoration, LineDecorationRects,
 };
-pub use self::links::{HoveredLink, LinkRange, LinkRanges, LinkRects};
+pub use self::links::{HoveredLink, LinkRange, LinkRanges};
 pub use self::scroll_animator::{ScrollAnimator, ScrollAnimatorPlugin};
-pub use crate::types::{DiagnosticUnderlineRects, DocumentHighlightRects};
+pub use crate::types::DocumentHighlightRects;
 
 pub use self::syntax_highlighting::{EditorSyntaxState, SyntaxPlugin};
 

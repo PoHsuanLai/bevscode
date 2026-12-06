@@ -554,6 +554,40 @@ components.
   on every palette change). Leave it out to set them per editor.
 - `PopupAnchor::theme` is removed.
 
+### Span decorations
+
+Diagnostics, links, the bracket underline and inlay hints are text
+attributes now, not rectangles over the text: each is a layer of spans the
+editor composes into the `LineStyles` the text view draws, so they follow
+wrapping, folding, scaling and virtual text like the text does.
+
+- `LineDecorations` (required by `CodeEditor`) holds an editor's span layers
+  (`DecorationLayer::{Links, BracketMatch, Diagnostics, InlayHints,
+  Custom(n)}`). A `DecorationSpan { line, bytes, style }` styles bytes of a
+  buffer line with a `SpanStyle` (underline or squiggle and its colour,
+  strikethrough, text colour, link target); `VirtualText { line, byte,
+  span }` inserts text that isn't in the buffer. Write a layer with
+  `set_layer_spans` / `set_layer_virtual_text` from a system in
+  `DecorationSystems` (PostUpdate); layers compose in that order, a later
+  one winning where two overlap. tree-sitter's runs are `SyntaxLineStyles`
+  (`by_line`, and `covered`, the window it keeps styled: decorations on
+  unhighlighted lines outside it aren't composed);
+  `compose_line_styles` writes `LineStyles` from it and the layers.
+- **Diagnostics** are `bevy_instanced_text`'s squiggle underline, coloured
+  by severity. A zero-width diagnostic underlines its line's text.
+- **Links:** the hovered link is an underline span carrying the URL (full
+  colour while Ctrl is held).
+- **Inlay hints** are the `InlayHints` virtual-text layer. They used to be
+  spliced into the line styles in `Update`, before that frame's syntax
+  styles were written, and were dropped on lines tree-sitter hadn't
+  styled; both are fixed.
+- **Bracket match:** `BracketHighlightStyle` is `Underline`, `Box`
+  (default) or `Both`. The underline is the `BracketMatch` span layer; the
+  box stays a rectangle outline. The filled `Background` style is gone;
+  saved settings that say `Background` read as `Box`.
+- `DiagnosticTokens::squiggle_alpha` and `squiggle_thickness` are removed
+  (the text view draws the squiggle).
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -619,3 +653,12 @@ components.
   it through `replace`, `insert`, `remove` or `set_text`, which journal the
   edit for `OnEdit`.
 - `bevscode::input::word_boundary` → `bevy_instanced_text_editor::words`.
+- `DiagnosticUnderlineRects` and `LinkRects` are removed; their contents are
+  the `Diagnostics` and `Links` layers of `LineDecorations`.
+- `BracketHighlightStyle::Background` → `Box` (an outline; there is no
+  filled style).
+- `lsp_ui::inlay_splice::splice_inlays_into_line_styles` →
+  `lsp_ui::inlay_text::inlay_hints_to_virtual_text`, which writes virtual
+  text instead of editing `LineStyles`. Code that read tree-sitter's runs
+  from `LineStyles` and needs them without decorations reads
+  `SyntaxLineStyles`.

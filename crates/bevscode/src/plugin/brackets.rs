@@ -54,6 +54,10 @@ impl Plugin for BracketPlugin {
                 .after(super::ui_elements::update_indent_guides)
                 .in_set(super::RenderingSet),
         );
+        app.add_systems(
+            PostUpdate,
+            update_bracket_underline.in_set(crate::display_map::DecorationSystems),
+        );
     }
 }
 
@@ -188,10 +192,15 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             continue;
         };
 
-        let use_box_style = matches!(
+        if !matches!(
             brackets.style,
-            BracketHighlightStyle::Background | BracketHighlightStyle::Both
-        );
+            BracketHighlightStyle::Box | BracketHighlightStyle::Both
+        ) {
+            if !bracket_rects.0.is_empty() {
+                bracket_rects.0.clear();
+            }
+            continue;
+        }
         let char_width = layout.char_width;
 
         let mut new_rects: Vec<RowRect> = Vec::new();
@@ -242,48 +251,138 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             let x1 = glyph_x + glyph_width;
             let color = theme.bracket_match;
 
-            if use_box_style {
-                new_rects.push(RowRect {
-                    display_row: start_row,
-                    horizontal: (x0..x1).into(),
-                    vertical: RowVertical::TopBand { thickness: BORDER },
-                    color,
-                    corners: CornerRadii::ZERO,
-                });
-                new_rects.push(RowRect {
-                    display_row: start_row,
-                    horizontal: (x0..x1).into(),
-                    vertical: RowVertical::BottomBand { thickness: BORDER },
-                    color,
-                    corners: CornerRadii::ZERO,
-                });
-                new_rects.push(RowRect {
-                    display_row: start_row,
-                    horizontal: (x0..x0 + BORDER).into(),
-                    vertical: RowVertical::GlyphBand,
-                    color,
-                    corners: CornerRadii::ZERO,
-                });
-                new_rects.push(RowRect {
-                    display_row: start_row,
-                    horizontal: (x1 - BORDER..x1).into(),
-                    vertical: RowVertical::GlyphBand,
-                    color,
-                    corners: CornerRadii::ZERO,
-                });
-            } else {
-                new_rects.push(RowRect {
-                    display_row: start_row,
-                    horizontal: (x0..x1).into(),
-                    vertical: RowVertical::GlyphBand,
-                    color,
-                    corners: CornerRadii::ZERO,
-                });
-            }
+            new_rects.push(RowRect {
+                display_row: start_row,
+                horizontal: (x0..x1).into(),
+                vertical: RowVertical::TopBand { thickness: BORDER },
+                color,
+                corners: CornerRadii::ZERO,
+            });
+            new_rects.push(RowRect {
+                display_row: start_row,
+                horizontal: (x0..x1).into(),
+                vertical: RowVertical::BottomBand { thickness: BORDER },
+                color,
+                corners: CornerRadii::ZERO,
+            });
+            new_rects.push(RowRect {
+                display_row: start_row,
+                horizontal: (x0..x0 + BORDER).into(),
+                vertical: RowVertical::GlyphBand,
+                color,
+                corners: CornerRadii::ZERO,
+            });
+            new_rects.push(RowRect {
+                display_row: start_row,
+                horizontal: (x1 - BORDER..x1).into(),
+                vertical: RowVertical::GlyphBand,
+                color,
+                corners: CornerRadii::ZERO,
+            });
         }
 
         if bracket_rects.0 != new_rects {
             bracket_rects.0 = new_rects;
         }
+    }
+}
+
+type BracketUnderlineQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Ref<'static, InstancedText<RopeBuffer>>,
+        Ref<'static, BracketMatchState>,
+        Ref<'static, BracketConfig>,
+        EditorColors,
+        &'static mut crate::display_map::LineDecorations,
+    ),
+    With<CodeEditor>,
+>;
+
+/// The underline under the matched bracket pair
+/// ([`BracketHighlightStyle::Underline`] or `Both`), a span in the editor's
+/// [`DecorationLayer::BracketMatch`](crate::display_map::DecorationLayer)
+/// layer.
+pub(crate) fn update_bracket_underline(mut editors: BracketUnderlineQuery) {
+    use crate::display_map::{set_layer_spans, DecorationLayer, DecorationSpan, SpanStyle};
+    for (buffer, state, config, colors, mut decorations) in &mut editors {
+        if !buffer.is_changed() && !state.is_changed() && !config.is_changed() && !colors.changed()
+        {
+            continue;
+        }
+        let mut spans = Vec::new();
+        let underline = matches!(
+            config.style,
+            BracketHighlightStyle::Underline | BracketHighlightStyle::Both
+        );
+        if let (true, Some(found)) = (underline, &state.current_match) {
+            let style = SpanStyle::underline(colors.palette().bracket_match);
+            for pos in [found.cursor_bracket_pos, found.matching_bracket_pos] {
+                if pos >= buffer.len_chars() {
+                    continue;
+                }
+                let line = buffer.char_to_line(pos);
+                let line_start = buffer.line_to_char(line);
+                let text = buffer.line(line);
+                let col = (pos - line_start).min(text.len_chars());
+                let start = text.slice(..col).len_bytes();
+                let end = text.slice(..(col + 1).min(text.len_chars())).len_bytes();
+                spans.push(DecorationSpan {
+                    line: line as u32,
+                    bytes: start..end,
+                    style: style.clone(),
+                });
+            }
+        }
+        set_layer_spans(&mut decorations, DecorationLayer::BracketMatch, spans);
+    }
+}
+
+#[cfg(test)]
+mod underline_tests {
+    use super::*;
+    use crate::display_map::{DecorationLayer, LineDecorations};
+    use crate::types::BracketMatch;
+
+    #[test]
+    fn the_underline_covers_each_bracket_after_multi_byte_text() {
+        let mut app = App::new();
+        app.add_systems(Update, update_bracket_underline);
+        // `é` is two bytes: the `(` is char 3, byte 4.
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("fé (x)\n")),
+                BracketConfig {
+                    style: BracketHighlightStyle::Underline,
+                    ..default()
+                },
+                BracketMatchState {
+                    current_match: Some(BracketMatch {
+                        cursor_bracket_pos: 3,
+                        matching_bracket_pos: 5,
+                    }),
+                },
+            ))
+            .id();
+        app.update();
+        let decorations = app.world().get::<LineDecorations>(editor).unwrap();
+        let bytes: Vec<_> = decorations
+            .spans(DecorationLayer::BracketMatch)
+            .iter()
+            .map(|span| (span.line, span.bytes.clone()))
+            .collect();
+        assert_eq!(bytes, [(0, 4..5), (0, 6..7)]);
+
+        // The box style has no underline.
+        app.world_mut()
+            .get_mut::<BracketConfig>(editor)
+            .unwrap()
+            .style = BracketHighlightStyle::Box;
+        app.update();
+        let decorations = app.world().get::<LineDecorations>(editor).unwrap();
+        assert!(decorations.spans(DecorationLayer::BracketMatch).is_empty());
     }
 }

@@ -15,8 +15,8 @@
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy_instanced_text::{
-    visible_buffer_range, BufferLine, FormattedSpan, HiddenLines, InstancedText, LineStyles,
-    TextLayoutSystems, TextWrap,
+    visible_buffer_range, BufferLine, FormattedSpan, HiddenLines, InstancedText, TextLayoutSystems,
+    TextWrap,
 };
 use bevy_instanced_text_editor::RopeBuffer;
 use std::collections::HashSet;
@@ -65,9 +65,20 @@ impl Plugin for DisplayMapPlugin {
             LayoutSyncSet.after(bevy_instanced_text_editor::EditorSystems::Emit),
         );
         app.add_observer(collect_line_edits);
+        app.configure_sets(
+            PostUpdate,
+            super::decorations::DecorationSystems.in_set(LayoutSyncSet),
+        );
         app.add_systems(
             PostUpdate,
-            (produce_hidden_lines, produce_line_styles).in_set(LayoutSyncSet),
+            (
+                produce_hidden_lines,
+                produce_line_styles,
+                super::decorations::compose_line_styles
+                    .after(produce_line_styles)
+                    .after(super::decorations::DecorationSystems),
+            )
+                .in_set(LayoutSyncSet),
         );
     }
 }
@@ -121,7 +132,7 @@ type ProduceLineStylesEditors<'w, 's> = Query<
         Option<&'static HiddenLines>,
         &'static mut EditorSyntaxState,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
-        &'static LineStyles,
+        &'static mut super::decorations::SyntaxLineStyles,
         &'static bevy::text::TextColor,
         &'static BackgroundColor,
         Option<&'static SyntaxColors>,
@@ -210,7 +221,6 @@ pub(crate) fn collect_line_edits(
 }
 
 pub(crate) fn produce_line_styles(
-    mut commands: Commands,
     mut editors: ProduceLineStylesEditors,
     content_changed: Query<Entity, (With<CodeEditor>, Changed<InstancedText<RopeBuffer>>)>,
     full_rebuild_changed: FullRebuildChangedQuery,
@@ -251,7 +261,7 @@ pub(crate) fn produce_line_styles(
         hidden,
         mut syntax,
         syntax_tree,
-        line_styles,
+        mut line_styles,
         text_color,
         background,
         syntax_colors,
@@ -280,9 +290,12 @@ pub(crate) fn produce_line_styles(
             hidden,
         );
         if visible.start >= visible.end {
-            commands
-                .entity(entity)
-                .insert(LineStyles::new(LineMap::default()));
+            if !line_styles.by_line.is_empty() {
+                line_styles.by_line.clear();
+            }
+            if line_styles.covered != Some(0..0) {
+                line_styles.covered = Some(0..0);
+            }
             syntax.covered = 0..0;
             if let Ok(mut stale) = stale_styles.get_mut(entity) {
                 stale.0 = None;
@@ -325,7 +338,7 @@ pub(crate) fn produce_line_styles(
         let mut by_line: LineMap<Vec<FormattedSpan>> = if !is_incremental {
             LineMap::default()
         } else {
-            let mut map = (*line_styles.by_line).clone();
+            let mut map = line_styles.by_line.clone();
             for delta in &pending_deltas {
                 if delta.old_end_position.row != delta.new_end_position.row {
                     shifted_keys = true;
@@ -420,7 +433,12 @@ pub(crate) fn produce_line_styles(
 
         let covered_changed = syntax.covered != new_covered;
         if map_changed || covered_changed || shifted_keys || !is_incremental {
-            commands.entity(entity).insert(LineStyles::new(by_line));
+            if line_styles.by_line != by_line {
+                line_styles.by_line = by_line;
+            }
+            if line_styles.covered.as_ref() != Some(&new_covered) {
+                line_styles.covered = Some(new_covered.clone());
+            }
             syntax.covered = new_covered;
         }
     }

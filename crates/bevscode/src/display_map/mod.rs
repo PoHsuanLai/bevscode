@@ -14,10 +14,15 @@
 //! `DisplayLayout::buffer_to_display`, which scans the visible window's
 //! rows directly — there is no separate transform-stack abstraction.
 
+pub mod decorations;
 pub mod plugin;
 pub mod styling;
 
 #[cfg(test)]
 mod plugin_tests;
 
+pub use decorations::{
+    set_layer_spans, set_layer_virtual_text, DecorationLayer, DecorationSpan, DecorationSystems,
+    LineDecorations, SpanStyle, SpanUnderline, SyntaxLineStyles, VirtualText,
+};
 pub use plugin::{DisplayMapPlugin, LayoutSyncSet};
