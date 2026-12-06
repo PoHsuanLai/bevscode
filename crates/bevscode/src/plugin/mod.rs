@@ -25,8 +25,6 @@ pub use self::lsp::EditorLspPlugin;
 
 pub use self::brackets::BracketPlugin;
 pub use self::cursor::CursorPlugin;
-#[cfg(feature = "lsp")]
-pub use self::diagnostic_underlines::{DiagnosticUnderlineRects, DocumentHighlightRects};
 pub use self::editor_ui::EditorUiPlugin;
 pub use self::folding::FoldingPlugin;
 pub use self::gutter_decorations::{
@@ -35,6 +33,7 @@ pub use self::gutter_decorations::{
 };
 pub use self::links::{HoveredLink, LinkRange, LinkRanges, LinkRects};
 pub use self::scroll_animator::{ScrollAnimator, ScrollAnimatorPlugin};
+pub use crate::types::{DiagnosticUnderlineRects, DocumentHighlightRects};
 
 pub use self::syntax_highlighting::{EditorSyntaxState, SyntaxPlugin};
 
@@ -116,34 +115,12 @@ impl Plugin for CodeEditorPlugin {
                 .before(bevy_instanced_text::TextViewRenderSystems),
         );
 
-        app.register_type::<crate::types::events::FoldStateChanged>();
+        app.register_type::<crate::types::events::FoldStateChanged>()
+            .register_type::<crate::types::ModalOpen>();
         app.add_message::<crate::input::CopyRequested>();
         app.init_resource::<crate::input::queue_filter::EscapePressed>();
         app.add_observer(crate::input::queue_filter::note_escape);
         crate::input::commands::register(app);
-
-        #[cfg(feature = "lsp")]
-        {
-            app.init_resource::<crate::input::keyboard::TypedChars>();
-            app.init_resource::<crate::input::keyboard::RenameOwnedKeys>();
-            app.add_systems(
-                PostUpdate,
-                (
-                    crate::input::keyboard::complete_after_typing,
-                    crate::completion::follow_completion_query,
-                    crate::completion::start_snippet_tabstops,
-                )
-                    .chain()
-                    .in_set(crate::input::queue_filter::AfterEditSet),
-            );
-            app.add_systems(Update, crate::completion::close_completion_on_blur);
-            app.add_observer(crate::completion::on_request_completion)
-                .add_observer(crate::completion::on_apply_completion)
-                .add_observer(crate::completion::on_dismiss_completion);
-            app.register_type::<crate::completion::CompletionAccepted>()
-                .register_type::<crate::completion::WordCompletion>();
-            app.add_observer(crate::input::on_focused_keyboard);
-        }
 
         app.add_observer(crate::input::on_fold_gutter_press);
         app.add_observer(crate::input::on_alt_click);
@@ -151,15 +128,10 @@ impl Plugin for CodeEditorPlugin {
         app.add_observer(crate::input::on_pointer_move_for_gutter_hover);
         app.add_observer(crate::input::on_pointer_leave_reset_hover);
         app.add_observer(crate::plugin::links::on_ctrl_click_open_url);
+        app.register_type::<crate::plugin::links::OpenLinkRequested>();
         app.add_observer(crate::plugin::links::on_pointer_move_for_link_hover);
         app.add_observer(crate::plugin::gutter_decorations::on_glyph_margin_press);
         app.register_type::<crate::plugin::gutter_decorations::GlyphMarginClicked>();
-        #[cfg(feature = "lsp")]
-        {
-            app.add_observer(crate::input::on_ctrl_click_goto_definition);
-            app.add_observer(crate::input::on_pointer_move_for_hover);
-            app.add_observer(crate::input::on_pointer_out_for_hover);
-        }
 
         register_handler_systems(app);
 
@@ -198,12 +170,6 @@ impl Plugin for CodeEditorPlugin {
             app,
             "CodeEditorPlugin",
             "`bevy_instanced_text_editor::InstancedTextEditPlugin`",
-        );
-        #[cfg(feature = "lsp")]
-        require_plugin::<bevy_lsp::LspPlugin>(
-            app,
-            "CodeEditorPlugin (with the `lsp` feature)",
-            "`bevy_lsp::LspPlugin`",
         );
     }
 }
@@ -264,9 +230,6 @@ fn register_handler_systems(app: &mut App) {
         .add_observer(folding::on_unfold_all);
 
     app.add_systems(Update, (folding::emit_fold_state_changed,).in_set(InputSet));
-
-    #[cfg(feature = "lsp")]
-    app.add_observer(lsp::on_rename_symbol);
 }
 
 /// Reflection for the editor entity, its events and the behaviour settings

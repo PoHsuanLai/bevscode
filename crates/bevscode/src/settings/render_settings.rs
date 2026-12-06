@@ -11,7 +11,6 @@ pub struct RenderSettings {
     pub render_whitespace: RenderWhitespace,
     pub render_control_characters: bool,
     pub render_final_newline: RenderFinalNewline,
-    #[cfg(feature = "lsp")]
     pub render_validation_decorations: RenderValidationDecorations,
     pub stop_rendering_line_after: u32,
     pub color_decorators: bool,
@@ -39,7 +38,6 @@ pub enum RenderFinalNewline {
     Dimmed,
 }
 
-#[cfg(feature = "lsp")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
 #[reflect(Debug, PartialEq)]
 pub enum RenderValidationDecorations {
@@ -64,7 +62,6 @@ impl Default for RenderSettings {
             render_whitespace: RenderWhitespace::Selection,
             render_control_characters: true,
             render_final_newline: RenderFinalNewline::On,
-            #[cfg(feature = "lsp")]
             render_validation_decorations: RenderValidationDecorations::Editable,
             stop_rendering_line_after: 10_000,
             color_decorators: true,

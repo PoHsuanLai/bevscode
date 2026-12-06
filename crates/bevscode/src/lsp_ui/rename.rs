@@ -1,5 +1,5 @@
-//! LSP command observers: RenameSymbol. (RequestCompletion is
-//! `completion::on_request_completion`.)
+//! The [`RenameSymbol`] observer: asks the server whether the symbol at the
+//! caret can be renamed, which opens the rename field.
 
 use crate::input::commands::RenameSymbol;
 use crate::types::*;

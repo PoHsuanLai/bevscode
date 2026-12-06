@@ -27,33 +27,6 @@ impl LspReady<'_, '_> {
     }
 }
 
-/// Spawn a language-server client entity owning the LSP transport and queue an
-/// `Initialize` request. Wire editors to this entity with [`attach_lsp`].
-#[cfg(not(target_arch = "wasm32"))]
-pub fn spawn_language_service(
-    commands: &mut Commands,
-    lsp_requests: &mut MessageWriter<bevy_lsp::LspRequest>,
-    command: &str,
-    args: &[&str],
-    root_uri: lsp_types::Url,
-    capabilities: lsp_types::ClientCapabilities,
-) -> Entity {
-    let mut client = bevy_lsp::LspClient::new();
-    client.start(command, args);
-
-    let client_entity = commands.spawn(client).id();
-
-    lsp_requests.write(bevy_lsp::LspRequest::direct(
-        client_entity,
-        bevy_lsp::LspOutbound::Initialize {
-            root_uri,
-            capabilities: Box::new(capabilities),
-        },
-    ));
-
-    client_entity
-}
-
 /// Wire a [`CodeEditor`] entity to an LSP client entity. Inserts
 /// [`LspDocument`](bevy_lsp::LspDocument) and
 /// [`LspDocumentOf`](bevy_lsp::LspDocumentOf), then sends a

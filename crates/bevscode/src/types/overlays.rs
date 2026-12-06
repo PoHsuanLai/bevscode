@@ -36,3 +36,17 @@ pub struct BracketMatchRects(pub Vec<RowRect>);
 #[derive(Component, Default, Clone, Reflect)]
 #[reflect(Component, Default)]
 pub struct WhitespaceRects(pub Vec<RowRect>);
+
+/// Wavy underlines for diagnostics, drawn over the text. Written by a
+/// diagnostics provider (with the `lsp` feature, from the language
+/// server's diagnostics).
+#[derive(Component, Default, Clone, Reflect)]
+#[reflect(Component, Default)]
+pub struct DiagnosticUnderlineRects(pub Vec<RowRect>);
+
+/// Bands under the occurrences of the symbol at the caret (read/write
+/// highlights). Written by a highlight provider (with the `lsp` feature,
+/// the language server's document highlights).
+#[derive(Component, Default, Clone, PartialEq, Reflect)]
+#[reflect(Component, Default)]
+pub struct DocumentHighlightRects(pub Vec<RowRect>);

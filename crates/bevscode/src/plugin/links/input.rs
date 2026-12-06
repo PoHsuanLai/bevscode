@@ -1,5 +1,5 @@
-//! Pointer observers for links: track the hovered URL and open a URL on
-//! ctrl/cmd-click.
+//! Pointer observers for links: track the hovered URL, and on ctrl/cmd-click
+//! trigger [`OpenLinkRequested`] for the app to open.
 
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
@@ -72,11 +72,43 @@ fn link_index_at_pointer(
         .position(|r| r.buffer_line == buffer_line && col >= r.start_char && col < r.end_char)
 }
 
-/// Ctrl+click observer: when the click lands on a detected URL, open it
-/// with the platform's default handler and short-circuit any other
-/// ctrl-click behavior. Registered before `on_ctrl_click_goto_definition`
-/// so the URL path wins when both could match — and `goto_definition`
-/// itself checks `LinkRanges` to back off when a URL covers the click.
+/// Triggered on an editor when a link in its text is ctrl/cmd-clicked.
+/// Opening it is the app's call: add [`open_link_with_os`] as an observer
+/// to hand it to the platform's default handler, or observe this yourself.
+#[derive(EntityEvent, Clone, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct OpenLinkRequested {
+    /// The editor holding the link.
+    pub entity: Entity,
+    /// The link's URL, as written in the text.
+    pub url: String,
+}
+
+/// An opt-in [`OpenLinkRequested`] observer that opens the URL with the
+/// platform's default handler (`open`, `xdg-open`, `start`). Failures are
+/// logged, not raised. Not on the web, where an app opens links itself.
+///
+/// ```rust,no_run
+/// # use bevy::prelude::*;
+/// App::new().add_observer(bevscode::plugin::links::open_link_with_os);
+/// ```
+#[cfg(not(target_arch = "wasm32"))]
+pub fn open_link_with_os(trigger: On<OpenLinkRequested>) {
+    let url = trigger.event().url.as_str();
+    #[cfg(target_os = "macos")]
+    let (program, args) = ("open", vec![url]);
+    #[cfg(target_os = "windows")]
+    let (program, args) = ("cmd", vec!["/C", "start", "", url]);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let (program, args) = ("xdg-open", vec![url]);
+    if let Err(err) = std::process::Command::new(program).args(args).spawn() {
+        warn!("bevscode: could not open {url}: {err}");
+    }
+}
+
+/// Ctrl+click observer: when the click lands on a detected URL, trigger
+/// [`OpenLinkRequested`]. Go-to-definition checks `LinkRanges` to back off
+/// when a URL covers the click.
 #[derive(bevy::ecs::query::QueryData)]
 pub struct LinkHitView {
     view: EditorRenderView,
@@ -88,6 +120,7 @@ pub fn on_ctrl_click_open_url(
     trigger: On<PointerPress>,
     editor_query: Query<LinkHitView, With<CodeEditor>>,
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    mut commands: Commands,
 ) {
     let no_keys = ButtonInput::<KeyCode>::default();
     let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
@@ -138,24 +171,8 @@ pub fn on_ctrl_click_open_url(
     else {
         return;
     };
-    open_url(&hit.url);
+    commands.trigger(OpenLinkRequested {
+        entity,
+        url: hit.url.clone(),
+    });
 }
-
-/// Open a URL via the platform default handler. Failures are swallowed —
-/// URL launching is best-effort and we don't want a missing handler to
-/// propagate as a panic.
-#[cfg(not(target_arch = "wasm32"))]
-fn open_url(url: &str) {
-    #[cfg(target_os = "macos")]
-    let cmd = ("open", &[url]);
-    #[cfg(target_os = "windows")]
-    let cmd = ("cmd", &["/C", "start", "", url]);
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let cmd = ("xdg-open", &[url]);
-
-    let _ = std::process::Command::new(cmd.0).args(cmd.1).spawn();
-}
-
-/// No process spawning on the web; link opening is not wired up there yet.
-#[cfg(target_arch = "wasm32")]
-fn open_url(_url: &str) {}

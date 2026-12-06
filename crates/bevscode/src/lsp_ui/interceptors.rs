@@ -1,12 +1,16 @@
 //! Keys an open completion menu or code actions popup takes from the
 //! editor.
 //!
-//! The queue filter (`crate::input::queue_filter`) offers each key; when
-//! the menu takes it, the filter drops the command the editor queued for
-//! it. Accepting goes through [`ApplyCompletion`], the same path a click
+//! [`filter_popup_keys`] offers each queued key, before the editor's own
+//! queue filter; when a popup takes it, the command the editor queued for
+//! it is dropped. Accepting goes through [`ApplyCompletion`], the same path a click
 //! takes.
 
 use bevy::prelude::*;
+use bevy::text::TextEdit;
+use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue, TextEditQueue};
+
+use crate::input::queue_filter::EscapePressed;
 
 use crate::completion::{CompletionKind, CompletionMenu};
 use crate::input::commands::{ApplyCodeAction, ApplyCompletion, DismissCodeActions};
@@ -145,4 +149,170 @@ pub fn code_actions_popup_intercept(
         PopupKey::Char(_) => return false,
     }
     true
+}
+
+/// Keep [`ModalOpen`](crate::types::ModalOpen) on editors whose rename
+/// field is shown, so the editor drops its keys while it is.
+pub fn sync_rename_modal(
+    editors: Query<
+        (
+            Entity,
+            &crate::lsp_ui::state::LspRenamePopup,
+            Has<crate::types::ModalOpen>,
+        ),
+        Changed<crate::lsp_ui::state::LspRenamePopup>,
+    >,
+    mut commands: Commands,
+) {
+    for (entity, rename, modal) in &editors {
+        match (rename.is_visible(), modal) {
+            (true, false) => {
+                commands.entity(entity).insert(crate::types::ModalOpen);
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<crate::types::ModalOpen>();
+            }
+            _ => {}
+        }
+    }
+}
+
+type PopupKeysQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut TextEditQueue,
+        &'static mut CodeEditQueue,
+        Option<&'static mut CompletionMenu>,
+        &'static LspConfig,
+        Option<&'static Suggest>,
+        Option<&'static mut LspCodeActionsPopup>,
+        Option<(
+            &'static mut crate::lsp_ui::state::LspSignatureHelpPopup,
+            &'static mut crate::lsp_ui::state::SignatureLifecycle,
+        )>,
+        Has<crate::types::ModalOpen>,
+    ),
+    With<crate::types::CodeEditor>,
+>;
+
+/// Let the focused editor's popups take their keys from its queue before
+/// the editor's own filter (`input::queue_filter`) runs:
+/// - the keys the rename field typed into are dropped;
+/// - a shown code actions popup takes Up, Down, Enter, Tab and Escape;
+/// - a shown completion menu takes Up, Down, Enter, Tab and Escape, and a
+///   typed commit character accepts its selected entry;
+/// - shown signature help closes on Escape (which also cancels one still
+///   waiting for its first answer).
+///
+/// A taken Escape is marked on [`EscapePressed`], so go-to-line stays open.
+pub fn filter_popup_keys(
+    input_focus: Res<bevy::input_focus::InputFocus>,
+    mut editors: PopupKeysQuery,
+    mut rename_keys: ResMut<crate::lsp_ui::keyboard::RenameOwnedKeys>,
+    mut escapes: ResMut<EscapePressed>,
+    mut commands: Commands,
+) {
+    for entity in rename_keys.0.drain(..) {
+        if let Ok((mut text, mut code, ..)) = editors.get_mut(entity) {
+            text.clear();
+            code.retain(|_| false);
+        }
+    }
+    let Some(focused) = input_focus.get() else {
+        return;
+    };
+    let Ok((
+        mut queue,
+        mut code_queue,
+        mut menu,
+        lsp_settings,
+        suggest,
+        mut actions,
+        mut signature,
+        modal,
+    )) = editors.get_mut(focused)
+    else {
+        return;
+    };
+    if modal {
+        return;
+    }
+
+    // Offers `key` to the shown popups, the code actions list first, then
+    // the completion menu, then (Escape only) signature help.
+    let mut popup_takes = |key: PopupKey| {
+        if let Some(actions) = actions.as_mut() {
+            if code_actions_popup_intercept(focused, key, actions, &mut commands) {
+                return true;
+            }
+        }
+        if let Some(menu) = menu.as_mut() {
+            let config = CompletionPopupConfig::new(lsp_settings, suggest);
+            if completion_popup_intercept(focused, key, menu, &config, &mut commands) {
+                return true;
+            }
+        }
+        match signature.as_mut() {
+            // Escape also cancels signature help still waiting for its
+            // first answer, but only a shown popup takes the key.
+            Some((popup, lifecycle))
+                if key == PopupKey::Escape && (popup.is_visible() || popup.anchor.is_some()) =>
+            {
+                let shown = popup.is_visible();
+                popup.dismiss();
+                lifecycle.dismiss();
+                shown
+            }
+            _ => false,
+        }
+    };
+
+    let mut drop_collapse = escapes.pressed(focused) && popup_takes(PopupKey::Escape);
+    if drop_collapse {
+        escapes.take(focused);
+    }
+
+    if !queue.is_empty() {
+        let queued = queue.pending().to_vec();
+        let mut kept = Vec::with_capacity(queued.len());
+        for edit in queued {
+            if drop_collapse && matches!(edit, TextEdit::CollapseSelection) {
+                drop_collapse = false;
+                continue;
+            }
+            let key = match &edit {
+                TextEdit::Up(false) => Some(PopupKey::Up),
+                TextEdit::Down(false) => Some(PopupKey::Down),
+                TextEdit::Insert(text) if text.as_str() == "\n" => Some(PopupKey::Enter),
+                TextEdit::Insert(text) => {
+                    let mut chars = text.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(c), None) => Some(PopupKey::Char(c)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if key.is_some_and(&mut popup_takes) {
+                continue;
+            }
+            kept.push(edit);
+        }
+        queue.clear();
+        for edit in kept {
+            queue.queue_edit(edit);
+        }
+    }
+
+    if code_queue.pending().contains(&CodeEdit::Tab) {
+        let queued = code_queue.pending().to_vec();
+        code_queue.retain(|_| false);
+        for edit in queued {
+            if edit == CodeEdit::Tab && popup_takes(PopupKey::Tab) {
+                continue;
+            }
+            code_queue.push(edit);
+        }
+    }
 }

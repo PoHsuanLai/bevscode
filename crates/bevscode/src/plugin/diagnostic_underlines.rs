@@ -22,7 +22,7 @@ use crate::settings::{
     DiagnosticColors, EditorRenderView, RenderSettings, RenderValidationDecorations,
 };
 use crate::text_view::{locate_in_layout, row_text_end};
-use crate::types::CodeEditor;
+use crate::types::{CodeEditor, DiagnosticUnderlineRects};
 use crate::ui_kit::DiagnosticTokens;
 
 type DiagnosticUnderlinesQuery<'w, 's> = Query<
@@ -39,19 +39,6 @@ type DiagnosticUnderlinesQuery<'w, 's> = Query<
     ),
     With<CodeEditor>,
 >;
-
-/// Wavy underline overlays per visible diagnostic — written by
-/// `update_diagnostic_underlines`, merged into `TextOverlays` by
-/// `merge_overlay_components`.
-#[derive(Component, Default, Clone, Reflect)]
-#[reflect(Component, Default)]
-pub struct DiagnosticUnderlineRects(pub Vec<RowRect>);
-
-/// LSP document-highlight bands (read/write occurrences of the symbol under
-/// the cursor), drawn under the text by `merge_overlay_components`.
-#[derive(Component, Default, Clone, PartialEq, Reflect)]
-#[reflect(Component, Default)]
-pub struct DocumentHighlightRects(pub Vec<RowRect>);
 
 /// Logical-px width of each pill in the wave. The system passes the
 /// inverse DPI factor so the on-screen width stays stable on hi-DPI.

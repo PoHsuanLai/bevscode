@@ -79,27 +79,3 @@ impl Default for EditorTheme {
         }
     }
 }
-
-/// Per-entity LSP diagnostic colors. Cfg-gated on the `lsp` feature.
-#[cfg(feature = "lsp")]
-#[derive(Component, Clone, Debug, Serialize, Deserialize, Reflect)]
-#[reflect(Component, Default, Debug)]
-pub struct DiagnosticColors {
-    pub error: Color,
-    pub warning: Color,
-    pub info: Color,
-    pub hint: Color,
-}
-
-#[cfg(feature = "lsp")]
-impl Default for DiagnosticColors {
-    fn default() -> Self {
-        let tokens = crate::ui_kit::DiagnosticTokens::default();
-        Self {
-            error: tokens.error,
-            warning: tokens.warning,
-            info: tokens.info,
-            hint: tokens.hint,
-        }
-    }
-}

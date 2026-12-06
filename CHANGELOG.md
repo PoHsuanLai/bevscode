@@ -424,6 +424,40 @@ editor they came from.
 - Removed: `lsp_ui::request_code_actions` and
   `lsp_ui::request_signature_help` (trigger the commands).
 
+### Policy out, and the LSP layer in one place
+
+- **Links are the app's to open.** Ctrl/Cmd+clicking a link triggers
+  `OpenLinkRequested { entity, url }` on the editor; bevscode no longer
+  spawns `xdg-open`/`open`/`start` itself (which also didn't build for the
+  web). Add `bevscode::plugin::links::open_link_with_os` as an observer
+  for the old behaviour.
+- **Starting a language server is the app's.** `lsp_ui::spawn_language_service`
+  is removed; the examples' copy is `examples/support/language_service.rs`
+  (spawn an `LspClient`, `start` it, send `Initialize`).
+- **The examples bind the LSP commands**, VS Code's keys: Ctrl+Shift+Space
+  signature help, Ctrl+Shift+I hover, F12 / Shift+F12 definition /
+  references, Shift+Alt+F format, Ctrl+. (Cmd+. on macOS) code actions,
+  besides Ctrl+Space completion and F2 rename.
+- **The LSP layer registers itself.** `CodeEditorPlugin` no longer wires
+  anything LSP; `EditorLspPlugin` adds completion, the LSP keys, the
+  pointer observers (now `lsp_ui::pointer`), the rename command
+  (`lsp_ui::rename`) and the diagnostics drawing. The popups take their
+  keys in their own system (`lsp_ui::interceptors::filter_popup_keys`)
+  just before the editor's queue filter, which no longer knows about
+  popups. Most `cfg(feature = "lsp")` gates outside `lsp_ui` are gone.
+  - `input::keyboard` → `lsp_ui::keyboard`; `input::handlers::lsp` →
+    `lsp_ui::rename`; the LSP commands are in `input::commands::lsp`,
+    re-exported from `input::commands` as before.
+  - A shown rename field puts the new `ModalOpen` marker on its editor;
+    the editor drops its queued keys while it is there.
+  - `DiagnosticUnderlineRects` and `DocumentHighlightRects` are core
+    components (`bevscode::types`), drawn when present with or without the
+    `lsp` feature; `DiagnosticColors` moved to the LSP settings.
+  - `RenderSettings::render_validation_decorations` exists without the
+    `lsp` feature.
+  - Escape taken by a popup no longer also leaves tab focus mode.
+  - Any press on the text closes the hover popup (before, only Alt+click).
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`

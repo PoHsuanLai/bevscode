@@ -1,0 +1,126 @@
+//! Editor commands the app binds to keys (D9, D22).
+//!
+//! The editor maps only the keys it can't work without (typing, motion,
+//! copy/paste, undo/redo, Tab, paging, Escape). Every other command is one of
+//! these [`EntityEvent`]s, triggered on the editor it is for:
+//!
+//! ```rust,no_run
+//! # use bevy::prelude::*;
+//! # use bevy::input::keyboard::KeyboardInput;
+//! # use bevy::input_focus::FocusedInput;
+//! use bevscode::input::commands::ToggleFold;
+//!
+//! fn keymap(input: On<FocusedInput<KeyboardInput>>, keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
+//!     let ctrl = keys.pressed(KeyCode::ControlLeft);
+//!     if ctrl && input.event().input.key_code == KeyCode::BracketLeft && input.event().input.state.is_pressed() {
+//!         commands.trigger(ToggleFold { entity: input.event().focused_entity });
+//!     }
+//! }
+//! ```
+//!
+//! Text commands Bevy and `bevy_instanced_text_editor` already have a word
+//! for go on the editor's queues instead: `TextEditQueue` for a Bevy
+//! `TextEdit`, `CodeEditQueue` for a `CodeEdit` (`DeleteLine`, `Indent`, …).
+
+use bevy::prelude::*;
+
+#[cfg(feature = "lsp")]
+mod lsp;
+#[cfg(feature = "lsp")]
+pub use lsp::*;
+
+/// Fold the region at the primary caret, or unfold it if folded.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ToggleFold {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Fold the region at the primary caret.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct Fold {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Unfold the region at the primary caret.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct Unfold {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Fold every region.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct FoldAll {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Unfold every region.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct UnfoldAll {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Add a caret at the next occurrence of the primary selection (or the
+/// word under the caret).
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct AddCursorAtNextOccurrence {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Add a caret on the line above the primary caret.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct AddCursorAbove {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Add a caret on the line below the primary caret.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct AddCursorBelow {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Keep only the primary selection.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ClearSecondaryCursors {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Open or close the editor's go-to-line state ([`GotoLineState`](crate::types::GotoLineState)).
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ToggleGotoLine {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+pub(crate) fn register(app: &mut App) {
+    app.register_type::<ToggleFold>()
+        .register_type::<Fold>()
+        .register_type::<Unfold>()
+        .register_type::<FoldAll>()
+        .register_type::<UnfoldAll>()
+        .register_type::<AddCursorAtNextOccurrence>()
+        .register_type::<AddCursorAbove>()
+        .register_type::<AddCursorBelow>()
+        .register_type::<ClearSecondaryCursors>()
+        .register_type::<ToggleGotoLine>();
+    #[cfg(feature = "lsp")]
+    lsp::register(app);
+}

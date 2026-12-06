@@ -56,6 +56,7 @@ fn main() {
         ))
         .add_plugins(lsp_prerequisites)
         .add_observer(editor_keymap::editor_keymap)
+        .add_observer(bevscode::plugin::links::open_link_with_os)
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, spawn_two_editors)
         .run();
