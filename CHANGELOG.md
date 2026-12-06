@@ -288,6 +288,41 @@ editor they came from.
   a `Window`, not on `WinitPlugin`, so `bevscode` builds without Bevy's
   `bevy_winit` feature.
 
+### Server edits take one path
+
+- **One undo step per server edit.** New `CodeEdit::ReplaceMany(Vec<(Range<usize>, String)>)`
+  in `bevy_instanced_text_editor` replaces several ranges of the original
+  text as one undoable step. Rename, formatting, code actions and the
+  server's edits use it: a rename across ten sites undoes with one undo.
+- **Every open editor gets its part.** `lsp_ui::WorkspaceEdits` applies an
+  LSP `WorkspaceEdit` to each open editor whose `LspDocument` holds an edited
+  file. Only the rest (files no editor holds, creating, renaming or deleting
+  files) is triggered as `WorkspaceEditRequested`, and only when something
+  is left. Before, a rename changed only the editor it started in.
+  `WorkspaceEditRequested` moved to `lsp_ui::workspace_edit` and gained
+  `reply`. Versioned edits for a document the editor has since changed, and
+  edits past its end, are refused, and then nothing is applied.
+- **The server's `workspace/applyEdit` is applied and answered.** When it
+  touches only open documents the editor replies `applied: true`; otherwise
+  the rest goes to the app with `reply` set, and the app answers with
+  `WorkspaceEditRequested::respond`.
+- **Answers to the server's other requests.** `workspace/configuration` is
+  answered from the new `lsp_ui::LspWorkspaceSettings` component on the
+  `LspClient` (`null` items without it). `client/registerCapability`,
+  `client/unregisterCapability` and `window/workDoneProgress/create` are
+  acknowledged, `workspace/workspaceFolders` gets `null`. Before, each timed
+  out with an error. `window/showMessageRequest` and `window/showDocument`
+  remain the app's.
+- `workspace/inlayHint/refresh` makes the editors request their hints again.
+- **Document lifecycle.** Removing or replacing an editor's `LspDocumentOf`,
+  or despawning the editor, sends `textDocument/didClose`. The app triggers
+  the new `lsp_ui::DocumentSaved` after writing a file, which sends
+  `textDocument/didSave` (with the text when the server asks for it,
+  `LspServerCapabilities::save_includes_text`).
+- `execute_code_action` takes a `&mut WorkspaceEdits`.
+- Formatting edits are applied all or nothing: one edit past the end of the
+  document drops the response instead of skipping that edit.
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`

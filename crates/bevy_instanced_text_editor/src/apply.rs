@@ -342,6 +342,25 @@ impl Editor<'_> {
                 self.set_selections(sels);
                 self.record(journaled, EditKind::Other, before);
             }
+            CodeEdit::ReplaceMany(mut edits) => {
+                if edits.is_empty() {
+                    return;
+                }
+                // Last range first, so each earlier range is still valid.
+                edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+                let before = self.head();
+                let journaled = self.content.journal().len();
+                for (range, text) in edits {
+                    self.content.replace(range, &text);
+                }
+                let mut sels: Vec<Selection> = self.sel.selections.iter().cloned().collect();
+                for edit in &self.content.journal()[journaled..] {
+                    let delta = edit.char_delta();
+                    sels.iter_mut().for_each(|s| s.adjust(&delta));
+                }
+                self.set_selections(sels);
+                self.record(journaled, EditKind::Other, before);
+            }
             CodeEdit::Tab if editable => {
                 let indent = self.indent;
                 let mut done = usize::MAX;

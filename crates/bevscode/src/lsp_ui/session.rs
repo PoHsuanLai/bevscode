@@ -159,3 +159,67 @@ pub(crate) fn init_lsp_components_on_document_of(
         crate::plugin::DocumentHighlightRects::default(),
     ));
 }
+
+/// Triggered by the app on an editor after it wrote the editor's text to its
+/// file, so the language server hears `textDocument/didSave`. Saving is the
+/// app's job; this only tells the server.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct DocumentSaved {
+    /// The editor whose document was saved.
+    pub entity: Entity,
+}
+
+type SavedDocumentQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static bevy_lsp::LspDocument,
+        Option<&'static bevy_lsp::LspDocumentOf>,
+        &'static crate::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>,
+        Option<&'static bevy_lsp::LspServerCapabilities>,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Send `textDocument/didSave` for a [`DocumentSaved`], with the text when
+/// the server asked for it.
+pub(crate) fn on_document_saved(
+    trigger: On<DocumentSaved>,
+    editors: SavedDocumentQuery,
+    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
+) {
+    let entity = trigger.event().entity;
+    let Ok((doc, doc_of, buffer, caps)) = editors.get(entity) else {
+        return;
+    };
+    let text = caps
+        .is_some_and(bevy_lsp::LspServerCapabilities::save_includes_text)
+        .then(|| buffer.rope().to_string());
+    lsp_requests.write(bevy_lsp::LspRequest::direct(
+        doc_of.map_or(entity, |d| d.0),
+        bevy_lsp::LspOutbound::DidSave {
+            uri: doc.uri.clone(),
+            text,
+        },
+    ));
+}
+
+/// Send `textDocument/didClose` to the server an editor leaves: when its
+/// [`bevy_lsp::LspDocumentOf`] is removed or replaced, or the editor is
+/// despawned. The pair of [`attach_lsp`]'s `didOpen`.
+pub(crate) fn close_document_on_detach(
+    trigger: On<Discard<bevy_lsp::LspDocumentOf>>,
+    editors: Query<(&bevy_lsp::LspDocument, &bevy_lsp::LspDocumentOf), With<CodeEditor>>,
+    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
+) {
+    let Ok((doc, doc_of)) = editors.get(trigger.entity) else {
+        return;
+    };
+    lsp_requests.write(bevy_lsp::LspRequest::direct(
+        doc_of.0,
+        bevy_lsp::LspOutbound::DidClose {
+            uri: doc.uri.clone(),
+        },
+    ));
+}

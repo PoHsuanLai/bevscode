@@ -6,11 +6,13 @@ pub mod event_listeners;
 pub mod inlay_splice;
 pub mod interceptors;
 pub mod lifecycle;
+pub mod server_requests;
 pub mod session;
 pub mod snippet;
 pub mod state;
 pub mod sync;
 pub mod systems;
+pub mod workspace_edit;
 
 pub mod prelude {
     pub use bevy_lsp::{
@@ -49,8 +51,9 @@ pub mod prelude {
     pub use super::systems::{
         execute_code_action, handle_lsp_diagnostics, request_code_actions, request_inlay_hints,
         request_signature_help, sync_lsp_document, DiagnosticMarker, LocationType,
-        MultipleLocations, NavigateToFile, WorkspaceEditRequested,
+        MultipleLocations, NavigateToFile,
     };
+    pub use super::workspace_edit::{WorkspaceEditRequested, WorkspaceEdits};
 }
 
 pub use bevy_lsp::{
@@ -67,14 +70,17 @@ pub use lifecycle::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,
     RenameLifecycle, SignatureLifecycle,
 };
+pub use server_requests::LspWorkspaceSettings;
 #[cfg(not(target_arch = "wasm32"))]
 pub use session::spawn_language_service;
-pub use session::{attach_lsp, LspReady};
+pub use session::{attach_lsp, DocumentSaved, LspReady};
 pub use state::{
     LspCodeActionsPopup, LspDebounceTimers, LspDidChangeBatcher, LspDocumentHighlights,
     LspHoverPopup, LspInlayHints, LspRenamePopup, LspSignatureHelpPopup, PendingLspRequest,
 };
 pub use systems::{
     sync_lsp_document, DiagnosticMarker, LocationType, MultipleLocations, NavigateToFile,
-    WorkspaceEditRequested,
+};
+pub use workspace_edit::{
+    text_edits_to_ranges, WorkspaceEditError, WorkspaceEditRequested, WorkspaceEdits,
 };

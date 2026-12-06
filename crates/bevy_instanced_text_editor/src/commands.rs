@@ -31,6 +31,11 @@ pub enum CodeEdit {
         range: Range<usize>,
         text: String,
     },
+    /// Replace several ranges at once, as one undoable step. Every range is
+    /// in char offsets of the text before any of them applies (the shape of
+    /// a language server's edit list); ranges must not overlap. Selections
+    /// shift as for [`Replace`](Self::Replace). Applied once.
+    ReplaceMany(Vec<(Range<usize>, String)>),
     /// Accept a completion: replace the identifier chars (alphanumeric and
     /// `_`) from `start` (a char offset) toward the primary caret with
     /// `text`. Applied once, after this frame's `TextEdit`s, so a letter

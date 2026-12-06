@@ -207,6 +207,28 @@ fn host_replace_shifts_carets_after_it() {
     assert_eq!(heads(&app, e), vec![9]);
 }
 
+#[test]
+fn replace_many_applies_against_the_original_text_and_undoes_as_one_step() {
+    let mut app = app();
+    let e = spawn(&mut app, "let x = x + 1;\n", &[14]);
+    // Unsorted, and every range is in the original text.
+    code(
+        &mut app,
+        e,
+        CodeEdit::ReplaceMany(vec![(4..5, "total".into()), (8..9, "total".into())]),
+    );
+    app.update();
+    assert_eq!(text(&app, e), "let total = total + 1;\n");
+    assert_eq!(
+        heads(&app, e),
+        vec![22],
+        "the caret after both edits shifts"
+    );
+    code(&mut app, e, CodeEdit::Undo);
+    app.update();
+    assert_eq!(text(&app, e), "let x = x + 1;\n", "one undo reverts both");
+}
+
 /// With one caret the loop must do what upstream's own queue does.
 #[test]
 fn single_caret_matches_upstream_apply_text_edit_queue() {

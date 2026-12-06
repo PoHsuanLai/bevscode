@@ -1015,3 +1015,201 @@ fn dismiss_completion_targets_the_named_editor() {
         "the named editor's popup closes without focus"
     );
 }
+
+/// The requests written since the last frame.
+fn sent(app: &App) -> Vec<bevy_lsp::LspOutbound> {
+    app.world()
+        .resource::<bevy::ecs::message::Messages<LspRequest>>()
+        .iter_current_update_messages()
+        .map(|r| r.payload.clone())
+        .collect()
+}
+
+fn attach_to(app: &mut App, service: Entity, text: &str, name: &str) -> (Entity, Url) {
+    let editor = spawn_focused_code_editor(app, text);
+    let uri = Url::parse(&format!("file:///tmp/lsp_integration/{name}")).unwrap();
+    app.world_mut().entity_mut(editor).insert((
+        bevy_lsp::LspDocument::new(uri.clone(), "rust"),
+        bevy_lsp::LspDocumentOf(service),
+    ));
+    app.update();
+    (editor, uri)
+}
+
+fn edit(range: (u32, u32), text: &str) -> lsp_types::TextEdit {
+    use lsp_types::{Position, Range};
+    lsp_types::TextEdit {
+        range: Range::new(Position::new(0, range.0), Position::new(0, range.1)),
+        new_text: text.into(),
+    }
+}
+
+/// L1: a rename reaches every open editor holding an edited file, as one
+/// undo step each, and only the files no editor holds go to the app.
+#[test]
+fn rename_edits_every_open_editor_and_forwards_only_closed_files() {
+    use bevscode::lsp_ui::WorkspaceEditRequested;
+    use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue};
+    use bevy_lsp::LspRenameResponse;
+    use std::collections::HashMap;
+
+    #[derive(Resource, Default)]
+    struct Forwarded(Vec<WorkspaceEditRequested>);
+
+    let mut app = make_editor_lsp_app();
+    app.init_resource::<Forwarded>().add_observer(
+        |ev: On<WorkspaceEditRequested>, mut seen: ResMut<Forwarded>| {
+            seen.0.push(ev.event().clone());
+        },
+    );
+    let (service, a, a_uri) = attach_editor_with_encoding(&mut app, "x + x", None);
+    let (b, b_uri) = attach_to(&mut app, service, "use x;", "b.rs");
+    let closed = Url::parse("file:///tmp/lsp_integration/closed.rs").unwrap();
+
+    app.world_mut().trigger(LspRenameResponse {
+        entity: a,
+        id: LspRequestId::next(),
+        edit: Some(Box::new(lsp_types::WorkspaceEdit {
+            changes: Some(HashMap::from([
+                (a_uri, vec![edit((0, 1), "y"), edit((4, 5), "y")]),
+                (b_uri, vec![edit((4, 5), "y")]),
+                (closed.clone(), vec![edit((0, 1), "y")]),
+            ])),
+            ..Default::default()
+        })),
+    });
+    app.update();
+
+    assert_eq!(editor_text(&app, a), "y + y");
+    assert_eq!(
+        editor_text(&app, b),
+        "use y;",
+        "the other open editor changes too"
+    );
+    let forwarded = &app.world().resource::<Forwarded>().0;
+    assert_eq!(forwarded.len(), 1);
+    let rest = forwarded[0].edit.changes.as_ref().unwrap();
+    assert_eq!(rest.keys().collect::<Vec<_>>(), vec![&closed]);
+
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(a)
+        .unwrap()
+        .push(CodeEdit::Undo);
+    app.update();
+    assert_eq!(editor_text(&app, a), "x + x", "one undo reverts the rename");
+}
+
+/// L1: the server's `workspace/applyEdit` lands in the open editor and is
+/// answered; a stale version is refused and nothing changes.
+#[test]
+fn server_apply_edit_is_applied_and_answered() {
+    use bevy_lsp::{LspApplyEditRequested, LspInboundRequestId, LspOutbound};
+    use lsp_types::{
+        DocumentChanges, OneOf, OptionalVersionedTextDocumentIdentifier, TextDocumentEdit,
+    };
+    use std::num::NonZeroU64;
+
+    let mut app = make_editor_lsp_app();
+    let (service, editor, uri) = attach_editor_with_encoding(&mut app, "let x;", None);
+    let at_version = |version| lsp_types::WorkspaceEdit {
+        document_changes: Some(DocumentChanges::Edits(vec![TextDocumentEdit {
+            text_document: OptionalVersionedTextDocumentIdentifier {
+                uri: uri.clone(),
+                version,
+            },
+            edits: vec![OneOf::Left(edit((4, 5), "y"))],
+        }])),
+        ..Default::default()
+    };
+    let replies = |app: &App| -> Vec<bool> {
+        sent(app)
+            .into_iter()
+            .filter_map(|p| match p {
+                LspOutbound::RespondApplyEdit { response, .. } => Some(response.applied),
+                _ => None,
+            })
+            .collect()
+    };
+
+    app.world_mut().trigger(LspApplyEditRequested {
+        entity: service,
+        request_id: LspInboundRequestId(NonZeroU64::new(7).unwrap()),
+        label: None,
+        edit: Box::new(at_version(Some(99))),
+    });
+    assert_eq!(replies(&app), vec![false], "a stale version is refused");
+    app.update();
+    assert_eq!(editor_text(&app, editor), "let x;");
+
+    app.world_mut().trigger(LspApplyEditRequested {
+        entity: service,
+        request_id: LspInboundRequestId(NonZeroU64::new(8).unwrap()),
+        label: None,
+        edit: Box::new(at_version(None)),
+    });
+    assert_eq!(replies(&app), vec![true]);
+    app.update();
+    assert_eq!(editor_text(&app, editor), "let y;");
+}
+
+/// L1: despawning an editor closes its document on the server, and
+/// `DocumentSaved` sends `didSave`.
+#[test]
+fn document_lifecycle_sends_did_save_and_did_close() {
+    use bevscode::lsp_ui::DocumentSaved;
+    use bevy_lsp::LspOutbound;
+
+    let mut app = make_editor_lsp_app();
+    let (_, editor, uri) = attach_editor_with_encoding(&mut app, "fn main() {}", None);
+
+    app.world_mut().trigger(DocumentSaved { entity: editor });
+    assert!(sent(&app).iter().any(|p| matches!(
+        p,
+        LspOutbound::DidSave { uri: u, text: None } if *u == uri
+    )));
+
+    app.world_mut().despawn(editor);
+    assert!(sent(&app).iter().any(|p| matches!(
+        p,
+        LspOutbound::DidClose { uri: u } if *u == uri
+    )));
+}
+
+/// L1: `workspace/configuration` is answered from `LspWorkspaceSettings`.
+#[test]
+fn configuration_is_answered_from_workspace_settings() {
+    use bevscode::lsp_ui::LspWorkspaceSettings;
+    use bevy_lsp::{LspConfigurationRequested, LspInboundRequestId, LspOutbound};
+    use std::num::NonZeroU64;
+
+    let mut app = make_editor_lsp_app();
+    let (service, ..) = attach_editor_with_encoding(&mut app, "", None);
+    app.world_mut()
+        .entity_mut(service)
+        .insert(LspWorkspaceSettings(serde_json::json!({
+            "rust-analyzer": { "cargo": { "features": "all" } }
+        })));
+    let item = |section: &str| lsp_types::ConfigurationItem {
+        scope_uri: None,
+        section: Some(section.into()),
+    };
+    app.world_mut().trigger(LspConfigurationRequested {
+        entity: service,
+        request_id: LspInboundRequestId(NonZeroU64::new(1).unwrap()),
+        items: vec![item("rust-analyzer.cargo"), item("missing")],
+    });
+    let items = sent(&app)
+        .into_iter()
+        .find_map(|p| match p {
+            LspOutbound::RespondConfiguration { items, .. } => Some(items),
+            _ => None,
+        })
+        .expect("answered");
+    assert_eq!(
+        items,
+        vec![
+            serde_json::json!({ "features": "all" }),
+            serde_json::Value::Null
+        ]
+    );
+}
