@@ -104,12 +104,19 @@ pub struct PopupLifecycle<P: 'static> {
     popup: PhantomData<fn() -> P>,
 }
 
-impl<P: 'static> Default for PopupLifecycle<P> {
-    fn default() -> Self {
+impl<P: 'static> PopupLifecycle<P> {
+    /// The lifecycle of popup `P`, starting from `data`.
+    pub fn new(data: PopupLifecycleData) -> Self {
         Self {
-            data: PopupLifecycleData::default(),
+            data,
             popup: PhantomData,
         }
+    }
+}
+
+impl<P: 'static> Default for PopupLifecycle<P> {
+    fn default() -> Self {
+        Self::new(PopupLifecycleData::default())
     }
 }
 
