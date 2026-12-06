@@ -21,8 +21,8 @@ use bevy_instanced_text::{
 };
 use bevy_instanced_text_editor::RopeBuffer;
 
+use crate::display_map::{RowDecorations, RowLayer, RowPlacement};
 use crate::settings::{CursorSettings, Rulers};
-use crate::types::overlays::{CaretRects, IndentGuideRects, RulerRects};
 use crate::types::{CodeEditor, CursorState, FoldState, SelectionState};
 
 const LINE_H: f32 = 20.0;
@@ -120,7 +120,11 @@ fn indent_guides_sit_on_the_indented_line_after_a_wrapped_line() {
         .run_system_once(crate::plugin::ui_elements::update_indent_guides)
         .unwrap();
 
-    let guides = &app.world().get::<IndentGuideRects>(entity).unwrap().0;
+    let guides = app
+        .world()
+        .get::<RowDecorations>(entity)
+        .unwrap()
+        .rects(RowPlacement::Under, RowLayer::IndentGuides);
     let rows: Vec<DisplayRow> = guides.iter().map(|r| r.display_row).collect();
     assert_eq!(
         rows,
@@ -146,7 +150,11 @@ fn rulers_cover_every_laid_out_row_including_wrap_continuations() {
         .run_system_once(crate::plugin::ui_elements::update_rulers)
         .unwrap();
 
-    let rulers = &app.world().get::<RulerRects>(entity).unwrap().0;
+    let rulers = app
+        .world()
+        .get::<RowDecorations>(entity)
+        .unwrap()
+        .rects(RowPlacement::Under, RowLayer::Rulers);
     let mut rows: Vec<u32> = rulers.iter().map(|r| r.display_row.0).collect();
     rows.sort_unstable();
     let mut expected: Vec<u32> = layout.lines.iter().map(|r| r.display_row.0).collect();
@@ -181,7 +189,11 @@ fn caret_after_a_wrapped_line_is_drawn_on_its_own_row() {
         .run_system_once(crate::plugin::cursor::push_cursor_overlays)
         .unwrap();
 
-    let carets = &app.world().get::<CaretRects>(entity).unwrap().0;
+    let carets = app
+        .world()
+        .get::<RowDecorations>(entity)
+        .unwrap()
+        .rects(RowPlacement::Over, RowLayer::Carets);
     assert_eq!(carets.len(), 1);
     assert_eq!(carets[0].display_row, first_row_of(&layout, 2));
 }
@@ -269,11 +281,82 @@ fn fold_highlight_follows_the_folded_line_after_a_wrapped_line() {
         .run_system_once(crate::plugin::ui_elements::update_fold_highlights)
         .unwrap();
 
-    let rects = &app
+    let rects = app
         .world()
-        .get::<crate::types::overlays::FoldHighlightRects>(entity)
+        .get::<RowDecorations>(entity)
         .unwrap()
-        .0;
+        .rects(RowPlacement::Under, RowLayer::FoldBand);
     assert_eq!(rects.len(), 1);
     assert_eq!(rects[0].display_row, first_row_of(&layout, 1));
+}
+
+#[test]
+fn the_current_line_band_is_drawn_behind_the_carets_row() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    let layout = layout(&app, entity);
+
+    let line_2_start = WRAPPED_THEN_INDENTED.find("y\n").unwrap();
+    app.world_mut()
+        .get_mut::<SelectionState>(entity)
+        .unwrap()
+        .selections
+        .set_cursor(line_2_start);
+
+    app.world_mut()
+        .run_system_once(crate::plugin::cursor::update_cursor_line_highlight)
+        .unwrap();
+
+    let rows = app.world().get::<RowDecorations>(entity).unwrap();
+    let band = rows.rects(RowPlacement::Under, RowLayer::CurrentLine);
+    assert_eq!(band.len(), 1);
+    assert_eq!(band[0].display_row, first_row_of(&layout, 2));
+    assert_eq!(band[0].vertical, bevy_instanced_text::RowVertical::FullRow);
+    let colors = app
+        .world()
+        .get::<crate::settings::EditorDecorationColors>(entity)
+        .unwrap();
+    let text = app.world().get::<bevy::text::TextColor>(entity).unwrap().0;
+    let background = app.world().get::<BackgroundColor>(entity).unwrap().0;
+    assert_eq!(
+        band[0].color,
+        colors.resolve(text, background).line_highlight
+    );
+
+    // A wrapped line is banded on every row it covers.
+    app.world_mut()
+        .get_mut::<SelectionState>(entity)
+        .unwrap()
+        .selections
+        .set_cursor(2);
+    app.world_mut()
+        .run_system_once(crate::plugin::cursor::update_cursor_line_highlight)
+        .unwrap();
+    let rows = app.world().get::<RowDecorations>(entity).unwrap();
+    let banded: Vec<DisplayRow> = rows
+        .rects(RowPlacement::Under, RowLayer::CurrentLine)
+        .iter()
+        .map(|r| r.display_row)
+        .collect();
+    let line_0: Vec<DisplayRow> = layout
+        .lines
+        .iter()
+        .filter(|r| r.buffer_row.0 == 0)
+        .map(|r| r.display_row)
+        .collect();
+    assert!(line_0.len() > 1);
+    assert_eq!(banded, line_0);
+
+    // `RenderLineHighlight::None` takes it away.
+    app.world_mut()
+        .get_mut::<crate::settings::CursorLine>(entity)
+        .unwrap()
+        .render_line_highlight = crate::settings::RenderLineHighlight::None;
+    app.world_mut()
+        .run_system_once(crate::plugin::cursor::update_cursor_line_highlight)
+        .unwrap();
+    let rows = app.world().get::<RowDecorations>(entity).unwrap();
+    assert!(rows
+        .rects(RowPlacement::Under, RowLayer::CurrentLine)
+        .is_empty());
 }

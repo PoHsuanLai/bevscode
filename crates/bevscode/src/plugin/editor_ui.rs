@@ -2,18 +2,14 @@
 
 use crate::text_view::CellPx;
 use bevy::prelude::*;
-use bevy_instanced_text::{MonoCellWidth, TextOverlays, TextUnderlays};
+use bevy_instanced_text::MonoCellWidth;
 
 use crate::settings::*;
-use crate::types::{
-    BracketMatchRects, CaretRects, CodeEditor, CursorLineRects, DocumentHighlightRects,
-    FoldHighlightRects, IndentGuideRects, RulerRects, SelectionRects, Separator, WhitespaceRects,
-};
+use crate::types::{CodeEditor, Separator};
 
 use super::gutter_decorations::{
     drive_chevron_rotation, setup_icon_atlas, sync_fold_chevron_icons, sync_gutter_decoration_bars,
-    sync_gutter_icons, update_glyph_margin_overlays, update_line_decoration_overlays,
-    GlyphMarginRects, LineDecorationRects,
+    sync_gutter_icons,
 };
 use super::links::update_link_overlays;
 use super::{
@@ -31,23 +27,6 @@ type IndentationDetectQuery<'w, 's> = Query<
     (&'static RopeText, &'static mut crate::settings::Indentation),
     (With<CodeEditor>, Without<DetectIndentationDone>),
 >;
-
-type OverlayChangedFilter = (
-    With<CodeEditor>,
-    Or<(
-        Changed<SelectionRects>,
-        Changed<IndentGuideRects>,
-        Changed<RulerRects>,
-        Changed<FoldHighlightRects>,
-        Changed<CursorLineRects>,
-        Changed<CaretRects>,
-        Changed<BracketMatchRects>,
-        Changed<WhitespaceRects>,
-        Changed<GlyphMarginRects>,
-        Changed<LineDecorationRects>,
-        Changed<DocumentHighlightRects>,
-    )>,
-);
 
 type GutterLayoutQuery<'w, 's> = Query<
     'w,
@@ -113,12 +92,12 @@ type CursorEditorQuery<'w, 's> = Query<
 
 #[derive(Default)]
 /// Owns the overlay render pipeline: it wires the producer systems into
-/// `RenderingSet` and runs `merge_overlay_components` after them to fold
-/// every `*Rects` component into the engine's draw lists. The producer
-/// systems themselves are implemented in `ui_elements` (selection, indent
-/// guides, rulers, fold highlights, whitespace), `links`, and
-/// `gutter_decorations`; this plugin only schedules them. Bracket systems
-/// own their scheduling in `BracketPlugin`.
+/// `RenderingSet`, each writing its layer of the editor's `RowDecorations`,
+/// and runs `compose_row_decorations` after them to fill the engine's draw
+/// lists. The producers it schedules are in `ui_elements` (selection,
+/// indent guides, rulers, fold band, whitespace) and `cursor` (the current
+/// line); the caret, bracket and document-highlight producers are
+/// scheduled by their own plugins.
 pub struct EditorUiPlugin;
 
 impl Plugin for EditorUiPlugin {
@@ -183,15 +162,13 @@ impl Plugin for EditorUiPlugin {
                 update_rulers,
                 update_fold_highlights,
                 update_whitespace_markers,
-                update_glyph_margin_overlays,
-                update_line_decoration_overlays,
             )
                 .in_set(super::RenderingSet),
         );
 
         app.add_systems(
             PostUpdate,
-            merge_overlay_components
+            crate::display_map::compose_row_decorations
                 .after(super::RenderingSet)
                 .before(bevy_instanced_text::TextViewRenderSystems),
         );
@@ -221,57 +198,6 @@ impl Plugin for EditorUiPlugin {
                  without it the pointer stays an arrow over the text."
             );
         }
-    }
-}
-
-use bevy::ecs::query::QueryData;
-
-#[derive(QueryData)]
-struct OverlaySourcesView {
-    sel: &'static SelectionRects,
-    guides: &'static IndentGuideRects,
-    rulers: &'static RulerRects,
-    fold_hl: &'static FoldHighlightRects,
-    cursor_line: &'static CursorLineRects,
-    carets: &'static CaretRects,
-    brackets: &'static BracketMatchRects,
-    whitespace: &'static WhitespaceRects,
-    glyph_margin: &'static GlyphMarginRects,
-    line_dec: &'static LineDecorationRects,
-    highlights: Option<&'static DocumentHighlightRects>,
-}
-
-fn assemble_overlays(
-    src: &OverlaySourcesViewItem<'_, '_>,
-    underlays: &mut TextUnderlays,
-    overlays: &mut TextOverlays,
-) {
-    underlays.0.clear();
-    underlays.0.extend_from_slice(&src.guides.0);
-    underlays.0.extend_from_slice(&src.rulers.0);
-    underlays.0.extend_from_slice(&src.fold_hl.0);
-    underlays.0.extend_from_slice(&src.sel.0);
-    underlays.0.extend_from_slice(&src.line_dec.0);
-    if let Some(highlights) = src.highlights {
-        underlays.0.extend_from_slice(&highlights.0);
-    }
-
-    overlays.0.clear();
-    overlays.0.extend_from_slice(&src.cursor_line.0);
-    overlays.0.extend_from_slice(&src.carets.0);
-    overlays.0.extend_from_slice(&src.brackets.0);
-    overlays.0.extend_from_slice(&src.whitespace.0);
-    overlays.0.extend_from_slice(&src.glyph_margin.0);
-}
-
-fn merge_overlay_components(
-    mut query: Query<
-        (OverlaySourcesView, &mut TextUnderlays, &mut TextOverlays),
-        OverlayChangedFilter,
-    >,
-) {
-    for (src, mut underlays, mut overlays) in &mut query {
-        assemble_overlays(&src, &mut underlays, &mut overlays);
     }
 }
 

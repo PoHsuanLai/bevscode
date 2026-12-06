@@ -65,6 +65,7 @@ impl Plugin for DisplayMapPlugin {
             LayoutSyncSet.after(bevy_instanced_text_editor::EditorSystems::Emit),
         );
         app.add_observer(collect_line_edits);
+        app.register_type::<super::rows::RowDecorations>();
         app.configure_sets(
             PostUpdate,
             super::decorations::DecorationSystems.in_set(LayoutSyncSet),

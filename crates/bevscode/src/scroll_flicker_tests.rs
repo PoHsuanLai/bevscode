@@ -28,10 +28,7 @@ use crate::settings::{
     BracketConfig, CursorLine, EditorDecorationColors, EditorUi, GutterConfig, Indentation,
     SyntaxColors,
 };
-use crate::types::{
-    BracketMatchRects, BracketMatchState, CaretRects, CodeEditor, CursorLineRects, CursorState,
-    FoldState, IndentGuideRects, SelectionRects, SelectionState,
-};
+use crate::types::{BracketMatchState, CodeEditor, CursorState, FoldState, SelectionState};
 
 fn make_test_app() -> App {
     let mut app = App::new();
@@ -92,13 +89,7 @@ fn spawn_editor(app: &mut App, text: &str) -> Entity {
         BracketMatchState::default(),
         BracketConfig::default(),
     );
-    let overlay_bundle = (
-        SelectionRects::default(),
-        IndentGuideRects::default(),
-        CursorLineRects::default(),
-        CaretRects::default(),
-        BracketMatchRects::default(),
-    );
+    let overlay_bundle = (crate::display_map::RowDecorations::default(),);
     app.world_mut()
         .spawn((CodeEditor, Name::new("TestEditor")))
         .insert(font_bundle)

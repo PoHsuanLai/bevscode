@@ -19,7 +19,7 @@ type PushCursorOverlaysQuery<'w, 's> = Query<
         &'static SelectionState,
         Option<&'static bevy_instanced_text::ImePreedit>,
         &'static bevy_instanced_text_editor::CursorBlink,
-        &'static mut CaretRects,
+        &'static mut crate::display_map::RowDecorations,
         Option<&'static bevy::text::TextCursorStyle>,
         Option<&'static bevy_instanced_text::TextCursorColor>,
         &'static CursorSettings,
@@ -35,9 +35,10 @@ type CursorLineHighlightQuery<'w, 's> = Query<
         EditorBufferView,
         EditorLayoutView,
         &'static SelectionState,
-        &'static mut CursorLineRects,
+        &'static mut crate::display_map::RowDecorations,
         &'static CursorLine,
         &'static SelectionConfig,
+        crate::settings::EditorColors,
     ),
     With<CodeEditor>,
 >;
@@ -135,9 +136,12 @@ pub(crate) fn push_cursor_overlays(
             }
         }
 
-        if carets.0 != new_rects {
-            carets.0 = new_rects;
-        }
+        crate::display_map::set_row_layer(
+            &mut carets,
+            crate::display_map::RowPlacement::Over,
+            crate::display_map::RowLayer::Carets,
+            new_rects,
+        );
     }
 }
 
@@ -145,22 +149,18 @@ pub(crate) fn update_cursor_line_highlight(
     mut editor_query: CursorLineHighlightQuery,
     input_focus: Res<bevy::input_focus::InputFocus>,
 ) {
-    for (entity, buf, layout_view, sel, mut cursor_line_rects, cursor_line, selection_cfg) in
+    for (entity, buf, layout_view, sel, mut rows, cursor_line, selection_cfg, colors) in
         editor_query.iter_mut()
     {
         if matches!(
             cursor_line.render_line_highlight,
             crate::settings::RenderLineHighlight::None
         ) {
-            if !cursor_line_rects.0.is_empty() {
-                cursor_line_rects.0.clear();
-            }
+            set_current_line(&mut rows, Vec::new(), Vec::new());
             continue;
         }
         if cursor_line.only_when_focus && input_focus.get() != Some(entity) {
-            if !cursor_line_rects.0.is_empty() {
-                cursor_line_rects.0.clear();
-            }
+            set_current_line(&mut rows, Vec::new(), Vec::new());
             continue;
         }
         let show_band = matches!(
@@ -173,9 +173,7 @@ pub(crate) fn update_cursor_line_highlight(
         );
 
         let Some(layout) = layout_view.layout else {
-            if !cursor_line_rects.0.is_empty() {
-                cursor_line_rects.0.clear();
-            }
+            set_current_line(&mut rows, Vec::new(), Vec::new());
             continue;
         };
         let border_thickness = cursor_line.border_thickness;
@@ -187,6 +185,8 @@ pub(crate) fn update_cursor_line_highlight(
         let band_x_left = -text_area_left;
         let band_x_right = viewport_width - text_area_left;
 
+        let band_color = colors.palette().line_highlight;
+        let mut band: Vec<RowRect> = Vec::new();
         let mut new_rects: Vec<RowRect> = Vec::new();
         for selection in sel.selections.iter() {
             let cursor_pos = selection.head_offset().0.min(buf.buffer.len_chars());
@@ -202,7 +202,27 @@ pub(crate) fn update_cursor_line_highlight(
                 continue;
             };
 
-            let _ = show_band;
+            // Every display row of the caret's line (a wrapped line has
+            // several), once however many carets share it, and none under a
+            // selection (which shows the extent instead), like VS Code. It
+            // starts at the text area, not over the gutter.
+            if show_band && !selection.has_selection() {
+                for row in layout
+                    .lines
+                    .iter()
+                    .filter(|r| r.buffer_row.0 == line_index as u32)
+                {
+                    if !band.iter().any(|r| r.display_row == row.display_row) {
+                        band.push(RowRect {
+                            display_row: row.display_row,
+                            horizontal: (0.0..band_x_right).into(),
+                            vertical: RowVertical::FullRow,
+                            color: band_color,
+                            corners: bevy_instanced_text::CornerRadii::ZERO,
+                        });
+                    }
+                }
+            }
             if show_border {
                 new_rects.push(RowRect {
                     display_row,
@@ -300,8 +320,18 @@ pub(crate) fn update_cursor_line_highlight(
             }
         }
 
-        if cursor_line_rects.0 != new_rects {
-            cursor_line_rects.0 = new_rects;
-        }
+        set_current_line(&mut rows, band, new_rects);
     }
+}
+
+/// The current line's band (behind the text) and its border and word
+/// highlight (over it): the two halves of [`RowLayer::CurrentLine`](crate::display_map::RowLayer).
+fn set_current_line(
+    rows: &mut Mut<crate::display_map::RowDecorations>,
+    band: Vec<RowRect>,
+    over: Vec<RowRect>,
+) {
+    use crate::display_map::{set_row_layer, RowLayer, RowPlacement};
+    set_row_layer(rows, RowPlacement::Under, RowLayer::CurrentLine, band);
+    set_row_layer(rows, RowPlacement::Over, RowLayer::CurrentLine, over);
 }

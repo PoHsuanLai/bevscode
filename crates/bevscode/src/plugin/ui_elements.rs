@@ -33,7 +33,7 @@ type SelectionHighlightQuery<'w, 's> = Query<
         Entity,
         EditorRenderView,
         &'static SelectionState,
-        &'static mut SelectionRects,
+        &'static mut crate::display_map::RowDecorations,
         Option<&'static HiddenLines>,
         Option<&'static TextWrap>,
         Option<&'static bevy::text::TextCursorStyle>,
@@ -74,7 +74,7 @@ type WhitespaceMarkersQuery<'w, 's> = Query<
         &'static RenderSettings,
         &'static SelectionState,
         &'static Indentation,
-        &'static mut WhitespaceRects,
+        &'static mut crate::display_map::RowDecorations,
     ),
     With<CodeEditor>,
 >;
@@ -109,7 +109,7 @@ pub(crate) fn update_selection_highlight(
         editor_entity,
         rv,
         sel,
-        mut sel_rects,
+        mut rows,
         hidden,
         wrap,
         cursor_style,
@@ -125,10 +125,16 @@ pub(crate) fn update_selection_highlight(
             selection_color,
             input_focus.get() == Some(editor_entity),
         );
-        sel_rects.0.clear();
+        let mut new_rects = Vec::new();
 
         let m = rv.metrics();
         let Some(layout) = rv.layout else {
+            crate::display_map::set_row_layer(
+                &mut rows,
+                crate::display_map::RowPlacement::Under,
+                crate::display_map::RowLayer::Selection,
+                new_rects,
+            );
             continue;
         };
 
@@ -149,6 +155,12 @@ pub(crate) fn update_selection_highlight(
             hidden,
         );
         if visible.start >= visible.end {
+            crate::display_map::set_row_layer(
+                &mut rows,
+                crate::display_map::RowPlacement::Under,
+                crate::display_map::RowLayer::Selection,
+                new_rects,
+            );
             continue;
         }
 
@@ -209,10 +221,16 @@ pub(crate) fn update_selection_highlight(
                     m.char_width,
                     selection_color,
                     selection_cfg.rounded_selection,
-                    &mut sel_rects.0,
+                    &mut new_rects,
                 );
             }
         }
+        crate::display_map::set_row_layer(
+            &mut rows,
+            crate::display_map::RowPlacement::Under,
+            crate::display_map::RowLayer::Selection,
+            new_rects,
+        );
     }
 }
 
@@ -356,7 +374,7 @@ pub(crate) fn update_indent_guides(
         (
             EditorRenderView,
             crate::settings::EditorColors,
-            &mut IndentGuideRects,
+            &mut crate::display_map::RowDecorations,
             &Guides,
             &Indentation,
         ),
@@ -366,9 +384,12 @@ pub(crate) fn update_indent_guides(
     for (rv, theme, mut guide_rects, guides, indentation) in editor_query.iter_mut() {
         let theme = theme.palette();
         if !guides.indentation {
-            if !guide_rects.0.is_empty() {
-                guide_rects.0.clear();
-            }
+            crate::display_map::set_row_layer(
+                &mut guide_rects,
+                crate::display_map::RowPlacement::Under,
+                crate::display_map::RowLayer::IndentGuides,
+                Vec::new(),
+            );
             continue;
         }
 
@@ -403,9 +424,12 @@ pub(crate) fn update_indent_guides(
             }
         }
 
-        if guide_rects.0 != new_rects {
-            guide_rects.0 = new_rects;
-        }
+        crate::display_map::set_row_layer(
+            &mut guide_rects,
+            crate::display_map::RowPlacement::Under,
+            crate::display_map::RowLayer::IndentGuides,
+            new_rects,
+        );
     }
 }
 
@@ -415,7 +439,7 @@ pub(crate) fn update_rulers(
         (
             EditorRenderView,
             crate::settings::EditorColors,
-            &mut RulerRects,
+            &mut crate::display_map::RowDecorations,
             &Rulers,
         ),
         With<CodeEditor>,
@@ -424,9 +448,12 @@ pub(crate) fn update_rulers(
     for (rv, theme, mut ruler_rects, rulers) in editor_query.iter_mut() {
         let theme = theme.palette();
         if rulers.0.is_empty() {
-            if !ruler_rects.0.is_empty() {
-                ruler_rects.0.clear();
-            }
+            crate::display_map::set_row_layer(
+                &mut ruler_rects,
+                crate::display_map::RowPlacement::Under,
+                crate::display_map::RowLayer::Rulers,
+                Vec::new(),
+            );
             continue;
         }
 
@@ -448,9 +475,12 @@ pub(crate) fn update_rulers(
             }
         }
 
-        if ruler_rects.0 != new_rects {
-            ruler_rects.0 = new_rects;
-        }
+        crate::display_map::set_row_layer(
+            &mut ruler_rects,
+            crate::display_map::RowPlacement::Under,
+            crate::display_map::RowLayer::Rulers,
+            new_rects,
+        );
     }
 }
 
@@ -464,7 +494,7 @@ pub(crate) fn update_fold_highlights(
         (
             EditorRenderView,
             crate::settings::EditorColors,
-            &mut FoldHighlightRects,
+            &mut crate::display_map::RowDecorations,
             &Folding,
         ),
         With<CodeEditor>,
@@ -473,9 +503,12 @@ pub(crate) fn update_fold_highlights(
     for (rv, theme, mut fold_rects, folding) in editor_query.iter_mut() {
         let theme = theme.palette();
         if !folding.highlight {
-            if !fold_rects.0.is_empty() {
-                fold_rects.0.clear();
-            }
+            crate::display_map::set_row_layer(
+                &mut fold_rects,
+                crate::display_map::RowPlacement::Under,
+                crate::display_map::RowLayer::FoldBand,
+                Vec::new(),
+            );
             continue;
         }
 
@@ -488,9 +521,12 @@ pub(crate) fn update_fold_highlights(
             .collect();
 
         if folded_regions.is_empty() {
-            if !fold_rects.0.is_empty() {
-                fold_rects.0.clear();
-            }
+            crate::display_map::set_row_layer(
+                &mut fold_rects,
+                crate::display_map::RowPlacement::Under,
+                crate::display_map::RowLayer::FoldBand,
+                Vec::new(),
+            );
             continue;
         }
 
@@ -517,9 +553,12 @@ pub(crate) fn update_fold_highlights(
             });
         }
 
-        if fold_rects.0 != new_rects {
-            fold_rects.0 = new_rects;
-        }
+        crate::display_map::set_row_layer(
+            &mut fold_rects,
+            crate::display_map::RowPlacement::Under,
+            crate::display_map::RowLayer::FoldBand,
+            new_rects,
+        );
     }
 }
 
@@ -543,9 +582,12 @@ pub(crate) fn update_whitespace_markers(mut editor_query: WhitespaceMarkersQuery
     {
         let theme = theme.palette();
         if matches!(render.render_whitespace, RenderWhitespace::None) {
-            if !rects.0.is_empty() {
-                rects.0.clear();
-            }
+            crate::display_map::set_row_layer(
+                &mut rects,
+                crate::display_map::RowPlacement::Over,
+                crate::display_map::RowLayer::Whitespace,
+                Vec::new(),
+            );
             continue;
         }
 
@@ -575,9 +617,12 @@ pub(crate) fn update_whitespace_markers(mut editor_query: WhitespaceMarkersQuery
                 .map(|s| (s.start().0, s.end().0))
                 .collect();
             if sel_ranges.is_empty() {
-                if !rects.0.is_empty() {
-                    rects.0.clear();
-                }
+                crate::display_map::set_row_layer(
+                    &mut rects,
+                    crate::display_map::RowPlacement::Over,
+                    crate::display_map::RowLayer::Whitespace,
+                    Vec::new(),
+                );
                 continue;
             }
         }
@@ -670,9 +715,12 @@ pub(crate) fn update_whitespace_markers(mut editor_query: WhitespaceMarkersQuery
             }
         }
 
-        if rects.0 != new_rects {
-            rects.0 = new_rects;
-        }
+        crate::display_map::set_row_layer(
+            &mut rects,
+            crate::display_map::RowPlacement::Over,
+            crate::display_map::RowLayer::Whitespace,
+            new_rects,
+        );
     }
 }
 
