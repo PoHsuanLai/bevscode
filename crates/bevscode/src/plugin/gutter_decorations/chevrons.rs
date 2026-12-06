@@ -13,7 +13,6 @@ use bevy::curve::{Curve, EaseFunction, EasingCurve};
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
 
-use crate::settings::EditorTheme;
 use crate::types::{CodeEditor, FoldState, GutterContainer, HoveredGutterLine};
 use crate::ui_kit::GutterTokens;
 
@@ -28,7 +27,7 @@ type ChevronEditorsQuery<'w, 's> = Query<
         &'static FoldState,
         crate::settings::GutterLayoutView,
         &'static crate::settings::Folding,
-        &'static EditorTheme,
+        crate::settings::EditorColors,
         &'static HoveredGutterLine,
     ),
     With<CodeEditor>,
@@ -108,6 +107,7 @@ pub(crate) fn sync_fold_chevron_icons(
     );
 
     for (editor_entity, fold, gl, folding, theme, hovered) in editors.iter() {
+        let theme = theme.palette();
         if gl.gutter.chevron.is_empty() {
             continue;
         }

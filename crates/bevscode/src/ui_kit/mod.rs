@@ -10,18 +10,19 @@
 //! Pieces:
 //!
 //! - [`BevscodePalettePlugin`] needs tempera's [`ThemePlugin`] (from
-//!   `TemperaPlugins`; it panics in `finish` without it) and runs `sync_palette_into_editor_theme` every time the palette
-//!   changes, mapping the shadcn-aligned tokens onto each `EditorTheme`.
-//! - [`palette_to_editor_theme`] is the single mapping function. Editor-
-//!   specific fields (selection background, line numbers, bracket pair
-//!   palette, fold marker, …) have no shadcn equivalent and are left alone.
+//!   `TemperaPlugins`; it panics in `finish` without it) and runs
+//!   `sync_palette_into_editors` every time the palette changes, mapping
+//!   the shadcn-aligned tokens onto each editor's colours.
+//! - [`palette_to_editor_colors`] is the single mapping function. Editor-
+//!   specific colours with no shadcn equivalent (selection, current line,
+//!   fold band, …) are left alone.
 //! - [`PopupChrome`] is the `SystemParam` bundle popup renderers read so
 //!   they pull one parameter instead of five.
 
 use bevy::prelude::*;
 use tempera::theme::{ColorPalette, Spacing, ThemePlugin};
 
-use crate::settings::EditorTheme;
+use crate::settings::EditorDecorationColors;
 use crate::types::CodeEditor;
 
 #[cfg(feature = "lsp")]
@@ -63,14 +64,14 @@ impl Default for GutterTokens {
     }
 }
 
-/// Keeps every `EditorTheme` in sync with tempera's active [`ColorPalette`].
+/// Keeps every editor's colours in sync with tempera's active [`ColorPalette`].
 /// Needs tempera's `ThemePlugin` (in `TemperaPlugins`).
 pub struct BevscodePalettePlugin;
 
 impl Plugin for BevscodePalettePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GutterTokens>()
-            .add_systems(Update, sync_palette_into_editor_theme);
+            .add_systems(Update, sync_palette_into_editors);
         #[cfg(feature = "lsp")]
         popup::build(app);
     }
@@ -84,37 +85,50 @@ impl Plugin for BevscodePalettePlugin {
     }
 }
 
-/// Map the shadcn-aligned slots of `palette` onto the slots of `theme`
-/// that have a direct equivalent. Editor-specific colors (selection,
-/// bracket pairs, fold, whitespace, link) keep their existing values —
-/// they're tuned per-editor and don't belong to the popover/chrome
-/// vocabulary.
-pub fn palette_to_editor_theme(palette: &ColorPalette, theme: &mut EditorTheme) {
-    theme.background = palette.background;
-    theme.foreground = palette.foreground;
-    theme.separator = palette.border;
-    theme.placeholder_color = palette.muted_foreground;
-    // Gutter digits + fold chevrons read this; shadcn's muted_foreground
-    // is the same grey it uses for de-emphasised body text, which is
-    // what we want for line numbers.
-    theme.line_numbers = palette.muted_foreground;
+/// Map the shadcn-aligned slots of `palette` onto an editor's colours:
+/// background, text, the gutter separator and line numbers. The rest of
+/// the decorations keep their values (derived by default).
+pub fn palette_to_editor_colors(
+    palette: &ColorPalette,
+    mut background: Mut<BackgroundColor>,
+    mut text: Mut<TextColor>,
+    mut decorations: Mut<EditorDecorationColors>,
+) {
+    background.set_if_neq(BackgroundColor(palette.background));
+    text.set_if_neq(TextColor(palette.foreground));
+    let separator = Some(palette.border);
+    if decorations.separator != separator {
+        decorations.separator = separator;
+    }
+    // shadcn's muted_foreground is the grey it uses for de-emphasised body
+    // text, which is what line numbers want.
+    let line_numbers = Some(palette.muted_foreground);
+    if decorations.line_numbers != line_numbers {
+        decorations.line_numbers = line_numbers;
+    }
 }
 
+type PaletteTargets = (
+    &'static mut BackgroundColor,
+    &'static mut TextColor,
+    &'static mut EditorDecorationColors,
+);
+
 #[allow(clippy::type_complexity)]
-fn sync_palette_into_editor_theme(
+fn sync_palette_into_editors(
     palette: Res<ColorPalette>,
-    mut themes: ParamSet<(
-        Query<&mut EditorTheme, With<CodeEditor>>,
-        Query<&mut EditorTheme, (With<CodeEditor>, Added<EditorTheme>)>,
+    mut editors: ParamSet<(
+        Query<PaletteTargets, With<CodeEditor>>,
+        Query<PaletteTargets, (With<CodeEditor>, Added<EditorDecorationColors>)>,
     )>,
 ) {
     if palette.is_changed() {
-        for mut theme in themes.p0().iter_mut() {
-            palette_to_editor_theme(&palette, &mut theme);
+        for (bg, text, decorations) in editors.p0().iter_mut() {
+            palette_to_editor_colors(&palette, bg, text, decorations);
         }
     } else {
-        for mut theme in themes.p1().iter_mut() {
-            palette_to_editor_theme(&palette, &mut theme);
+        for (bg, text, decorations) in editors.p1().iter_mut() {
+            palette_to_editor_colors(&palette, bg, text, decorations);
         }
     }
 }

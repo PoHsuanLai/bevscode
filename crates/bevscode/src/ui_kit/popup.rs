@@ -44,7 +44,7 @@ impl Default for DiagnosticTokens {
 
 /// Map the four shadcn-aligned diagnostic colours onto every editor's
 /// per-entity [`crate::settings::DiagnosticColors`]. Mirrors
-/// [`sync_palette_into_editor_theme`](super::sync_palette_into_editor_theme) — touch every editor when the
+/// `sync_palette_into_editors` — touch every editor when the
 /// resource changes, and freshly-spawned editors on the next tick.
 #[allow(clippy::type_complexity)]
 fn sync_diagnostic_tokens_into_editor_colors(

@@ -26,7 +26,7 @@ type LineMap<V> = bevy::platform::collections::HashMap<BufferLine, V>;
 
 use super::styling::segs_to_runs;
 use crate::plugin::syntax_highlighting::EditorSyntaxState;
-use crate::settings::{EditorTheme, SyntaxColors};
+use crate::settings::SyntaxColors;
 use crate::types::CodeEditor;
 use crate::types::FoldState;
 
@@ -122,8 +122,9 @@ type ProduceLineStylesEditors<'w, 's> = Query<
         &'static mut EditorSyntaxState,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
         &'static LineStyles,
-        &'static EditorTheme,
-        &'static SyntaxColors,
+        &'static bevy::text::TextColor,
+        &'static BackgroundColor,
+        Option<&'static SyntaxColors>,
         &'static crate::settings::RenderSettings,
     ),
     With<CodeEditor>,
@@ -139,7 +140,8 @@ type FullRebuildChangedQuery<'w, 's> = Query<
             Changed<ScrollPosition>,
             Changed<ComputedNode>,
             Changed<HiddenLines>,
-            Changed<EditorTheme>,
+            Changed<bevy::text::TextColor>,
+            Changed<BackgroundColor>,
             Changed<SyntaxColors>,
         )>,
     ),
@@ -214,6 +216,7 @@ pub(crate) fn produce_line_styles(
     full_rebuild_changed: FullRebuildChangedQuery,
     syntax_tree_changed: SyntaxTreeChangedQuery,
     mut stale_styles: Query<&mut StaleLineStyles, With<CodeEditor>>,
+    mut syntax_colors_removed: RemovedComponents<SyntaxColors>,
 ) {
     let _span = bevy::prelude::info_span!("produce_line_styles").entered();
     for (entity, syntax_tree) in syntax_tree_changed.iter() {
@@ -222,7 +225,11 @@ pub(crate) fn produce_line_styles(
         }
     }
 
-    let full_rebuild: HashSet<Entity> = full_rebuild_changed.iter().collect();
+    // A removed `SyntaxColors` falls back to the background's preset.
+    let full_rebuild: HashSet<Entity> = full_rebuild_changed
+        .iter()
+        .chain(syntax_colors_removed.read())
+        .collect();
     let content_only: HashSet<Entity> = content_changed.iter().collect();
     let syntax_changed: HashSet<Entity> = syntax_tree_changed.iter().map(|(e, _)| e).collect();
 
@@ -245,8 +252,9 @@ pub(crate) fn produce_line_styles(
         mut syntax,
         syntax_tree,
         line_styles,
-        theme,
-        syntax_theme,
+        text_color,
+        background,
+        syntax_colors,
         render,
     ) in editors.iter_mut()
     {
@@ -391,8 +399,8 @@ pub(crate) fn produce_line_styles(
                     &line_inputs,
                     st,
                     rv.buffer.rope(),
-                    syntax_theme,
-                    theme.foreground,
+                    syntax_colors.unwrap_or_else(|| SyntaxColors::for_background(background.0)),
+                    text_color.0,
                 )
             } else {
                 vec![vec![]; batch.len()]

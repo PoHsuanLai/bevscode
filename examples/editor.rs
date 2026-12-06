@@ -75,7 +75,7 @@ fn setup_camera(mut commands: Commands) {
     commands.spawn((
         Camera2d,
         Camera {
-            clear_color: ClearColorConfig::Custom(EditorTheme::default().background),
+            clear_color: ClearColorConfig::Custom(bevscode::settings::DEFAULT_BACKGROUND),
             ..default()
         },
     ));

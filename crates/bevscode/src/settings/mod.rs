@@ -16,6 +16,7 @@
 //!
 //! Field names follow Monaco's `IEditorOptions` for parity.
 
+mod appearance;
 mod auto_edit;
 mod cursor;
 mod folding;
@@ -27,7 +28,6 @@ mod rulers;
 mod scroll;
 mod selection_config;
 mod syntax;
-mod theme;
 mod ui;
 mod views;
 
@@ -36,6 +36,7 @@ mod lsp;
 #[cfg(feature = "lsp")]
 mod suggest;
 
+pub use appearance::*;
 pub use auto_edit::*;
 pub use cursor::*;
 pub use folding::*;
@@ -47,7 +48,6 @@ pub use rulers::*;
 pub use scroll::*;
 pub use selection_config::*;
 pub use syntax::*;
-pub use theme::*;
 pub use ui::*;
 pub use views::*;
 

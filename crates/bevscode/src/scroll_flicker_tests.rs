@@ -25,7 +25,8 @@ use crate::plugin::scroll_animator::ScrollAnimator;
 
 use crate::plugin::{ApplyStateSet, InputSet};
 use crate::settings::{
-    BracketConfig, CursorLine, EditorTheme, EditorUi, GutterConfig, Indentation, SyntaxColors,
+    BracketConfig, CursorLine, EditorDecorationColors, EditorUi, GutterConfig, Indentation,
+    SyntaxColors,
 };
 use crate::types::{
     BracketMatchRects, BracketMatchState, CaretRects, CodeEditor, CursorLineRects, CursorState,
@@ -75,8 +76,10 @@ fn spawn_editor(app: &mut App, text: &str) -> Entity {
         UiGlobalTransform::from(Affine2::from_translation(Vec2::new(400.0, 300.0))),
     );
     let settings_bundle = (
-        EditorTheme::default(),
-        SyntaxColors::default(),
+        bevy::text::TextColor(crate::settings::DEFAULT_FOREGROUND),
+        BackgroundColor(crate::settings::DEFAULT_BACKGROUND),
+        EditorDecorationColors::default(),
+        SyntaxColors::dark().clone(),
         EditorUi::default(),
         Indentation::default(),
         GutterConfig::default(),

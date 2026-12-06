@@ -36,7 +36,8 @@ type SelectionHighlightQuery<'w, 's> = Query<
         &'static mut SelectionRects,
         Option<&'static HiddenLines>,
         Option<&'static TextWrap>,
-        &'static EditorTheme,
+        Option<&'static bevy::text::TextCursorStyle>,
+        Option<&'static bevy_instanced_text::TextSelectionColor>,
         &'static SelectionConfig,
     ),
     With<CodeEditor>,
@@ -56,7 +57,8 @@ type SelectionDirtyEditorsQuery<'w, 's> = Query<
             Changed<FoldState>,
             Changed<DisplayLayout>,
             Changed<MonoCellWidth>,
-            Changed<EditorTheme>,
+            Changed<bevy_instanced_text::TextSelectionColor>,
+            Changed<bevy::text::TextCursorStyle>,
         )>,
     ),
 >;
@@ -68,7 +70,7 @@ type WhitespaceMarkersQuery<'w, 's> = Query<
         EditorRenderView,
         Option<&'static HiddenLines>,
         Option<&'static TextWrap>,
-        &'static EditorTheme,
+        crate::settings::EditorColors,
         &'static RenderSettings,
         &'static SelectionState,
         &'static Indentation,
@@ -94,18 +96,35 @@ type WhitespaceMarkersQuery<'w, 's> = Query<
 pub(crate) fn update_selection_highlight(
     mut editor_query: SelectionHighlightQuery,
     dirty_editors: SelectionDirtyEditorsQuery,
+    input_focus: Res<bevy::input_focus::InputFocus>,
 ) {
+    // With Bevy's `TextCursorStyle` the selection colour follows focus.
+    let focus_changed = input_focus.is_changed();
     let dirty: std::collections::HashSet<Entity> = dirty_editors.iter().collect();
-    if dirty.is_empty() {
+    if dirty.is_empty() && !focus_changed {
         return;
     }
 
-    for (editor_entity, rv, sel, mut sel_rects, hidden, wrap, theme, selection_cfg) in
-        editor_query.iter_mut()
+    for (
+        editor_entity,
+        rv,
+        sel,
+        mut sel_rects,
+        hidden,
+        wrap,
+        cursor_style,
+        selection_color,
+        selection_cfg,
+    ) in editor_query.iter_mut()
     {
-        if !dirty.contains(&editor_entity) {
+        if !dirty.contains(&editor_entity) && !(focus_changed && cursor_style.is_some()) {
             continue;
         }
+        let selection_color = bevy_instanced_text::selection_color(
+            cursor_style,
+            selection_color,
+            input_focus.get() == Some(editor_entity),
+        );
         sel_rects.0.clear();
 
         let m = rv.metrics();
@@ -188,7 +207,7 @@ pub(crate) fn update_selection_highlight(
                     },
                     &RowMap { layout, line_idx },
                     m.char_width,
-                    theme.selection_background,
+                    selection_color,
                     selection_cfg.rounded_selection,
                     &mut sel_rects.0,
                 );
@@ -336,7 +355,7 @@ pub(crate) fn update_indent_guides(
     mut editor_query: Query<
         (
             EditorRenderView,
-            &EditorTheme,
+            crate::settings::EditorColors,
             &mut IndentGuideRects,
             &Guides,
             &Indentation,
@@ -345,6 +364,7 @@ pub(crate) fn update_indent_guides(
     >,
 ) {
     for (rv, theme, mut guide_rects, guides, indentation) in editor_query.iter_mut() {
+        let theme = theme.palette();
         if !guides.indentation {
             if !guide_rects.0.is_empty() {
                 guide_rects.0.clear();
@@ -392,11 +412,17 @@ pub(crate) fn update_indent_guides(
 /// Push a 1-px vertical `RowRect` per ruler column per visible row.
 pub(crate) fn update_rulers(
     mut editor_query: Query<
-        (EditorRenderView, &EditorTheme, &mut RulerRects, &Rulers),
+        (
+            EditorRenderView,
+            crate::settings::EditorColors,
+            &mut RulerRects,
+            &Rulers,
+        ),
         With<CodeEditor>,
     >,
 ) {
     for (rv, theme, mut ruler_rects, rulers) in editor_query.iter_mut() {
+        let theme = theme.palette();
         if rulers.0.is_empty() {
             if !ruler_rects.0.is_empty() {
                 ruler_rects.0.clear();
@@ -437,7 +463,7 @@ pub(crate) fn update_fold_highlights(
     mut editor_query: Query<
         (
             EditorRenderView,
-            &EditorTheme,
+            crate::settings::EditorColors,
             &mut FoldHighlightRects,
             &Folding,
         ),
@@ -445,6 +471,7 @@ pub(crate) fn update_fold_highlights(
     >,
 ) {
     for (rv, theme, mut fold_rects, folding) in editor_query.iter_mut() {
+        let theme = theme.palette();
         if !folding.highlight {
             if !fold_rects.0.is_empty() {
                 fold_rects.0.clear();
@@ -485,7 +512,7 @@ pub(crate) fn update_fold_highlights(
                 display_row,
                 horizontal: (0.0..m.viewport_width).into(),
                 vertical: RowVertical::GlyphBand,
-                color: theme.fold_marker,
+                color: theme.fold_background,
                 corners: bevy_instanced_text::CornerRadii::ZERO,
             });
         }
@@ -514,6 +541,7 @@ pub(crate) fn update_fold_highlights(
 pub(crate) fn update_whitespace_markers(mut editor_query: WhitespaceMarkersQuery) {
     for (rv, hidden, bounds, theme, render, sel, indentation, mut rects) in editor_query.iter_mut()
     {
+        let theme = theme.palette();
         if matches!(render.render_whitespace, RenderWhitespace::None) {
             if !rects.0.is_empty() {
                 rects.0.clear();

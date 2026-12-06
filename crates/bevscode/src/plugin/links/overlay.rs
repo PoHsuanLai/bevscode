@@ -34,7 +34,7 @@ pub(crate) struct LinkOverlayRow {
     rv: EditorRenderView,
     hidden: Option<&'static HiddenLines>,
     bounds: Option<&'static TextWrap>,
-    theme: &'static EditorTheme,
+    colors: crate::settings::EditorColors,
     misc: &'static Misc,
     hovered: &'static HoveredLink,
     link_rects: &'static mut LinkRects,
@@ -50,7 +50,7 @@ pub(crate) struct LinkScanInputs {
     computed: Ref<'static, bevy::ui::ComputedNode>,
     layout: Option<Ref<'static, bevy_instanced_text::DisplayLayout>>,
     hidden: Option<Ref<'static, HiddenLines>>,
-    theme: Ref<'static, EditorTheme>,
+    decorations: Ref<'static, crate::settings::EditorDecorationColors>,
     misc: Ref<'static, Misc>,
     hovered: Ref<'static, HoveredLink>,
     cell: Option<Ref<'static, bevy_instanced_text::MonoCellWidth>>,
@@ -67,7 +67,7 @@ impl LinkScanInputsItem<'_, '_> {
             || self.computed.is_changed()
             || self.layout.as_ref().is_some_and(Ref::is_changed)
             || self.hidden.as_ref().is_some_and(Ref::is_changed)
-            || self.theme.is_changed()
+            || self.decorations.is_changed()
             || self.misc.is_changed()
             || self.hovered.is_changed()
             || self.cell.as_ref().is_some_and(Ref::is_changed)
@@ -110,7 +110,7 @@ pub(crate) fn update_link_overlays(
         }
 
         let m = row.rv.metrics();
-        let theme = row.theme;
+        let theme = row.colors.palette();
         let hovered = row.hovered;
         let wrap_cfg = row.bounds.copied().unwrap_or_default();
         let visible = visible_buffer_range(

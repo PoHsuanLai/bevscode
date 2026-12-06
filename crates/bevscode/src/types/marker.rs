@@ -12,8 +12,15 @@ use bevy::prelude::*;
     bevy::text::TextLayout = bevy::text::TextLayout::no_wrap(),
     crate::types::brackets::BracketMatchState,
     crate::types::goto_line::GotoLineState,
-    crate::settings::EditorTheme,
-    crate::settings::SyntaxColors,
+    // Appearance: Bevy's colour components, and the editor's decorations
+    // derived from them (`settings::appearance`).
+    bevy::ui::BackgroundColor = bevy::ui::BackgroundColor(crate::settings::DEFAULT_BACKGROUND),
+    bevy::text::TextColor = bevy::text::TextColor(crate::settings::DEFAULT_FOREGROUND),
+    bevy_instanced_text::TextCursorColor =
+        bevy_instanced_text::TextCursorColor(crate::settings::DEFAULT_CARET),
+    bevy_instanced_text::TextSelectionColor =
+        bevy_instanced_text::TextSelectionColor(crate::settings::DEFAULT_SELECTION),
+    crate::settings::EditorDecorationColors,
     crate::settings::EditorUi,
     crate::settings::GutterConfig,
     crate::settings::Indentation,

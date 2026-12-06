@@ -15,20 +15,22 @@
 //! # use bevy::prelude::*;
 //! # use bevscode::prelude::*;
 //! # fn setup(mut commands: Commands) {
-//! // Minimal — auto-sizes to window, default theme and keybindings.
+//! // Minimal: dark colours by default.
 //! commands.spawn(CodeEditor);
 //!
-//! // With overrides.
+//! // With overrides. Gutter, guides and the syntax preset follow the text
+//! // and background colours.
 //! commands.spawn((
 //!     CodeEditor,
 //!     TextFont::from_font_size(18.0),
-//!     EditorTheme { background: bevy::color::palettes::css::DARK_SLATE_GRAY.into(), ..default() },
+//!     BackgroundColor(Color::WHITE),
+//!     TextColor(Color::BLACK),
 //! ));
 //! # }
 //! ```
 //!
 //! All settings are per-entity components (see [`settings`]): two editors in
-//! the same app can have different fonts, themes, indentation rules, or LSP
+//! the same app can have different fonts, colours, indentation rules, or LSP
 //! configurations.
 //!
 //! ## State the host can read
@@ -213,7 +215,7 @@ pub mod prelude {
     pub use crate::input::commands::*;
     pub use crate::types::{Selection, SelectionCollection};
 
-    pub use crate::settings::{EditorTheme, GutterConfig};
+    pub use crate::settings::{EditorDecorationColors, GutterConfig};
 
     #[cfg(feature = "lsp")]
     pub use crate::completion::{CompletionFilter, CompletionMenu, WordCompletion};

@@ -35,7 +35,7 @@ type SetupGutterEditorsQuery<'w, 's> = Query<
         Entity,
         &'static TextFont,
         &'static MonoFontFaces,
-        &'static EditorTheme,
+        crate::settings::EditorColors,
         &'static bevy::text::LineHeight,
         Option<&'static bevy::camera::visibility::RenderLayers>,
     ),
@@ -52,7 +52,7 @@ type SyncGutterEditorQuery<'w, 's> = Query<
         &'static ScrollPosition,
         &'static GutterConfig,
         Ref<'static, FoldState>,
-        &'static EditorTheme,
+        crate::settings::EditorColors,
         &'static EditorUi,
         &'static crate::settings::RenderSettings,
         &'static crate::settings::Folding,
@@ -86,6 +86,7 @@ pub(crate) fn setup_gutter_text_view(
     existing_containers: Query<&GutterContainer>,
 ) {
     for (editor_entity, font, faces, theme, line_height, render_layers) in editors.iter() {
+        let theme = theme.palette();
         if existing_containers
             .iter()
             .any(|g| g.editor == editor_entity)
@@ -173,6 +174,8 @@ pub(crate) fn sync_gutter_text_view(
         hovered,
     ) in editor_query.iter()
     {
+        let colors_changed = theme.changed();
+        let theme = theme.palette();
         let Some((
             gutter_entity,
             _,
@@ -324,6 +327,7 @@ pub(crate) fn sync_gutter_text_view(
 
         if cursor_lines != current_active
             || count_stale
+            || colors_changed
             || (always_chevrons && fold_state.is_changed())
             || (mouseover_chevrons && (hovered.is_changed() || fold_state.is_changed()))
         {
@@ -418,7 +422,6 @@ mod tests {
                 CodeEditor,
                 TextFont::from_font_size(14.0),
                 MonoFontFaces::default(),
-                EditorTheme::default(),
                 line_height,
             ))
             .id()
