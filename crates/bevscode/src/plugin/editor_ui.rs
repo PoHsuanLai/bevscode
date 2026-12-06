@@ -399,9 +399,11 @@ pub(crate) fn sync_editing_policy(
             } else {
                 bevy::text::TextReadWriteMode::Editable
             });
+            // `Misc::tab_focus_mode` is the switch on a `CodeEditor`; a
+            // `TabMovesFocus` spawned with the editor is left alone.
             if misc.tab_focus_mode {
                 e.insert(bevy_instanced_text_editor::TabMovesFocus);
-            } else {
+            } else if !misc.is_added() {
                 e.remove::<bevy_instanced_text_editor::TabMovesFocus>();
             }
         }

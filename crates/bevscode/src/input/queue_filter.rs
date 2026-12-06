@@ -22,6 +22,28 @@ use crate::types::{CodeEditor, GotoLineState};
 #[reflect(Clone, Debug, Default)]
 pub struct CopyRequested;
 
+/// Editors that got an Escape press this frame. The editor queues
+/// `CollapseSelection` for it, but other code may queue that edit too, so the
+/// Escape side effects (closing popups and go-to-line, leaving tab focus
+/// mode) key on the press, not the edit.
+#[derive(Resource, Default)]
+pub struct EscapePressed(pub(crate) Vec<Entity>);
+
+/// Note Escape presses on editors for [`filter_focused_queue`].
+pub fn note_escape(
+    trigger: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
+    editors: Query<(), With<CodeEditor>>,
+    mut escapes: ResMut<EscapePressed>,
+) {
+    let event = trigger.event();
+    if event.input.state.is_pressed()
+        && event.input.logical_key == bevy::input::keyboard::Key::Escape
+        && editors.contains(event.focused_entity)
+    {
+        escapes.0.push(event.focused_entity);
+    }
+}
+
 /// Runs in `PostUpdate`, before the editor applies its queue
 /// ([`EditorSystems::Apply`](bevy_instanced_text_editor::EditorSystems)).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -64,15 +86,18 @@ type FilterQueues<'w, 's> = Query<
 /// - a visible completion popup takes Up, Down, Enter, Tab and Escape;
 /// - an open go-to-line closes on Escape, which then does nothing else;
 /// - Escape leaves tab focus mode;
-/// - Ctrl+Alt+Up/Down add cursors in the usual keymaps, so their plain caret
-///   motion is dropped;
+/// - Ctrl+Alt+Up/Down (Cmd+Alt on macOS) add cursors in the conventional
+///   keymap, so the plain caret motion upstream also queues for them is
+///   dropped;
 /// - a queued `Copy` also requests the syntax-highlighted copy;
 /// - a queued `Backspace` arms the completion refilter.
+#[allow(clippy::too_many_arguments)]
 pub fn filter_focused_queue(
     input_focus: Res<InputFocus>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut queues: FilterQueues,
     mut copy: MessageWriter<CopyRequested>,
+    mut escapes: ResMut<EscapePressed>,
     #[cfg(feature = "lsp")] mut lsp: FilterLspQuery,
     #[cfg(feature = "lsp")] mut rename_keys: ResMut<crate::input::keyboard::RenameOwnedKeys>,
     #[cfg(feature = "lsp")] mut pending: ResMut<
@@ -86,15 +111,17 @@ pub fn filter_focused_queue(
             code.retain(|_| false);
         }
     }
+    let escaped = std::mem::take(&mut escapes.0);
     let Some(focused) = input_focus.get() else {
         return;
     };
+    let escaped = escaped.contains(&focused);
     let Ok((mut queue, code_queue, mut goto_line, mut misc)) = queues.get_mut(focused) else {
         return;
     };
     #[cfg(feature = "lsp")]
     let mut code_queue = code_queue;
-    if queue.is_empty() && code_queue.is_empty() {
+    if queue.is_empty() && code_queue.is_empty() && !escaped {
         return;
     }
 
@@ -126,13 +153,41 @@ pub fn filter_focused_queue(
         )
     };
 
+    // Escape goes to the first thing open: the completion popup, then
+    // go-to-line. Either way the editor's `CollapseSelection` is dropped.
+    let mut drop_collapse = false;
+    if escaped {
+        if misc.tab_focus_mode {
+            misc.tab_focus_mode = false;
+        }
+        #[cfg(feature = "lsp")]
+        {
+            drop_collapse = popup_takes(
+                crate::lsp_ui::interceptors::PopupKey::Escape,
+                &mut code_queue,
+            );
+        }
+        if !drop_collapse && goto_line.active {
+            goto_line.clear();
+            drop_collapse = true;
+        }
+    }
+
     let held = |codes: [KeyCode; 2]| keys.as_ref().is_some_and(|k| k.any_pressed(codes));
-    let ctrl = held([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let command = held(if cfg!(target_os = "macos") {
+        [KeyCode::SuperLeft, KeyCode::SuperRight]
+    } else {
+        [KeyCode::ControlLeft, KeyCode::ControlRight]
+    });
     let alt = held([KeyCode::AltLeft, KeyCode::AltRight]);
     let queued = queue.pending().to_vec();
     let mut kept = Vec::with_capacity(queued.len());
     for edit in queued {
-        if ctrl && alt && matches!(edit, TextEdit::Up(_) | TextEdit::Down(_)) {
+        if command && alt && matches!(edit, TextEdit::Up(_) | TextEdit::Down(_)) {
+            continue;
+        }
+        if drop_collapse && matches!(edit, TextEdit::CollapseSelection) {
+            drop_collapse = false;
             continue;
         }
         #[cfg(feature = "lsp")]
@@ -142,19 +197,9 @@ pub fn filter_focused_queue(
                 TextEdit::Up(false) => Some(PopupKey::Up),
                 TextEdit::Down(false) => Some(PopupKey::Down),
                 TextEdit::Insert(text) if text.as_str() == "\n" => Some(PopupKey::Enter),
-                TextEdit::CollapseSelection => Some(PopupKey::Escape),
                 _ => None,
             };
             if key.is_some_and(|key| popup_takes(key, &mut code_queue)) {
-                continue;
-            }
-        }
-        if matches!(edit, TextEdit::CollapseSelection) {
-            if misc.tab_focus_mode {
-                misc.tab_focus_mode = false;
-            }
-            if goto_line.active {
-                goto_line.clear();
                 continue;
             }
         }

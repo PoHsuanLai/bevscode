@@ -143,7 +143,11 @@ impl Plugin for EditorLspPlugin {
         app.add_observer(listen_text_edit_events);
         app.add_systems(
             PostUpdate,
-            advance_tabstop_session.in_set(crate::input::queue_filter::QueueFilterSet),
+            // After the queue filter: with the completion popup open, Tab and
+            // Escape are the popup's first.
+            advance_tabstop_session
+                .in_set(crate::input::queue_filter::QueueFilterSet)
+                .after(crate::input::queue_filter::filter_focused_queue),
         );
     }
 

@@ -35,7 +35,11 @@ type EditorViewWithSelection<'w, 's> = Query<
 pub fn on_add_cursor_at_next_occurrence(
     trigger: On<AddCursorAtNextOccurrence>,
     mut q: EditorViewWithSelection,
+    modal: super::ModalGuard,
 ) {
+    if modal.blocks(trigger.event().entity) {
+        return;
+    }
     let Ok((mut sel, mut cursor, buffer, selection_cfg)) = q.get_mut(trigger.event().entity) else {
         return;
     };
@@ -50,14 +54,28 @@ pub fn on_add_cursor_at_next_occurrence(
     );
 }
 
-pub fn on_add_cursor_above(trigger: On<AddCursorAbove>, mut q: EditorView) {
+pub fn on_add_cursor_above(
+    trigger: On<AddCursorAbove>,
+    mut q: EditorView,
+    modal: super::ModalGuard,
+) {
+    if modal.blocks(trigger.event().entity) {
+        return;
+    }
     let Ok((mut sel, mut cursor, buffer)) = q.get_mut(trigger.event().entity) else {
         return;
     };
     add_cursor_above(&mut sel, &mut cursor, buffer);
 }
 
-pub fn on_add_cursor_below(trigger: On<AddCursorBelow>, mut q: EditorView) {
+pub fn on_add_cursor_below(
+    trigger: On<AddCursorBelow>,
+    mut q: EditorView,
+    modal: super::ModalGuard,
+) {
+    if modal.blocks(trigger.event().entity) {
+        return;
+    }
     let Ok((mut sel, mut cursor, buffer)) = q.get_mut(trigger.event().entity) else {
         return;
     };

@@ -120,6 +120,8 @@ impl Plugin for CodeEditorPlugin {
         app.register_type::<crate::types::events::FoldStateChanged>();
         app.add_message::<crate::types::events::SetLanguageRequested>();
         app.add_message::<crate::input::CopyRequested>();
+        app.init_resource::<crate::input::queue_filter::EscapePressed>();
+        app.add_observer(crate::input::queue_filter::note_escape);
         crate::input::commands::register(app);
 
         #[cfg(feature = "lsp")]

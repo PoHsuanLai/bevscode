@@ -39,16 +39,24 @@ type RenameLspQuery<'w, 's> = Query<
 pub fn on_request_completion(
     trigger: On<RequestCompletion>,
     editor_query: Query<
-        (&CursorState, &crate::text_view::InstancedText<RopeBuffer>),
+        (
+            &CursorState,
+            &crate::text_view::InstancedText<RopeBuffer>,
+            &crate::settings::Misc,
+        ),
         With<CodeEditor>,
     >,
+    modal: super::ModalGuard,
     mut lsp_query: CompletionLspQuery,
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
     let entity = trigger.event().entity;
-    let Ok((cursor, buffer)) = editor_query.get(entity) else {
+    let Ok((cursor, buffer, misc)) = editor_query.get(entity) else {
         return;
     };
+    if misc.read_only || modal.blocks(entity) {
+        return;
+    }
     let Ok((
         lsp_document,
         document_of,

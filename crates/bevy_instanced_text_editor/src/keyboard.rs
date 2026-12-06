@@ -5,7 +5,7 @@
 //! upstream's keyboard observer's. Everything else — fold, add cursor, go to
 //! line, save — is the app's keymap, which queues commands on the editor.
 
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input::ButtonInput;
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
@@ -35,12 +35,17 @@ pub fn key_to_code_edit(
     let alt = Modifier::Alt.pressed(keys);
     let command = bindings.command_pressed(keys);
     match &input.logical_key {
-        Key::Character(c) if command && !alt => match c.to_lowercase().as_str() {
-            "z" if shift => Some(CodeEdit::Redo),
-            "z" => Some(CodeEdit::Undo),
-            "y" if !shift => Some(CodeEdit::Redo),
-            _ => None,
-        },
+        // The letter, or on a non-Latin layout the physical key.
+        Key::Character(c) if command && !alt => {
+            let letter = c.to_lowercase();
+            let latin = letter.chars().all(|ch| ch.is_ascii_alphabetic());
+            match (letter.as_str(), latin, input.key_code) {
+                ("z", true, _) | (_, false, KeyCode::KeyZ) if shift => Some(CodeEdit::Redo),
+                ("z", true, _) | (_, false, KeyCode::KeyZ) => Some(CodeEdit::Undo),
+                ("y", true, _) | (_, false, KeyCode::KeyY) if !shift => Some(CodeEdit::Redo),
+                _ => None,
+            }
+        }
         Key::Undo => Some(CodeEdit::Undo),
         Key::Redo => Some(CodeEdit::Redo),
         Key::Tab if !command && !alt => Some(if shift {
@@ -62,6 +67,7 @@ type KeyboardEditorQuery<'w, 's> = Query<
         &'static mut TextEditQueue,
         &'static ImePreedit,
         Has<TabMovesFocus>,
+        Option<&'static bevy::text::TextReadWriteMode>,
     ),
     With<TextEditor>,
 >;
@@ -78,7 +84,7 @@ pub fn on_editor_keyboard(
     keys: Option<Res<ButtonInput<Key>>>,
     bindings: Option<Res<TextInteractionBindings>>,
 ) {
-    let Ok((mut code, mut text, preedit, tab_moves_focus)) =
+    let Ok((mut code, mut text, preedit, tab_moves_focus, mode)) =
         editors.get_mut(trigger.event().focused_entity)
     else {
         return;
@@ -101,7 +107,10 @@ pub fn on_editor_keyboard(
     let Some(edit) = key_to_code_edit(input, keys, bindings) else {
         return;
     };
-    if tab_moves_focus && matches!(edit, CodeEdit::Tab | CodeEdit::Outdent) {
+    // In tab focus mode, and on a read-only view where it would do
+    // nothing, Tab is left to focus navigation.
+    let editable = mode.is_none_or(|m| *m == bevy::text::TextReadWriteMode::Editable);
+    if (tab_moves_focus || !editable) && matches!(edit, CodeEdit::Tab | CodeEdit::Outdent) {
         return;
     }
     code.push(edit);

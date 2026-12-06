@@ -129,3 +129,19 @@ fn the_editor_is_in_tab_order_through_upstream() {
         .get::<bevy::input_focus::tab_navigation::TabIndex>(editor)
         .is_some());
 }
+
+#[test]
+fn a_queued_collapse_is_not_an_escape_press() {
+    let mut app = input_app();
+    let editor = spawn_focused_editor(&mut app, "ab\n");
+    app.world_mut().trigger(ToggleGotoLine { entity: editor });
+    app.world_mut()
+        .get_mut::<bevy_instanced_text_editor::TextEditQueue>(editor)
+        .unwrap()
+        .queue_edit(bevy::text::TextEdit::CollapseSelection);
+    app.update();
+    assert!(
+        app.world().get::<GotoLineState>(editor).unwrap().active,
+        "only the Escape key closes go-to-line"
+    );
+}

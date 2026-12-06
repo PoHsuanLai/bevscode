@@ -1,5 +1,5 @@
-//! The examples' LSP keys: Ctrl+Space (Cmd+Space on macOS) completion, F2
-//! rename. Needs `bevscode`'s `lsp` feature. Shared through `#[path]`.
+//! The examples' LSP keys: Ctrl+Space completion (Ctrl on every platform:
+//! Cmd+Space is Spotlight on macOS), F2 rename. Needs `bevscode`'s `lsp` feature. Shared through `#[path]`.
 
 use bevscode::input::commands::{RenameSymbol, RequestCompletion};
 use bevscode::prelude::CodeEditor;
@@ -18,15 +18,9 @@ pub fn editor_lsp_keymap(
     if !key.state.is_pressed() || !editors.contains(entity) {
         return;
     }
-    let command = if cfg!(target_os = "macos") {
-        [KeyCode::SuperLeft, KeyCode::SuperRight]
-    } else {
-        [KeyCode::ControlLeft, KeyCode::ControlRight]
-    };
+    let ctrl = [KeyCode::ControlLeft, KeyCode::ControlRight];
     match key.key_code {
-        KeyCode::Space if keys.any_pressed(command) => {
-            commands.trigger(RequestCompletion { entity })
-        }
+        KeyCode::Space if keys.any_pressed(ctrl) => commands.trigger(RequestCompletion { entity }),
         KeyCode::F2 => commands.trigger(RenameSymbol { entity }),
         _ => {}
     }

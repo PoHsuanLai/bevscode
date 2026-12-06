@@ -161,3 +161,24 @@ fn escape_drops_extra_carets_and_keeps_focus() {
         .count();
     assert_eq!(carets, 1);
 }
+
+#[test]
+fn tab_is_left_to_focus_navigation_on_a_read_only_view() {
+    let mut app = app();
+    let e = spawn(&mut app, "x\n", 0);
+    app.world_mut()
+        .entity_mut(e)
+        .insert(bevy::text::TextReadWriteMode::ReadOnly);
+    press(&mut app, e, KeyCode::Tab, Key::Tab);
+    assert!(code_queued(&app, e).is_empty());
+}
+
+#[test]
+fn undo_follows_the_physical_key_on_a_non_latin_layout() {
+    let mut app = app();
+    let e = spawn(&mut app, "x\n", 0);
+    hold(&mut app, COMMAND);
+    // Ctrl+Z on a Russian layout.
+    press(&mut app, e, KeyCode::KeyZ, Key::Character("я".into()));
+    assert_eq!(code_queued(&app, e), vec![CodeEdit::Undo]);
+}

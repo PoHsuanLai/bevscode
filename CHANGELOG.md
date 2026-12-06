@@ -191,9 +191,10 @@ feature and `default = ["clipboard", "leafwing"]` are gone (default is
   copy/paste and select-all. New in `bevy_instanced_text_editor`:
   Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z and Ctrl+Y redo, Tab / Shift+Tab
   indent/outdent, PageUp/PageDown (with Shift to select), and Escape, which
-  drops extra carets and keeps focus. `TabMovesFocus` on a `TextEditor`
-  leaves Tab to focus navigation; bevscode inserts it from
-  `Misc::tab_focus_mode`. Key repeat is the OS's.
+  drops extra carets and keeps focus. Tab is left to focus navigation on a
+  read-only view and on a `TextEditor` with `TabMovesFocus`. On a
+  `CodeEditor` the switch is `Misc::tab_focus_mode`. Undo and redo also
+  match the physical Z/Y keys on non-Latin layouts. Key repeat is the OS's.
 - **Commands are `EntityEvent`s on the editor** (`bevscode::input::commands`,
   also in the prelude): `ToggleFold`, `Fold`, `Unfold`, `FoldAll`, `UnfoldAll`,
   `AddCursorAtNextOccurrence`, `AddCursorAbove`, `AddCursorBelow`,
@@ -219,8 +220,15 @@ feature and `default = ["clipboard", "leafwing"]` are gone (default is
 - `completion_popup_intercept` takes a `PopupKey` (`Up`, `Down`, `Enter`,
   `Tab`, `Escape`) instead of an `EditorAction`. `goto_line_intercept` is
   removed: Escape closing go-to-line happens in the queue filter.
+- While the LSP rename field is open, the commands that open UI or add carets
+  (completion, go-to-line, add cursor) do nothing. Completion also does
+  nothing on a read-only editor.
+- Escape closes the completion popup, then go-to-line, and leaves tab focus
+  mode, keyed on the Escape press itself (`input::queue_filter::EscapePressed`).
+  A `CollapseSelection` queued by other code no longer does any of that.
 - The examples bind the old default keys with a plain Bevy observer
-  (`examples/support/editor_keymap.rs`, `editor_lsp_keymap.rs`).
+  (`examples/support/editor_keymap.rs`, `editor_lsp_keymap.rs`). Completion
+  is Ctrl+Space on every platform, since Cmd+Space is Spotlight.
 - `CodeEditor` no longer requires `TabIndex`. `bevy_instanced_text` gives
   every selectable view one.
 - Gutter and link hover state reset when the pointer leaves the editor (B12).
