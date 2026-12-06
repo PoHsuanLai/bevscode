@@ -1,4 +1,4 @@
-//! Icon atlas: rasterise embedded Iconoir SVGs into `SvgFile` assets
+//! Icon atlas: rasterise embedded Iconoir SVGs into white `Image`s
 //! and stash their handles in [`IconAtlas`]. Hosts don't deal with
 //! asset files — icons are baked once at PreStartup and consumed by
 //! the per-kind sync systems via the atlas resource.
@@ -6,7 +6,6 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy_resvg::prelude::*;
 use bevy_resvg::resvg::{
     self,
     tiny_skia::Pixmap,
@@ -29,18 +28,18 @@ const SVG_CHEVRON_DOWN: &[u8] = include_bytes!("../../../assets/icons/chevron-do
 /// Rasterised icon handles, populated once at plugin PreStartup.
 #[derive(Resource, Default, Clone)]
 pub struct IconAtlas {
-    pub breakpoint: Handle<SvgFile>,
-    pub debug_current: Handle<SvgFile>,
-    pub diag_error: Handle<SvgFile>,
-    pub diag_warning: Handle<SvgFile>,
-    pub diag_info: Handle<SvgFile>,
-    pub diag_hint: Handle<SvgFile>,
-    pub diff_removed: Handle<SvgFile>,
-    pub chevron_down: Handle<SvgFile>,
+    pub breakpoint: Handle<Image>,
+    pub debug_current: Handle<Image>,
+    pub diag_error: Handle<Image>,
+    pub diag_warning: Handle<Image>,
+    pub diag_info: Handle<Image>,
+    pub diag_hint: Handle<Image>,
+    pub diff_removed: Handle<Image>,
+    pub chevron_down: Handle<Image>,
 }
 
 impl IconAtlas {
-    pub fn handle_for(&self, kind: GlyphKind) -> Handle<SvgFile> {
+    pub fn handle_for(&self, kind: GlyphKind) -> Handle<Image> {
         match kind {
             GlyphKind::Breakpoint | GlyphKind::Custom => self.breakpoint.clone(),
             GlyphKind::DebugCurrent => self.debug_current.clone(),
@@ -52,8 +51,9 @@ impl IconAtlas {
     }
 }
 
-/// Bake one SVG to a tintable `SvgFile`, fitted into the atlas square.
-fn bake_icon(svgs: &mut Assets<SvgFile>, bytes: &[u8]) -> Handle<SvgFile> {
+/// Bake one SVG to a white `Image` (tinted by `ImageNode::color`), fitted
+/// into the atlas square.
+fn bake_icon(svgs: &mut Assets<Image>, bytes: &[u8]) -> Handle<Image> {
     // Iconoir ships `stroke="currentColor"` and `fill="currentColor"`
     // (the latter on solid variants). resvg renders `currentColor`
     // as black by default — and a black sprite multiplied by
@@ -82,11 +82,11 @@ fn bake_icon(svgs: &mut Assets<SvgFile>, bytes: &[u8]) -> Handle<SvgFile> {
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::default(),
     );
-    svgs.add(SvgFile(image))
+    svgs.add(image)
 }
 
 /// PreStartup: build the [`IconAtlas`] from the bundled Iconoir set.
-pub(crate) fn setup_icon_atlas(mut commands: Commands, mut svgs: ResMut<Assets<SvgFile>>) {
+pub(crate) fn setup_icon_atlas(mut commands: Commands, mut svgs: ResMut<Assets<Image>>) {
     let atlas = IconAtlas {
         breakpoint: bake_icon(&mut svgs, SVG_DOT_FILL),
         debug_current: bake_icon(&mut svgs, SVG_TRIANGLE_RIGHT),

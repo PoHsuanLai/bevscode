@@ -5,15 +5,15 @@
 //! `merge_overlay_components` system folds into `TextOverlays`. Tinted by
 //! [`DiagnosticColors`].
 //!
-//! The wave is synthesised as a string of short rounded-pill `RectOverlay`s
-//! using `RowVertical::UnderBaseline`, with per-tooth amplitude stepped
+//! The wave is synthesised as a string of short rounded-pill `RowRect`s
+//! using `RowVertical::Underline`, with per-tooth amplitude stepped
 //! from a cosine envelope and SDF corner radii on each pill. Tooth pitch
 //! and thickness scale with the inverse of the DPI factor so the wave
 //! stays the same logical size across 1×/2× displays.
 
 use bevy::prelude::*;
 use bevy_instanced_text::{
-    visible_buffer_range, CornerRadii, RectOverlay, RowVertical, TextBounds,
+    visible_buffer_range, CornerRadii, DisplayRow, RowRect, RowVertical, TextWrap,
 };
 use lsp_types::DiagnosticSeverity;
 
@@ -21,6 +21,7 @@ use crate::lsp_ui::systems::DiagnosticMarker;
 use crate::settings::{
     DiagnosticColors, EditorRenderView, RenderSettings, RenderValidationDecorations,
 };
+use crate::text_view::{locate_in_layout, row_text_end};
 use crate::types::CodeEditor;
 use crate::ui_kit::DiagnosticTokens;
 
@@ -30,7 +31,7 @@ type DiagnosticUnderlinesQuery<'w, 's> = Query<
     (
         Entity,
         EditorRenderView,
-        Option<&'static TextBounds>,
+        Option<&'static TextWrap>,
         &'static DiagnosticColors,
         &'static RenderSettings,
         &'static crate::settings::Misc,
@@ -44,7 +45,13 @@ type DiagnosticUnderlinesQuery<'w, 's> = Query<
 /// `merge_overlay_components`.
 #[derive(Component, Default, Clone, Reflect)]
 #[reflect(Component, Default)]
-pub struct DiagnosticUnderlineRects(pub Vec<RectOverlay>);
+pub struct DiagnosticUnderlineRects(pub Vec<RowRect>);
+
+/// LSP document-highlight bands (read/write occurrences of the symbol under
+/// the cursor), drawn under the text by `merge_overlay_components`.
+#[derive(Component, Default, Clone, PartialEq, Reflect)]
+#[reflect(Component, Default)]
+pub struct DocumentHighlightRects(pub Vec<RowRect>);
 
 /// Logical-px width of each pill in the wave. The system passes the
 /// inverse DPI factor so the on-screen width stays stable on hi-DPI.
@@ -83,16 +90,18 @@ pub(crate) fn update_diagnostic_underlines(
         let wrap_cfg = bounds.copied().unwrap_or_default();
         let visible = visible_buffer_range(
             &**rv.buffer,
-            rv.scroll.y,
-            m.viewport_height,
-            m.text_area_top,
-            m.line_height,
-            m.char_width,
+            bevy_instanced_text::ViewportScroll {
+                scroll_y: rv.scroll.y,
+                viewport_height: m.viewport_height,
+                text_area_top: m.text_area_top,
+                line_height: m.line_height,
+                char_width: m.char_width,
+            },
             wrap_cfg,
             None,
         );
 
-        let mut new_rects: Vec<RectOverlay> = Vec::new();
+        let mut new_rects: Vec<RowRect> = Vec::new();
 
         for d in diagnostics.iter() {
             if d.editor != editor_entity {
@@ -134,12 +143,11 @@ pub(crate) fn update_diagnostic_underlines(
             let s_byte = line.slice(..start_char.min(line.len_chars())).len_bytes();
             let e_byte = line.slice(..end_char.min(line.len_chars())).len_bytes();
 
-            let (start_row, start_byte_in_row) = layout
-                .buffer_to_display(buffer_line as u32, s_byte)
-                .unwrap_or((rv.fold.actual_to_display_line(buffer_line) as u32, s_byte));
-            let (end_row, end_byte_in_row) = layout
-                .buffer_to_display(buffer_line as u32, e_byte)
-                .unwrap_or((rv.fold.actual_to_display_line(buffer_line) as u32, e_byte));
+            let fallback_row = rv.fold.actual_to_display_line(buffer_line);
+            let (start_row, start_byte_in_row) =
+                locate_in_layout(Some(layout), buffer_line, s_byte, fallback_row);
+            let (end_row, end_byte_in_row) =
+                locate_in_layout(Some(layout), buffer_line, e_byte, fallback_row);
             let start_x = layout
                 .x_at_byte(start_row, start_byte_in_row)
                 .unwrap_or(start_char as f32 * m.char_width);
@@ -168,12 +176,8 @@ pub(crate) fn update_diagnostic_underlines(
                     &tokens,
                 );
             } else {
-                let start_row_end = layout
-                    .lines
-                    .iter()
-                    .find(|l| l.display_row == start_row)
-                    .and_then(|l| layout.x_at_byte(start_row, l.text.len()))
-                    .unwrap_or(end_char as f32 * m.char_width);
+                let start_row_end =
+                    row_text_end(layout, start_row).unwrap_or(end_char as f32 * m.char_width);
                 push_squiggle(
                     &mut new_rects,
                     start_row,
@@ -182,10 +186,10 @@ pub(crate) fn update_diagnostic_underlines(
                     m.inv_scale,
                     &tokens,
                 );
-                for r in (start_row + 1)..end_row {
+                for r in (start_row.0 + 1)..end_row.0 {
                     push_squiggle(
                         &mut new_rects,
-                        r,
+                        DisplayRow(r),
                         0.0..start_row_end,
                         color,
                         m.inv_scale,
@@ -233,8 +237,8 @@ fn color_for(severity: DiagnosticSeverity, colors: &DiagnosticColors) -> Color {
 /// `ComputedNode::inverse_scale_factor()` — multiplied through the
 /// pitch and thickness so on-screen size stays stable on hi-DPI.
 fn push_squiggle(
-    out: &mut Vec<RectOverlay>,
-    display_row: u32,
+    out: &mut Vec<RowRect>,
+    display_row: DisplayRow,
     x_range: std::ops::Range<f32>,
     color: Color,
     inv: f32,
@@ -257,12 +261,11 @@ fn push_squiggle(
         let t = (step as f32 % teeth) / teeth;
         let gap = SQUIGGLE_BASE_GAP
             + SQUIGGLE_AMPLITUDE_PX * 0.5 * (1.0 - (t * std::f32::consts::TAU).cos());
-        out.push(RectOverlay {
+        out.push(RowRect {
             display_row,
-            x_range: x..seg_end,
-            vertical: RowVertical::UnderBaseline { thickness, gap },
+            horizontal: (x..seg_end).into(),
+            vertical: RowVertical::Underline { thickness, gap },
             color: tint,
-            z: 0,
             corners: CornerRadii::uniform(radius),
         });
         x = seg_end;

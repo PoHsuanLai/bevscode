@@ -3,9 +3,11 @@
 //! ([`LinkRects`]) and the hit-test data ([`LinkRanges`]) the input
 //! observers read.
 
+use crate::text_view::{locate_in_layout, row_text_end};
 use bevy::prelude::*;
+use bevy_instanced_text::DisplayRow;
 use bevy_instanced_text::{
-    visible_buffer_range, CornerRadii, HiddenLines, RectOverlay, RowVertical, TextBounds,
+    visible_buffer_range, CornerRadii, HiddenLines, RowRect, RowVertical, TextWrap,
 };
 
 use crate::settings::*;
@@ -31,7 +33,7 @@ use super::{HoveredLink, LinkRange, LinkRanges, LinkRects};
 pub(crate) struct LinkOverlayRow {
     rv: EditorRenderView,
     hidden: Option<&'static HiddenLines>,
-    bounds: Option<&'static TextBounds>,
+    bounds: Option<&'static TextWrap>,
     theme: &'static EditorTheme,
     misc: &'static Misc,
     hovered: &'static HoveredLink,
@@ -65,17 +67,19 @@ pub(crate) fn update_link_overlays(
         let wrap_cfg = row.bounds.copied().unwrap_or_default();
         let visible = visible_buffer_range(
             &**row.rv.buffer,
-            row.rv.scroll.y,
-            m.viewport_height,
-            m.text_area_top,
-            m.line_height,
-            m.char_width,
+            bevy_instanced_text::ViewportScroll {
+                scroll_y: row.rv.scroll.y,
+                viewport_height: m.viewport_height,
+                text_area_top: m.text_area_top,
+                line_height: m.line_height,
+                char_width: m.char_width,
+            },
             wrap_cfg,
             row.hidden,
         );
         let rv = &row.rv;
 
-        let mut new_rects: Vec<RectOverlay> = Vec::new();
+        let mut new_rects: Vec<RowRect> = Vec::new();
         let mut new_ranges: Vec<LinkRange> = Vec::new();
         let dim = with_alpha(theme.link, 0.45);
 
@@ -112,18 +116,11 @@ pub(crate) fn update_link_overlays(
                     let s_byte = line.slice(..start_char).len_bytes();
                     let e_byte = line.slice(..end_char).len_bytes();
 
-                    let (start_row, start_byte_in_row) = rv
-                        .layout
-                        .and_then(|l| l.buffer_to_display(buffer_line as u32, s_byte))
-                        .unwrap_or_else(|| {
-                            (rv.fold.actual_to_display_line(buffer_line) as u32, s_byte)
-                        });
-                    let (end_row, end_byte_in_row) = rv
-                        .layout
-                        .and_then(|l| l.buffer_to_display(buffer_line as u32, e_byte))
-                        .unwrap_or_else(|| {
-                            (rv.fold.actual_to_display_line(buffer_line) as u32, e_byte)
-                        });
+                    let fallback_row = rv.fold.actual_to_display_line(buffer_line);
+                    let (start_row, start_byte_in_row) =
+                        locate_in_layout(rv.layout, buffer_line, s_byte, fallback_row);
+                    let (end_row, end_byte_in_row) =
+                        locate_in_layout(rv.layout, buffer_line, e_byte, fallback_row);
                     let start_x = rv
                         .layout
                         .and_then(|l| l.x_at_byte(start_row, start_byte_in_row))
@@ -141,7 +138,7 @@ pub(crate) fn update_link_overlays(
                     };
 
                     let push =
-                        |out: &mut Vec<RectOverlay>, row: u32, range: std::ops::Range<f32>| {
+                        |out: &mut Vec<RowRect>, row: DisplayRow, range: std::ops::Range<f32>| {
                             if ctrl_held {
                                 out.push(underline_rect(row, range, theme.link));
                             } else {
@@ -154,16 +151,11 @@ pub(crate) fn update_link_overlays(
                     } else {
                         let start_row_end = rv
                             .layout
-                            .and_then(|l| {
-                                l.lines
-                                    .iter()
-                                    .find(|line| line.display_row == start_row)
-                                    .and_then(|line| l.x_at_byte(start_row, line.text.len()))
-                            })
+                            .and_then(|l| row_text_end(l, start_row))
                             .unwrap_or(end_char as f32 * m.char_width);
                         push(&mut new_rects, start_row, start_x..start_row_end);
-                        for r in (start_row + 1)..end_row {
-                            push(&mut new_rects, r, 0.0..start_row_end);
+                        for r in (start_row.0 + 1)..end_row.0 {
+                            push(&mut new_rects, DisplayRow(r), 0.0..start_row_end);
                         }
                         push(&mut new_rects, end_row, 0.0..end_x);
                     }
@@ -189,8 +181,8 @@ fn with_alpha(c: Color, a: f32) -> Color {
 /// `range`. Each segment is ~⅓ of a character cell with an equal gap, so
 /// the dash period scales naturally with the font size.
 fn push_dotted_underline(
-    out: &mut Vec<RectOverlay>,
-    row: u32,
+    out: &mut Vec<RowRect>,
+    row: DisplayRow,
     range: std::ops::Range<f32>,
     color: Color,
     char_width: f32,
@@ -215,16 +207,15 @@ fn range_lists_equal(a: &[LinkRange], b: &[LinkRange]) -> bool {
         })
 }
 
-fn underline_rect(display_row: u32, x_range: std::ops::Range<f32>, color: Color) -> RectOverlay {
-    RectOverlay {
+fn underline_rect(display_row: DisplayRow, x_range: std::ops::Range<f32>, color: Color) -> RowRect {
+    RowRect {
         display_row,
-        x_range,
+        horizontal: x_range.into(),
         vertical: RowVertical::Underline {
             thickness: 1.0,
             gap: 3.0,
         },
         color,
-        z: 0,
         corners: CornerRadii::ZERO,
     }
 }

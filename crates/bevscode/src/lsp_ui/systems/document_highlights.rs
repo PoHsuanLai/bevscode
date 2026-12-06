@@ -89,7 +89,7 @@ pub fn request_document_highlights(
         return;
     };
 
-    let cursor_pos = CharOffset(cursor_state.cursor_pos);
+    let cursor_pos = CharOffset(cursor_state.position.0);
 
     if highlight_state.cursor_position() == Some(cursor_pos) {
         let LspDocumentHighlights::Debouncing { timer, .. } = &mut *highlight_state else {

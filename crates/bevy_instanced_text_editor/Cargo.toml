@@ -2,23 +2,23 @@
 name = "bevy_instanced_text_editor"
 version = "0.2.0"
 edition = "2021"
+rust-version = "1.97.1"
 authors = ["PoHsuanLai"]
 license = "MIT OR Apache-2.0"
-description = "Rope-backed text editor primitives on top of bevy_instanced_text_interaction: edit history, undo/redo, cursor movement, typing observer."
+description = "Rope-backed text editor primitives on top of bevy_instanced_text: rope content, edit history, undo/redo."
 repository = "https://github.com/PoHsuanLai/bevscode"
 keywords = ["bevy", "text", "editor", "ropey", "undo"]
 categories = ["game-development"]
 
 [features]
 default = ["arboard"]
-# Forward to bevy_instanced_text_interaction so editor consumers can toggle the
-# clipboard backend through bevy_instanced_text_editor's feature flag.
-arboard = ["bevy_instanced_text_interaction/arboard"]
-clipboard-wasm = ["bevy_instanced_text_interaction/clipboard-wasm"]
+# OS clipboard through Bevy's `bevy_clipboard` (bevy_instanced_text's
+# `system_clipboard`); without it copy/paste stay in-process.
+arboard = ["bevy_instanced_text/system_clipboard"]
+clipboard-wasm = ["bevy_instanced_text/system_clipboard"]
 
 [dependencies]
-bevy_instanced_text = { workspace = true }
-bevy_instanced_text_interaction = { workspace = true }
+bevy_instanced_text = { workspace = true, features = ["widgets"] }
 
 bevy = { workspace = true, features = [
     "bevy_render",
@@ -40,4 +40,4 @@ ropey = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]
-bevy = { workspace = true, features = ["bevy_window", "bevy_winit"] }
+bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11"] }

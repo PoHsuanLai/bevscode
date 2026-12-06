@@ -72,7 +72,11 @@ impl PopupAnchor<'_, '_> {
         popup_size: Vec2,
         placement: PopupPlacement,
     ) -> Option<PopupRect> {
-        let anchor = self.anchors.at_buffer_pos(editor, line, character)?;
+        let anchor = self.anchors.at_buffer_pos(
+            editor,
+            line,
+            bevy_instanced_text::LineColumn::Cell(character as usize),
+        )?;
         let (computed, _) = self.editors.get(editor).ok()?;
 
         let inv = computed.inverse_scale_factor();
@@ -90,7 +94,7 @@ impl PopupAnchor<'_, '_> {
 
         // Overlap the popup with the cursor row by half a line so moving
         // the mouse from text into the popup doesn't cross a dead band
-        // that fires `Pointer<Out>` on the editor. Same trick the egui
+        // that fires `PointerOut` on the editor. Same trick the egui
         // reference renderer uses.
         let cursor_y = anchor.top_left.y;
         let lh = anchor.line_height;

@@ -1,7 +1,7 @@
 //! Pointer observers for links: track the hovered URL and open a URL on
 //! ctrl/cmd-click.
 
-use bevy::picking::events::{Pointer, Press};
+use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 
@@ -25,7 +25,7 @@ pub struct LinkHoverRow {
 }
 
 pub fn on_pointer_move_for_link_hover(
-    trigger: On<bevy::picking::events::Pointer<bevy::picking::events::Move>>,
+    trigger: On<bevy::picking::events::PointerMove>,
     mut editor_query: Query<LinkHoverRow, With<CodeEditor>>,
 ) {
     let entity = trigger.event().entity;
@@ -63,7 +63,7 @@ fn link_index_at_pointer(
         return None;
     }
     let line = rope.line(buffer_line);
-    let col = (relative_x / row.view.mono.px).max(0.0) as usize;
+    let col = (relative_x / row.view.mono.px()).max(0.0) as usize;
     let col = col.min(line.len_chars().saturating_sub(1));
 
     row.link_ranges
@@ -85,7 +85,7 @@ pub struct LinkHitView {
 }
 
 pub fn on_ctrl_click_open_url(
-    trigger: On<Pointer<Press>>,
+    trigger: On<PointerPress>,
     editor_query: Query<LinkHitView, With<CodeEditor>>,
     keyboard: Res<ButtonInput<KeyCode>>,
 ) {
@@ -125,7 +125,7 @@ pub fn on_ctrl_click_open_url(
     };
 
     let line = view.view.buffer.rope().line(buffer_line);
-    let col = (relative_x / view.view.mono.px).max(0.0) as usize;
+    let col = (relative_x / view.view.mono.px()).max(0.0) as usize;
     let col = col.min(line.len_chars().saturating_sub(1));
 
     let Some(hit) = view
@@ -142,6 +142,7 @@ pub fn on_ctrl_click_open_url(
 /// Open a URL via the platform default handler. Failures are swallowed —
 /// URL launching is best-effort and we don't want a missing handler to
 /// propagate as a panic.
+#[cfg(not(target_arch = "wasm32"))]
 fn open_url(url: &str) {
     #[cfg(target_os = "macos")]
     let cmd = ("open", &[url]);
@@ -152,3 +153,7 @@ fn open_url(url: &str) {
 
     let _ = std::process::Command::new(cmd.0).args(cmd.1).spawn();
 }
+
+/// No process spawning on the web; link opening is not wired up there yet.
+#[cfg(target_arch = "wasm32")]
+fn open_url(_url: &str) {}

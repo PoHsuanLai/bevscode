@@ -191,7 +191,7 @@ fn auto_request_completion(
         return;
     }
 
-    let cursor_pos = cursor.cursor_pos.min(buffer.rope().len_chars());
+    let cursor_pos = cursor.position.0.min(buffer.rope().len_chars());
     if cursor_pos == 0 {
         return;
     }

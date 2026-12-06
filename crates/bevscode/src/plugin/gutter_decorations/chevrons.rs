@@ -9,10 +9,9 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use bevy::math::curve::{Curve, EaseFunction, EasingCurve};
+use bevy::curve::{Curve, EaseFunction, EasingCurve};
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
-use bevy_resvg::prelude::*;
 
 use crate::settings::EditorTheme;
 use crate::types::{CodeEditor, FoldState, GutterContainer, HoveredGutterLine};
@@ -92,7 +91,7 @@ pub(crate) fn sync_fold_chevron_icons(
         Entity,
         &GutterFoldChevron,
         &mut Node,
-        &mut SvgColor,
+        &mut ImageNode,
         &mut ChevronRotation,
         &mut Visibility,
     )>,
@@ -146,12 +145,12 @@ pub(crate) fn sync_fold_chevron_icons(
                 (geom.top_px + (geom.line_height_px - icon_size) * 0.5 - optical_lift).round();
 
             if let Some(&entity) = pool.get(idx) {
-                if let Ok((_, _ch, mut node, mut svg_color, mut rot, mut vis)) =
+                if let Ok((_, _ch, mut node, mut image, mut rot, mut vis)) =
                     existing.get_mut(entity)
                 {
                     diff_place(&mut node, icon_left, icon_top, icon_size, icon_size);
-                    if svg_color.0 != color {
-                        svg_color.0 = color;
+                    if image.color != color {
+                        image.color = color;
                     }
                     if (rot.target - target_angle).abs() > f32::EPSILON {
                         rot.start = rot.current;
@@ -173,8 +172,7 @@ pub(crate) fn sync_fold_chevron_icons(
                             editor: editor_entity,
                             line,
                         },
-                        UiSvg(atlas.chevron_down.clone()),
-                        SvgColor(color),
+                        ImageNode::new(atlas.chevron_down.clone()).with_color(color),
                         Node {
                             position_type: PositionType::Absolute,
                             left: Val::Px(icon_left),

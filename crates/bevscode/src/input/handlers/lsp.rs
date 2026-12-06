@@ -111,7 +111,7 @@ pub fn handle_rename_symbol(
     };
     let position = bevy_lsp::rope_char_to_lsp_position(
         buffer.rope(),
-        CharOffset(cursor.cursor_pos),
+        CharOffset(cursor.position.0),
         capabilities.position_encoding(),
     );
     rename_state.start_prepare(position);

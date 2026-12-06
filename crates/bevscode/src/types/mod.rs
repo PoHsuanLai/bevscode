@@ -10,13 +10,15 @@ pub mod overlays;
 pub mod styling;
 
 pub use bevy_instanced_text_editor::{
-    Anchor, AnchorBias, AnchorSet, CursorState, EditHistory, EditHistoryState, EditKind,
+    AnchorBias, AnchorSet, CharAnchor, CursorState, EditHistory, EditHistoryState, EditKind,
     EditOperation, EditTransaction, IndentConfig, Selection, SelectionCollection, SelectionState,
-    TextEdit, TextEditor,
+    TextEditor,
 };
 
+pub use crate::text_view::CellPx;
+
 /// Key-repeat state specialized to the editor's [`crate::input::EditorAction`].
-pub type KeyRepeatState = bevy_instanced_text_editor::KeyRepeatState<crate::input::EditorAction>;
+pub type KeyRepeatState = crate::input::key_repeat::KeyRepeatState<crate::input::EditorAction>;
 
 pub use brackets::*;
 pub use events::*;

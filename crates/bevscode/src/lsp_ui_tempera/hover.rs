@@ -7,7 +7,7 @@
 //! tree-sitter syntax highlighting via the `MarkdownHighlighter`
 //! resource installed by [`super::LspUiTemperaPlugin`].
 
-use bevy::picking::events::Scroll;
+use bevy::picking::events::PointerScroll;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy_markdown::Markdown;
@@ -74,7 +74,7 @@ pub fn update_hover_popup(
             // `on_pointer_scroll` observer (which would scroll the
             // buffer instead).
             commands.entity(entity).observe(
-                |mut trigger: On<Pointer<Scroll>>,
+                |mut trigger: On<PointerScroll>,
                  mut q: Query<(&mut ScrollAnimator, &ScrollPosition, &ComputedNode)>,
                  children_q: Query<&Children>,
                  child_nodes: Query<&ComputedNode>| {
@@ -82,7 +82,7 @@ pub fn update_hover_popup(
                     let Ok((mut anim, sp, popup_node)) = q.get_mut(popup) else {
                         return;
                     };
-                    // `Pointer<Scroll>` deltas come in lines for wheel
+                    // `PointerScroll` deltas come in lines for wheel
                     // mice and pixels for trackpads. Convert lines to
                     // a fixed pixel step matching one body-text line.
                     const SCROLL_LINE_PX: f32 = 18.0;

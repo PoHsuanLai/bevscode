@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 
+use bevy::clipboard::ClipboardRead;
 use bevy::ui::ScrollPosition;
-use bevy_instanced_text::{InstancedText, MonoCellWidth};
-use bevy_instanced_text_interaction::{ClipboardResource, SelectionState};
+use bevy_instanced_text::InstancedText;
+use bevy_instanced_text::{Clipboard, SelectionState};
 
 use crate::messages::{
     TerminalClear, TerminalCopySelection, TerminalFocus, TerminalKeyInput, TerminalPaste,
@@ -18,7 +19,7 @@ use crate::text::{TerminalGridSnapshot, TerminalScrollFollow, TerminalSession};
 
 pub fn handle_copy_selection(
     mut events: MessageReader<TerminalCopySelection>,
-    clipboard: Res<ClipboardResource>,
+    mut clipboard: ResMut<Clipboard>,
     q: Query<(&SelectionState, &InstancedText<String>)>,
 ) {
     for ev in events.read() {
@@ -30,13 +31,42 @@ pub fn handle_copy_selection(
             continue;
         }
         let (start, end) = (primary.start(), primary.end());
-        let text = &buffer.0;
+        let text: &str = buffer;
         let chars: Vec<char> = text.chars().collect();
-        let s = start.min(chars.len());
-        let e = end.min(chars.len());
+        let s = start.0.min(chars.len());
+        let e = end.0.min(chars.len());
         if s < e {
             let selected: String = chars[s..e].iter().collect();
-            clipboard.set_text(&selected);
+            if let Err(err) = clipboard.set_text(selected) {
+                warn!("terminal copy failed: {err}");
+            }
+        }
+    }
+}
+
+/// A paste shortcut waiting for an asynchronous clipboard read (wasm).
+#[derive(Component)]
+pub struct PendingTerminalPaste(pub ClipboardRead);
+
+/// Turns a completed [`PendingTerminalPaste`] into a [`TerminalPaste`].
+pub fn resolve_pending_paste(
+    mut commands: Commands,
+    mut pending: Query<(Entity, &mut PendingTerminalPaste)>,
+    mut paste_w: MessageWriter<TerminalPaste>,
+) {
+    for (entity, mut read) in &mut pending {
+        let Some(result) = read.0.poll_result() else {
+            if matches!(read.0, ClipboardRead::Taken) {
+                commands.entity(entity).remove::<PendingTerminalPaste>();
+            }
+            continue;
+        };
+        commands.entity(entity).remove::<PendingTerminalPaste>();
+        match result {
+            Ok(text) => {
+                paste_w.write(TerminalPaste { entity, text });
+            }
+            Err(err) => warn!("terminal paste failed: {err}"),
         }
     }
 }
@@ -108,17 +138,16 @@ pub(crate) fn handle_scroll_to(
         &mut ScrollPosition,
         &mut TerminalScrollFollow,
         &mut crate::text::ScrollFollowState,
-        &TextFont,
-        &bevy::text::LineHeight,
-        &MonoCellWidth,
+        crate::metrics::CellMetrics,
     )>,
+    rem_size: Option<Res<bevy::text::RemSize>>,
 ) {
+    let rem = crate::metrics::rem(&rem_size);
     for ev in events.read() {
-        let Ok((mut scroll, mut follow, mut follow_state, font, lh, _mono)) = q.get_mut(ev.entity)
-        else {
+        let Ok((mut scroll, mut follow, mut follow_state, cell)) = q.get_mut(ev.entity) else {
             continue;
         };
-        let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
+        let (_, line_height) = cell.resolve(rem);
         let target = ev.line.max(0) as f32 * line_height;
         scroll.y = target;
         follow.stick_to_bottom = false;

@@ -104,8 +104,8 @@ pub fn handle_clear_secondary_cursors(
     let Ok((mut sel, mut cursor, _buffer)) = q.get_mut(entity) else {
         return;
     };
-    if sel.has_multiple_cursors() {
-        sel.clear_secondary_cursors(&mut cursor);
+    if sel.has_multiple_selections() {
+        sel.clear_secondary_selections(&mut cursor);
     }
 }
 
@@ -115,7 +115,7 @@ fn add_cursor_above(
     cursor: &mut CursorState,
     buffer: &crate::text_view::InstancedText<RopeBuffer>,
 ) {
-    let primary_pos = sel.selections.primary().head_offset();
+    let primary_pos = sel.selections.primary().head_offset().0;
     let line_idx = buffer.char_to_line(primary_pos);
 
     if line_idx == 0 {
@@ -129,7 +129,7 @@ fn add_cursor_above(
     let prev_line_len = buffer.line(line_idx - 1).len_chars().saturating_sub(1);
     let new_pos = prev_line_start + col_offset.min(prev_line_len);
 
-    sel.add_cursor_at(&**buffer, new_pos);
+    sel.add_selection_cursor_at(&**buffer, new_pos);
     sel.refresh_primary_cursor(cursor);
 }
 
@@ -139,7 +139,7 @@ fn add_cursor_below(
     cursor: &mut CursorState,
     buffer: &crate::text_view::InstancedText<RopeBuffer>,
 ) {
-    let primary_pos = sel.selections.primary().head_offset();
+    let primary_pos = sel.selections.primary().head_offset().0;
     let line_idx = buffer.char_to_line(primary_pos);
 
     if line_idx + 1 >= buffer.len_lines() {
@@ -153,6 +153,6 @@ fn add_cursor_below(
     let next_line_len = buffer.line(line_idx + 1).len_chars().saturating_sub(1);
     let new_pos = next_line_start + col_offset.min(next_line_len);
 
-    sel.add_cursor_at(&**buffer, new_pos);
+    sel.add_selection_cursor_at(&**buffer, new_pos);
     sel.refresh_primary_cursor(cursor);
 }

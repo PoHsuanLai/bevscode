@@ -1,10 +1,11 @@
 #![allow(dead_code)]
 
 use crate::settings::*;
+use crate::text_view::locate_in_layout;
 use crate::text_view::{DisplayLayout, InstancedText};
 use crate::types::*;
 use bevy::prelude::*;
-use bevy_instanced_text::{CornerRadii, MonoCellWidth, RectOverlay, RowVertical};
+use bevy_instanced_text::{CornerRadii, MonoCellWidth, RowRect, RowVertical};
 use bevy_instanced_text_editor::RopeBuffer;
 
 type BracketMatchQuery<'w, 's> = Query<
@@ -164,7 +165,7 @@ pub(crate) fn update_bracket_match(mut editor_query: BracketMatchQuery) {
             continue;
         }
 
-        let cursor_pos = cursor.cursor_pos.min(buffer.len_chars());
+        let cursor_pos = cursor.position.0.min(buffer.len_chars());
         bracket_state.current_match =
             find_matching_bracket(buffer.rope(), cursor_pos, &auto_edit.pairs);
     }
@@ -187,9 +188,9 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             brackets.style,
             BracketHighlightStyle::Background | BracketHighlightStyle::Both
         );
-        let char_width = mono.px;
+        let char_width = mono.px();
 
-        let mut new_rects: Vec<RectOverlay> = Vec::new();
+        let mut new_rects: Vec<RowRect> = Vec::new();
         for &bracket_pos in &[
             bracket_match.cursor_bracket_pos,
             bracket_match.matching_bracket_pos,
@@ -210,17 +211,14 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             let start_byte = line.slice(..col_clamped).len_bytes();
             let end_byte = line.slice(..next_col).len_bytes();
 
-            let (start_row, start_byte_in_row) = layout
-                .and_then(|l| l.buffer_to_display(line_idx as u32, start_byte))
-                .unwrap_or_else(|| {
-                    (
-                        fold_state.actual_to_display_line(line_idx) as u32,
-                        start_byte,
-                    )
-                });
-            let (end_row, end_byte_in_row) = layout
-                .and_then(|l| l.buffer_to_display(line_idx as u32, end_byte))
-                .unwrap_or((start_row, end_byte));
+            let (start_row, start_byte_in_row) = locate_in_layout(
+                layout,
+                line_idx,
+                start_byte,
+                fold_state.actual_to_display_line(line_idx),
+            );
+            let (end_row, end_byte_in_row) =
+                locate_in_layout(layout, line_idx, end_byte, start_row.as_usize());
 
             let glyph_x = layout
                 .and_then(|l| l.x_at_byte(start_row, start_byte_in_row))
@@ -249,45 +247,40 @@ pub(crate) fn update_bracket_highlight(mut editor_query: BracketHighlightQuery) 
             let color = theme.bracket_match;
 
             if use_box_style {
-                new_rects.push(RectOverlay {
+                new_rects.push(RowRect {
                     display_row: start_row,
-                    x_range: x0..x1,
+                    horizontal: (x0..x1).into(),
                     vertical: RowVertical::TopBand { thickness: BORDER },
                     color,
-                    z: 0,
                     corners: CornerRadii::ZERO,
                 });
-                new_rects.push(RectOverlay {
+                new_rects.push(RowRect {
                     display_row: start_row,
-                    x_range: x0..x1,
+                    horizontal: (x0..x1).into(),
                     vertical: RowVertical::BottomBand { thickness: BORDER },
                     color,
-                    z: 0,
                     corners: CornerRadii::ZERO,
                 });
-                new_rects.push(RectOverlay {
+                new_rects.push(RowRect {
                     display_row: start_row,
-                    x_range: x0..x0 + BORDER,
-                    vertical: RowVertical::Full,
+                    horizontal: (x0..x0 + BORDER).into(),
+                    vertical: RowVertical::GlyphBand,
                     color,
-                    z: 0,
                     corners: CornerRadii::ZERO,
                 });
-                new_rects.push(RectOverlay {
+                new_rects.push(RowRect {
                     display_row: start_row,
-                    x_range: x1 - BORDER..x1,
-                    vertical: RowVertical::Full,
+                    horizontal: (x1 - BORDER..x1).into(),
+                    vertical: RowVertical::GlyphBand,
                     color,
-                    z: 0,
                     corners: CornerRadii::ZERO,
                 });
             } else {
-                new_rects.push(RectOverlay {
+                new_rects.push(RowRect {
                     display_row: start_row,
-                    x_range: x0..x1,
-                    vertical: RowVertical::Full,
+                    horizontal: (x0..x1).into(),
+                    vertical: RowVertical::GlyphBand,
                     color,
-                    z: 0,
                     corners: CornerRadii::ZERO,
                 });
             }

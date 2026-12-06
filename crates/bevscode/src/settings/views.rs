@@ -9,10 +9,13 @@
 use bevy::ecs::query::QueryData;
 use bevy::text::TextFont;
 use bevy::ui::{ComputedNode, ScrollPosition};
-use bevy_instanced_text::{DisplayLayout, InstancedText, MonoCellWidth, TextBounds};
-use bevy_instanced_text_editor::{CursorState, RopeBuffer, ScrollConfig};
+use bevy_instanced_text::{DisplayLayout, InstancedText, MonoCellWidth, TextWrap};
+use bevy_instanced_text_editor::{CursorState, RopeBuffer};
+
+use crate::settings::ScrollConfig;
 
 use crate::plugin::ScrollAnimator;
+use crate::text_view::CellPx;
 use crate::text_view::ContentMetrics;
 use crate::types::FoldState;
 
@@ -76,11 +79,8 @@ impl EditorRenderViewItem<'_, '_> {
         let inv = self.computed.inverse_scale_factor();
         ViewportMetrics {
             inv_scale: inv,
-            char_width: self.mono.px,
-            line_height: bevy_instanced_text::resolve_line_height(
-                *self.line_height,
-                self.font.font_size,
-            ),
+            char_width: self.mono.px(),
+            line_height: crate::text_view::line_height_px(*self.line_height, self.font.font_size),
             viewport_height: self.computed.size().y * inv,
             viewport_width: self.computed.size().x * inv,
             text_area_top: self.computed.content_inset().min_inset.y * inv,
@@ -101,15 +101,16 @@ pub struct GutterLayoutView {
 }
 
 /// Scroll-target shape — animator + content metrics + scroll config +
-/// mutable cursor + optional [`TextBounds`] (for wrap-aware horizontal
+/// mutable cursor + optional [`TextWrap`] (for wrap-aware horizontal
 /// gating). Mutability lets the auto-scroll system both *seed* the
-/// animator's target and *clear* the cursor's `last_cursor_pos`.
+/// animator's target and record the cursor offset it scrolled to.
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub struct ScrollTargetView {
     pub animator: &'static mut ScrollAnimator,
     pub metrics: &'static ContentMetrics,
-    pub cursor: &'static mut CursorState,
+    pub cursor: &'static CursorState,
+    pub scrolled_to: &'static mut crate::plugin::ui_elements::ScrolledToCursor,
     pub scroll_cfg: &'static ScrollConfig,
-    pub bounds: Option<&'static TextBounds>,
+    pub bounds: Option<&'static TextWrap>,
 }

@@ -1,15 +1,13 @@
 //! Editor-side cursor-line settings — Monaco `renderLineHighlight`,
 //! `renderLineHighlightOnlyWhenFocus`, and the word-highlight band.
 //!
-//! Caret shape/blink (`CursorSettings`, `CursorStyle`) lives in
-//! `bevy_instanced_text_interaction` and is re-exported below.
+//! Caret shape/blink (`CursorSettings`, `CursorStyle`) is
+//! `bevy_instanced_text`'s and is re-exported below.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-pub use bevy_instanced_text_editor::{
-    CursorBlinkingMode, CursorSettings, CursorStyle, SmoothCaretAnimation, SurroundingLinesStyle,
-};
+pub use bevy_instanced_text_editor::{CursorSettings, CursorStyle};
 
 #[derive(Component, Clone, Debug, Serialize, Deserialize, Reflect)]
 #[reflect(Component, Default, Debug)]

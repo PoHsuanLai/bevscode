@@ -6,11 +6,11 @@
 //! merge-overlay pipeline still references but that no longer carries
 //! any rects (icons render as child Nodes now).
 
-use bevy::picking::events::{Pointer, Press};
+use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
-use bevy_instanced_text::{DisplayLayout, RectOverlay};
+use bevy_instanced_text::{DisplayLayout, RowRect};
 
 use crate::settings::GutterConfig;
 use crate::types::CodeEditor;
@@ -19,7 +19,7 @@ use crate::types::CodeEditor;
 /// longer populated (icons render as child Nodes now).
 #[derive(Component, Default, Clone, Reflect)]
 #[reflect(Component, Default)]
-pub struct GlyphMarginRects(pub Vec<RectOverlay>);
+pub struct GlyphMarginRects(pub Vec<RowRect>);
 
 pub(crate) fn update_glyph_margin_overlays(mut q: Query<&mut GlyphMarginRects, With<CodeEditor>>) {
     for mut rects in q.iter_mut() {
@@ -39,7 +39,7 @@ pub struct GlyphMarginClicked {
 }
 
 pub fn on_glyph_margin_press(
-    trigger: On<Pointer<Press>>,
+    trigger: On<PointerPress>,
     editors: Query<(&ComputedNode, &GutterConfig, &DisplayLayout), With<CodeEditor>>,
     mut writer: MessageWriter<GlyphMarginClicked>,
 ) {

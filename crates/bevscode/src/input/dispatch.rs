@@ -17,7 +17,7 @@ use super::keybindings::EditorAction;
 #[cfg(feature = "leafwing")]
 use crate::plugin::EditorInputManager;
 #[cfg(feature = "leafwing")]
-use crate::settings::CursorSettings;
+use crate::settings::KeyRepeatSettings;
 use crate::settings::{AutoEdit, AutoIndent, Indentation};
 use crate::types::*;
 use bevy::ecs::system::SystemParam;
@@ -372,7 +372,7 @@ pub struct ActionSelectionParams<'w, 's> {
         ),
         With<EditorInputManager>,
     >,
-    cursor_settings_query: Query<'w, 's, &'static CursorSettings, With<CodeEditor>>,
+    key_repeat_settings: Query<'w, 's, &'static KeyRepeatSettings, With<CodeEditor>>,
 }
 
 /// Leafwing keybinding frontend: `ActionState<EditorAction>` → one action per
@@ -434,12 +434,12 @@ pub fn dispatch_action_events(
     if action_to_execute.is_none() {
         if let Some(current_action) = key_repeat_state.current_action {
             if action_state.pressed(&current_action) {
-                let default = CursorSettings::default();
-                let cursor_settings = selection
-                    .cursor_settings_query
+                let default = KeyRepeatSettings::default();
+                let settings = selection
+                    .key_repeat_settings
                     .get(focused)
                     .unwrap_or(&default);
-                if let Some(action) = key_repeat_state.tick(now, &cursor_settings.key_repeat) {
+                if let Some(action) = key_repeat_state.tick(now, settings) {
                     action_to_execute = Some(action);
                 }
             } else {
@@ -594,7 +594,7 @@ pub fn execute_editor_action(
                 if emit_newline_with_indent(
                     &NewlineIndentCtx {
                         entity: focused,
-                        cursor_pos: cursor.cursor_pos,
+                        cursor_pos: cursor.position.0,
                         rope: buffer.rope(),
                         buffer_len_chars: buffer.len_chars(),
                         auto_edit,
@@ -631,7 +631,8 @@ fn emit_newline_with_indent(
     }
     let primary = ctx.selection.selections.primary();
     let (start, end) = if primary.has_selection() {
-        primary.range()
+        let (start, end) = primary.range();
+        (start.0, end.0)
     } else {
         (ctx.cursor_pos, ctx.cursor_pos)
     };

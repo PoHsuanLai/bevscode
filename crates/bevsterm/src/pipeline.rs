@@ -5,16 +5,17 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 
+use bevy::text::FontWeight;
 use bevy_instanced_text::{
-    FormattedSpan, InstancedText, LineStyles, MonoCellWidth, TextBackgroundColor, TextColor,
-    TextFormat,
+    BufferLine, FormattedSpan, InstancedText, LineStyles, TextColor, TextDecoration, TextStyle,
 };
 use wezterm_surface::SequenceNo;
 use wezterm_term::Line as VtLine;
 
 use crate::backend::{ColorAttribute, CursorVisibility, Intensity, Underline as VtUnderline};
 use crate::text::{
-    TerminalColorPalette, TerminalGridSnapshot, TerminalScrollFollow, TerminalSession,
+    TerminalColorPalette, TerminalDefaultBackground, TerminalGridSnapshot, TerminalScrollFollow,
+    TerminalSession,
 };
 
 #[derive(Clone)]
@@ -41,14 +42,11 @@ type SnapshotQuery<'w, 's> = Query<
         &'static TerminalSession,
         &'static mut InstancedText<String>,
         &'static ComputedNode,
-        &'static TextFont,
-        &'static bevy::text::LineHeight,
-        &'static MonoCellWidth,
+        crate::metrics::CellMetrics,
         &'static mut ScrollPosition,
         &'static TerminalColorPalette,
         &'static TextColor,
-        &'static TextBackgroundColor,
-        &'static mut LineStyles,
+        &'static TerminalDefaultBackground,
         &'static mut TerminalGridSnapshot,
         &'static mut TerminalScrollFollow,
         &'static mut crate::text::ScrollFollowState,
@@ -56,29 +54,29 @@ type SnapshotQuery<'w, 's> = Query<
 >;
 
 pub(crate) fn sync_grid_snapshot(
+    mut commands: Commands,
     mut q: SnapshotQuery,
     mut cache: Local<HashMap<Entity, RebuildCache>>,
+    rem_size: Option<Res<bevy::text::RemSize>>,
 ) {
+    let rem = crate::metrics::rem(&rem_size);
     cache.retain(|e, _| q.contains(*e));
     for (
         entity,
         session,
         mut buffer,
         computed,
-        font,
-        lh,
-        _mono,
+        cell,
         mut scroll,
         palette,
         fg_color,
         bg_color,
-        mut line_styles,
         mut snapshot,
         mut follow,
         mut follow_state,
     ) in q.iter_mut()
     {
-        let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
+        let (_, line_height) = cell.resolve(rem);
         let cache_entry = cache.entry(entity).or_default();
 
         let term = session.terminal.lock();
@@ -109,7 +107,8 @@ pub(crate) fn sync_grid_snapshot(
         let prev_seqno = cache_entry.last_seqno.unwrap_or(0);
 
         let mut text = String::with_capacity(total_lines * (cols + 1));
-        let mut by_line: HashMap<u32, Vec<FormattedSpan>> = HashMap::with_capacity(total_lines);
+        let mut by_line: bevy::platform::collections::HashMap<BufferLine, Vec<FormattedSpan>> =
+            bevy::platform::collections::HashMap::with_capacity(total_lines);
         let mut next_lines: Vec<CachedLine> = Vec::with_capacity(total_lines);
 
         screen.for_each_phys_line(|phys_y, line| {
@@ -117,7 +116,7 @@ pub(crate) fn sync_grid_snapshot(
                 let cached = &cache_entry.lines[phys_y];
                 text.push_str(&cached.text);
                 text.push('\n');
-                by_line.insert(phys_y as u32, cached.runs.clone());
+                by_line.insert(BufferLine(phys_y as u32), cached.runs.clone());
                 next_lines.push(cached.clone());
                 return;
             }
@@ -125,18 +124,19 @@ pub(crate) fn sync_grid_snapshot(
             let (line_text, runs) = shape_phys_line(line, cols, palette, fg_color, bg_color);
             text.push_str(&line_text);
             text.push('\n');
-            by_line.insert(phys_y as u32, runs.clone());
+            by_line.insert(BufferLine(phys_y as u32), runs.clone());
             next_lines.push(CachedLine {
                 text: line_text,
                 runs,
             });
         });
 
-        if buffer.0 != text {
-            buffer.0 = text;
+        if **buffer != text {
+            **buffer = text;
         }
 
-        *line_styles = LineStyles::new(by_line);
+        // `LineStyles` is immutable: replace it whole.
+        commands.entity(entity).insert(LineStyles::new(by_line));
 
         let cursor = term.cursor_pos();
         drop(term);
@@ -206,11 +206,11 @@ fn shape_phys_line(
     cols: usize,
     palette: &TerminalColorPalette,
     fg: &TextColor,
-    bg: &TextBackgroundColor,
+    bg: &TerminalDefaultBackground,
 ) -> (String, Vec<FormattedSpan>) {
     let mut line_text = String::with_capacity(cols);
     let mut runs: Vec<FormattedSpan> = Vec::new();
-    let mut current: Option<(TextFormat, String)> = None;
+    let mut current: Option<(TextStyle, String)> = None;
 
     for cell in line.visible_cells() {
         let cell_str = cell.str();
@@ -224,42 +224,32 @@ fn shape_phys_line(
             other => Some(resolve_color(other, palette, fg, bg, false)),
         };
 
-        let run_proto = TextFormat {
-            byte_range: 0..0,
-            fg: fg_color,
-            bg: bg_color,
-            font_scale: 1.0,
-            skew: 0.0,
-            corner_radius: 0.0,
-            font_weight: match attrs.intensity() {
-                Intensity::Bold => Some(700),
-                Intensity::Half => Some(300),
-                Intensity::Normal => None,
-            },
-            italic: attrs.italic(),
-            font: None,
-            decoration: {
-                let mut d = bevy_instanced_text::TextDecoration::empty();
-                if !matches!(attrs.underline(), VtUnderline::None) {
-                    d |= bevy_instanced_text::TextDecoration::UNDERLINE;
-                }
-                if attrs.strikethrough() {
-                    d |= bevy_instanced_text::TextDecoration::STRIKETHROUGH;
-                }
-                d
-            },
-            link: None,
-        };
+        let mut run_proto = TextStyle::fg(fg_color);
+        if let Some(bg) = bg_color {
+            run_proto = run_proto.with_bg(bg);
+        }
+        match attrs.intensity() {
+            Intensity::Bold => run_proto = run_proto.with_weight(FontWeight::BOLD),
+            Intensity::Half => run_proto = run_proto.with_weight(FontWeight::LIGHT),
+            Intensity::Normal => {}
+        }
+        if attrs.italic() {
+            run_proto = run_proto.italic();
+        }
+        let mut decoration = TextDecoration::empty();
+        if !matches!(attrs.underline(), VtUnderline::None) {
+            decoration |= TextDecoration::UNDERLINE;
+        }
+        if attrs.strikethrough() {
+            decoration |= TextDecoration::STRIKETHROUGH;
+        }
+        run_proto = run_proto.with_decoration(decoration);
 
         match current.as_mut() {
             Some((prev, buf)) if style_run_matches(prev, &run_proto) => buf.push(ch),
             _ => {
-                if let Some((format, buf)) = current.take() {
-                    runs.push(FormattedSpan {
-                        text: buf,
-                        format,
-                        is_virtual: false,
-                    });
+                if let Some((style, buf)) = current.take() {
+                    runs.push(FormattedSpan::new(buf, style));
                 }
                 let mut buf = String::new();
                 buf.push(ch);
@@ -270,29 +260,21 @@ fn shape_phys_line(
     while line_text.chars().count() < cols {
         line_text.push(' ');
     }
-    if let Some((format, buf)) = current.take() {
-        runs.push(FormattedSpan {
-            text: buf,
-            format,
-            is_virtual: false,
-        });
+    if let Some((style, buf)) = current.take() {
+        runs.push(FormattedSpan::new(buf, style));
     }
     (line_text, runs)
 }
 
-fn style_run_matches(a: &TextFormat, b: &TextFormat) -> bool {
-    a.fg == b.fg
-        && a.bg == b.bg
-        && a.font_weight == b.font_weight
-        && a.italic == b.italic
-        && a.decoration == b.decoration
+fn style_run_matches(a: &TextStyle, b: &TextStyle) -> bool {
+    a == b
 }
 
 fn resolve_color(
     color: ColorAttribute,
     palette: &TerminalColorPalette,
     fg: &TextColor,
-    bg: &TextBackgroundColor,
+    bg: &TerminalDefaultBackground,
     is_fg: bool,
 ) -> Color {
     match color {

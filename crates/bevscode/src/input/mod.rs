@@ -23,6 +23,7 @@ pub mod dispatch;
 pub mod editing;
 pub mod handlers;
 mod host_dispatch_tests;
+pub mod key_repeat;
 pub mod keybindings;
 pub mod keyboard;
 pub mod mouse;

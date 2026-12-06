@@ -33,7 +33,7 @@ impl GotoLineState {
                 .saturating_sub(1)
                 .min(total_lines.saturating_sub(1));
             let char_pos = buffer.line_to_char(target_line);
-            cursor.cursor_pos = char_pos;
+            cursor.position.0 = char_pos;
             sel.apply_primary_cursor(cursor);
 
             return true;

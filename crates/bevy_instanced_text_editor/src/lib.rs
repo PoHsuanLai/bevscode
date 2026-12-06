@@ -42,16 +42,11 @@ pub use text_state::{
     SnapshotPreEdit, TextEditor,
 };
 
-#[cfg(feature = "arboard")]
-pub use bevy_instanced_text_interaction::SystemClipboard;
-pub use bevy_instanced_text_interaction::{
-    caret_overlay, copy_selection, cursor_blink_visible, screen_to_char_pos, selection_text,
-    Anchor, AnchorBias, AnchorSet, BlinkPhase, ClipboardProvider, ClipboardResource,
-    CursorBlinkingMode, CursorSettings, CursorState, CursorStyle, InstancedTextInteractionPlugin,
-    InteractionSettings, KeyRepeatSettings, KeyRepeatState, NullClipboard, ScrollConfig,
-    ScrollbarConfig, ScrollbarVisibility, Selection, SelectionCollection, SelectionMode,
-    SelectionState, SmoothCaretAnimation, SurroundingLinesStyle, TextCursorColor, TextEdit,
-    TextSelectionColor, TextViewDragState, DEFAULT_SEMANTIC_ESCAPE_CHARS,
+pub use bevy_instanced_text::{
+    caret_overlay, copy_selection, selection_text, AnchorBias, AnchorId, AnchorSet, CharAnchor,
+    CharOffset, Clipboard, CursorBlink, CursorSettings, CursorState, CursorStyle, SelectableText,
+    Selection, SelectionCollection, SelectionHighlight, SelectionMode, SelectionState,
+    TextCursorColor, TextSelectionColor, DEFAULT_SEMANTIC_ESCAPE_CHARS,
 };
 
 pub mod prelude {
@@ -61,5 +56,5 @@ pub mod prelude {
         EditTransaction, IndentConfig, InstancedTextEditPlugin, OnEdit, RopeBuffer,
         SnapshotPreEdit, TextEditor,
     };
-    pub use bevy_instanced_text_interaction::prelude::*;
+    pub use bevy_instanced_text::prelude::*;
 }

@@ -19,7 +19,7 @@ use bevy_lsp::{
 };
 
 pub fn insert_closing_char(cursor: &CursorState, buffer: &mut InstancedText<RopeBuffer>, c: char) {
-    let cursor_pos = cursor.cursor_pos.min(buffer.len_chars());
+    let cursor_pos = cursor.position.0.min(buffer.len_chars());
     buffer.insert_char(cursor_pos, c);
 }
 
@@ -37,7 +37,7 @@ pub fn get_closing_quote(c: char) -> Option<char> {
 /// Skip auto-close when the cursor already has the closing char in front of
 /// it — typing the close key just steps over it.
 pub fn should_skip_auto_close(cursor: &CursorState, rope: &Rope, closing: char) -> bool {
-    let cursor_pos = cursor.cursor_pos;
+    let cursor_pos = cursor.position.0;
     if cursor_pos >= rope.len_chars() {
         return false;
     }
@@ -116,7 +116,7 @@ pub fn update_completion_filter(
     rope: &Rope,
     completion_state: &mut LspCompletionPopup,
 ) {
-    let cursor_pos = cursor.cursor_pos.min(rope.len_chars());
+    let cursor_pos = cursor.position.0.min(rope.len_chars());
     let start = completion_state.start_char_index;
 
     if cursor_pos > start && start <= rope.len_chars() {
@@ -145,7 +145,7 @@ pub fn request_completion(
     lsp_document: Option<&LspDocument>,
     lsp_requests: &mut MessageWriter<LspRequest>,
 ) {
-    let cursor_pos = cursor.cursor_pos.min(rope.len_chars());
+    let cursor_pos = cursor.position.0.min(rope.len_chars());
     let encoding = capabilities
         .map(LspServerCapabilities::position_encoding)
         .unwrap_or(PositionEncoding::Utf16);

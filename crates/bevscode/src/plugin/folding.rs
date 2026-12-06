@@ -7,7 +7,7 @@
 //! No gutter chevron renderer is included. Downstream consumers wanting
 //! `▶`/`▼` indicators read `FoldState` + `ScrollState` + `ComputedNode`
 //! and emit whatever entity they prefer (Sprite, Text2d, or — best —
-//! `RectOverlay`s into `TextViewOverlays` so they go through the engine's
+//! `RowRect`s into `TextViewOverlays` so they go through the engine's
 //! GPU instanced batch). Click-to-toggle stays wired up via `on_gutter_click`
 //! in `input/mouse.rs` regardless of whether anything is rendered there.
 

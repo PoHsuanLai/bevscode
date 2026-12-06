@@ -147,7 +147,7 @@ pub fn dismiss_completion_on_cursor_move(
         return;
     }
     let start = completion_state.start_char_index;
-    let pos = cursor.cursor_pos;
+    let pos = cursor.position.0;
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let in_anchor_range = pos >= start && pos <= buffer.len_chars();
     let prev_is_word = pos > 0 && is_word(buffer.char(pos - 1));
@@ -189,7 +189,7 @@ pub fn listen_apply_completion(
         }
         let item = &filtered[event.item_index];
 
-        let cursor_pos = cursor_state.cursor_pos.min(buffer.len_chars());
+        let cursor_pos = cursor_state.position.0.min(buffer.len_chars());
         let line = buffer.char_to_line(cursor_pos);
         let line_start = buffer.line_to_char(line);
         let start_pos = completion_state
@@ -255,11 +255,11 @@ pub fn listen_apply_completion(
                     focus_tabstop(&mut sel, &mut cursor_state, &hist, &buffer, first);
                 }
             } else {
-                cursor_state.cursor_pos = outcome.new_cursor_pos;
+                cursor_state.position.0 = outcome.new_cursor_pos;
                 sel.apply_primary_cursor(&cursor_state);
             }
         } else {
-            cursor_state.cursor_pos = outcome.new_cursor_pos;
+            cursor_state.position.0 = outcome.new_cursor_pos;
             sel.apply_primary_cursor(&cursor_state);
         }
         completion_state.dismiss();

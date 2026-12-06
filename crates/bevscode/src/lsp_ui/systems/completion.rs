@@ -48,7 +48,7 @@ pub fn on_lsp_completion(
         return;
     }
     let cursor_in_prefix = {
-        let pos = cursor_state.cursor_pos;
+        let pos = cursor_state.position.0;
         let start = completion_state.start_char_index;
         let max_prefix_len = buffer.len_chars().saturating_sub(start);
         let end_max = start + max_prefix_len;

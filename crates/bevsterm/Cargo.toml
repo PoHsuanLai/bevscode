@@ -2,10 +2,11 @@
 name = "bevsterm"
 version = "0.2.0"
 edition = "2021"
+rust-version = "1.97.1"
 authors = ["PoHsuanLai"]
 license = "MIT OR Apache-2.0"
 readme = "README.md"
-description = "Embeddable terminal widget for Bevy. PTY + VT parser via wezterm-term; rendering via bevy_instanced_text; selection and clipboard via bevy_instanced_text_interaction."
+description = "Embeddable terminal widget for Bevy. PTY + VT parser via wezterm-term; rendering via bevy_instanced_text; selection and clipboard via bevy_instanced_text."
 repository = "https://github.com/PoHsuanLai/bevscode"
 keywords = ["bevy", "terminal", "pty", "vt100", "wezterm"]
 categories = ["game-development", "command-line-interface"]
@@ -14,8 +15,7 @@ categories = ["game-development", "command-line-interface"]
 publish = false
 
 [dependencies]
-bevy_instanced_text = { workspace = true }
-bevy_instanced_text_interaction = { workspace = true }
+bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 
 bevy = { workspace = true, features = [
     "bevy_render",
@@ -52,7 +52,7 @@ serde = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-bevy = { workspace = true, features = ["bevy_window", "bevy_winit"] }
+bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11"] }
 bevscode = { path = "../bevscode" }
 
 [features]
@@ -61,8 +61,8 @@ default = ["arboard", "pty"]
 # add `BevyTerminalPlugin` only; supply your own `TerminalSession` +
 # `TerminalEventChannel` (e.g. backed by a WebSocket).
 pty = ["dep:portable-pty"]
-# `arboard`-backed clipboard. Disable for headless/web builds and inject your
-# own `ClipboardProvider` via `insert_resource(ClipboardResource::new(...))`.
-arboard = ["bevy_instanced_text_interaction/arboard"]
+# OS clipboard through Bevy's `bevy_clipboard` (bevy_instanced_text's
+# `system_clipboard`); without it copy/paste stay in-process.
+arboard = ["bevy_instanced_text/system_clipboard"]
 # Tracy-based performance profiling
 profile = ["bevy/trace", "bevy/trace_tracy"]

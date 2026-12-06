@@ -1,7 +1,7 @@
 //! Per-editor LSP UI state Components.
 
 use bevy::prelude::*;
-use bevy_instanced_text_editor::Anchor;
+use bevy_instanced_text_editor::CharAnchor as Anchor;
 use bevy_lsp::{CharOffset, HoverContent, LspRequestId};
 use lsp_types::*;
 

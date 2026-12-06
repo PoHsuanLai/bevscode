@@ -76,7 +76,7 @@ pub fn request_inlay_hints(
     else {
         return;
     };
-    let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
+    let line_height = crate::text_view::line_height_px(*lh, font.font_size);
     if !lsp_ready.is_ready(entity) || !capabilities.supports_inlay_hints() {
         return;
     }

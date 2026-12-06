@@ -11,7 +11,7 @@
 use crate::types::{CodeEditor, GutterContainer};
 use crate::ui_kit::GutterTokens;
 use bevy::prelude::*;
-use bevy_instanced_text::RectOverlay;
+use bevy_instanced_text::RowRect;
 
 use super::common::{diff_place, group_pools_by_editor, RowGeometry};
 
@@ -58,7 +58,7 @@ pub struct GutterDecorationBar {
 /// once every merge-overlay consumer stops listing it.
 #[derive(Component, Default, Clone, Reflect)]
 #[reflect(Component, Default)]
-pub struct LineDecorationRects(pub Vec<RectOverlay>);
+pub struct LineDecorationRects(pub Vec<RowRect>);
 
 pub(crate) fn update_line_decoration_overlays(
     mut q: Query<&mut LineDecorationRects, With<CodeEditor>>,

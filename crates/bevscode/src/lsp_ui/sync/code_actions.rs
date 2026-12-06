@@ -1,3 +1,4 @@
+use crate::text_view::CellPx;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
@@ -63,8 +64,8 @@ pub fn sync_code_actions_popup(
         return;
     }
 
-    let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
-    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.cursor_pos));
+    let line_height = crate::text_view::line_height_px(*lh, font.font_size);
+    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.position.0));
 
     let max_label_len = action_state
         .actions
@@ -76,7 +77,7 @@ pub fn sync_code_actions_popup(
         .max()
         .unwrap_or(20);
 
-    let box_width = (max_label_len as f32 * mono.px + 20.0).clamp(200.0, 400.0);
+    let box_width = (max_label_len as f32 * mono.px() + 20.0).clamp(200.0, 400.0);
     let visible_count = action_state.actions.len().min(10);
     let box_height = (visible_count as f32 * line_height) + 10.0;
 

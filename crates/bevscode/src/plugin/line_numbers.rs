@@ -15,13 +15,13 @@
 //! - scroll.y` land on the exact y as text row `row`, without any
 //! per-decoration `text_top` term.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use bevy::prelude::*;
 use bevy::text::{Justify, TextLayout};
 use bevy::ui::ScrollPosition;
 use bevy_instanced_text::{
-    FormattedSpan, HiddenLines, InstancedText, LineStyles, MonoFontFaces, TextFormat,
+    BufferLine, FormattedSpan, HiddenLines, InstancedText, LineStyles, MonoFontFaces, TextStyle,
 };
 use bevy_instanced_text_editor::RopeBuffer;
 
@@ -65,11 +65,11 @@ type SyncGutterTextQuery<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         &'static GutterTextView,
         &'static mut InstancedText<String>,
         &'static mut ScrollPosition,
-        &'static mut HiddenLines,
-        &'static mut LineStyles,
+        &'static LineStyles,
         &'static mut Node,
         &'static mut Visibility,
         &'static mut bevy_instanced_text::TextColor,
@@ -120,13 +120,13 @@ pub(crate) fn setup_gutter_text_view(
                 editor: editor_entity,
             },
             InstancedText::<String>::default(),
+            // Optional upstream; `sync_gutter_text_view` replaces both.
+            LineStyles::default(),
+            HiddenLines::default(),
             font.clone(),
             faces.clone(),
             *line_height,
-            TextLayout {
-                justify: Justify::Right,
-                ..default()
-            },
+            TextLayout::no_wrap().with_justify(Justify::Right),
             bevy_instanced_text::TextColor(theme.line_numbers),
             Node {
                 position_type: PositionType::Absolute,
@@ -150,8 +150,9 @@ pub(crate) fn setup_gutter_text_view(
 
 /// Keeps each gutter `TextView` in sync with its editor.
 ///
-/// Runs in PostUpdate before `LayoutProduceSet`.
+/// Runs in PostUpdate before `TextLayoutSystems`.
 pub(crate) fn sync_gutter_text_view(
+    mut commands: Commands,
     editor_query: SyncGutterEditorQuery,
     mut gutter_query: SyncGutterTextQuery,
 ) {
@@ -173,17 +174,17 @@ pub(crate) fn sync_gutter_text_view(
     ) in editor_query.iter()
     {
         let Some((
+            gutter_entity,
             _,
             mut g_buffer,
             mut g_scroll,
-            mut g_hidden,
-            mut g_styles,
+            g_styles,
             mut g_node,
             mut g_vis,
             mut g_color,
         )) = gutter_query
             .iter_mut()
-            .find(|(g, ..)| g.editor == editor_entity)
+            .find(|(_, g, ..)| g.editor == editor_entity)
         else {
             continue;
         };
@@ -243,16 +244,17 @@ pub(crate) fn sync_gutter_text_view(
             .selections
             .primary()
             .head_offset()
+            .0
             .min(buffer.len_chars());
         let cursor_line_idx = buffer.char_to_line(cursor_line);
 
         let mode = ui.line_numbers;
         let mouseover_chevrons = matches!(folding.show_controls, ShowFoldingControls::Mouseover);
         let always_chevrons = matches!(folding.show_controls, ShowFoldingControls::Always);
-        let old_count = if g_buffer.0.is_empty() {
+        let old_count = if g_buffer.is_empty() {
             0
         } else {
-            bevy_instanced_text::TextContent::line_count(&g_buffer.0)
+            bevy_instanced_text::TextContent::line_count(&**g_buffer)
         };
         let count_stale = old_count != line_count;
         let needs_full_rebuild = count_stale
@@ -288,11 +290,11 @@ pub(crate) fn sync_gutter_text_view(
                 };
                 text.push_str(&label);
             }
-            g_buffer.0 = text;
+            **g_buffer = text;
         }
 
         if fold_state.is_changed() || count_stale {
-            let mut hidden: HashSet<usize> = HashSet::new();
+            let mut hidden = bevy::platform::collections::HashSet::new();
             for region in &fold_state.regions {
                 if !region.is_folded {
                     continue;
@@ -300,22 +302,25 @@ pub(crate) fn sync_gutter_text_view(
                 let start = region.start_line.saturating_add(1);
                 let end = region.end_line.min(line_count.saturating_sub(1));
                 for line in start..=end {
-                    hidden.insert(line);
+                    hidden.insert(BufferLine(line as u32));
                 }
             }
-            *g_hidden = HiddenLines::new(hidden);
+            commands
+                .entity(gutter_entity)
+                .insert(HiddenLines::new(hidden));
         }
 
         let cursor_lines: HashSet<usize> = sel
             .selections
             .iter()
             .map(|s| {
-                let pos = s.head_offset().min(buffer.len_chars());
+                let pos = s.head_offset().0.min(buffer.len_chars());
                 buffer.char_to_line(pos)
             })
             .collect();
 
-        let current_active: HashSet<usize> = g_styles.by_line.keys().map(|&k| k as usize).collect();
+        let current_active: HashSet<usize> =
+            g_styles.by_line.keys().map(|k| k.as_usize()).collect();
 
         if cursor_lines != current_active
             || count_stale
@@ -323,22 +328,20 @@ pub(crate) fn sync_gutter_text_view(
             || (mouseover_chevrons && (hovered.is_changed() || fold_state.is_changed()))
         {
             let active_color = theme.line_numbers_active;
-            let mut by_line: HashMap<u32, Vec<FormattedSpan>> = HashMap::new();
+            let mut by_line: bevy::platform::collections::HashMap<BufferLine, Vec<FormattedSpan>> =
+                Default::default();
             for &line in &cursor_lines {
                 if line < line_count {
                     let payload = (line + 1).to_string();
-                    let byte_len = payload.len();
                     by_line.insert(
-                        line as u32,
-                        vec![FormattedSpan {
-                            text: payload,
-                            format: TextFormat::fg(0..byte_len, active_color),
-                            is_virtual: false,
-                        }],
+                        BufferLine(line as u32),
+                        vec![FormattedSpan::new(payload, TextStyle::fg(active_color))],
                     );
                 }
             }
-            *g_styles = LineStyles::new(by_line);
+            commands
+                .entity(gutter_entity)
+                .insert(LineStyles::new(by_line));
         }
     }
 }

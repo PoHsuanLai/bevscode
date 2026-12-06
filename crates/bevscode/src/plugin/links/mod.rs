@@ -18,7 +18,7 @@ pub use input::{on_ctrl_click_open_url, on_pointer_move_for_link_hover};
 pub(crate) use overlay::update_link_overlays;
 
 use bevy::prelude::*;
-use bevy_instanced_text::RectOverlay;
+use bevy_instanced_text::RowRect;
 
 /// One detected URL inside the buffer.
 #[derive(Clone, Debug, Reflect)]
@@ -44,7 +44,7 @@ pub struct LinkRanges(pub Vec<LinkRange>);
 /// merged into `TextOverlays` by `merge_overlay_components`.
 #[derive(Component, Default, Clone, Reflect)]
 #[reflect(Component, Default)]
-pub struct LinkRects(pub Vec<RectOverlay>);
+pub struct LinkRects(pub Vec<RowRect>);
 
 /// Index of the link in [`LinkRanges`] currently under the pointer, or
 /// `None` when no link is hovered. Drives the dotted/solid underline swap

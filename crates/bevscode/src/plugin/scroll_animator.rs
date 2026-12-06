@@ -11,7 +11,7 @@
 //! `ScrollPosition` directly and the animator stops on the next frame
 //! (it always re-anchors against the current `ScrollPosition`).
 
-use bevy::math::curve::{Curve, EaseFunction, EasingCurve};
+use bevy::curve::{Curve, EaseFunction, EasingCurve};
 use bevy::prelude::*;
 use bevy::ui::ScrollPosition;
 

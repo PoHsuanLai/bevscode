@@ -9,10 +9,10 @@ use ropey::Rope;
 pub fn move_cursor(cursor: &mut CursorState, rope: &Rope, delta: isize) {
     if delta < 0 {
         let amount = (-delta) as usize;
-        cursor.cursor_pos = cursor.cursor_pos.saturating_sub(amount);
+        cursor.position.0 = cursor.position.0.saturating_sub(amount);
     } else {
         let amount = delta as usize;
-        cursor.cursor_pos = (cursor.cursor_pos + amount).min(rope.len_chars());
+        cursor.position.0 = (cursor.position.0 + amount).min(rope.len_chars());
     }
 }
 
@@ -84,9 +84,9 @@ pub fn add_cursor_at_next_occurrence(
     let primary = sel.selections.primary();
     let search_text = if primary.has_selection() {
         let (start, end) = primary.range();
-        buffer.slice(start..end).to_string()
+        buffer.slice(start.0..end.0).to_string()
     } else if let Some((start, end)) =
-        word_at_position(buffer.rope(), primary.head_offset(), separators)
+        word_at_position(buffer.rope(), primary.head_offset().0, separators)
     {
         // First Cmd+D on a bare cursor: select the word under the cursor.
         // Match the legacy behavior of placing the head at `end` (so the
@@ -102,16 +102,16 @@ pub fn add_cursor_at_next_occurrence(
         return false;
     }
 
-    let search_from = sel.selections.iter().map(|s| s.end()).max().unwrap_or(0);
+    let search_from = sel.selections.iter().map(|s| s.end().0).max().unwrap_or(0);
 
     if let Some((start, end)) = find_next_occurrence(buffer.rope(), &search_text, search_from) {
         let already_covered = sel.selections.iter().any(|s| {
             let (cs, ce) = s.range();
-            start >= cs && end <= ce
+            start >= cs.0 && end <= ce.0
         });
 
         if !already_covered {
-            sel.add_cursor_with_range(&**buffer, end, start);
+            sel.add_selection_with_range(&**buffer, end, start);
             sel.refresh_primary_cursor(cursor);
             return true;
         }

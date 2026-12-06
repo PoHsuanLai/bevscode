@@ -86,7 +86,7 @@ pub fn on_lsp_definition(
         .unwrap_or(PositionEncoding::Utf16);
 
     if is_same_file {
-        cursor_state.cursor_pos =
+        cursor_state.position.0 =
             lsp_position_to_rope_char(buffer.rope(), location.range.start, encoding).get();
     } else {
         navigate_events.write(NavigateToFile {

@@ -288,9 +288,9 @@ fn insert_typed_char(
 
     if !sel.selections.primary().has_selection() {
         if let Some(delete_count) =
-            should_dedent_close_brace(c, buffer.rope(), cursor.cursor_pos, auto_edit, indentation)
+            should_dedent_close_brace(c, buffer.rope(), cursor.position.0, auto_edit, indentation)
         {
-            let pos = cursor.cursor_pos;
+            let pos = cursor.position.0;
             let outcome = hist.replace_range(
                 buffer,
                 pos - delete_count,
@@ -299,7 +299,7 @@ fn insert_typed_char(
                 EditKind::Other,
                 true,
             );
-            cursor.cursor_pos = outcome.new_cursor_pos;
+            cursor.position.0 = outcome.new_cursor_pos;
             sel.apply_primary_cursor(cursor);
             return;
         }
@@ -310,7 +310,7 @@ fn insert_typed_char(
         let allow_overtype = match overtype_mode {
             crate::settings::AutoClosingAuto::Always => true,
             crate::settings::AutoClosingAuto::Auto => {
-                bevy_instanced_text_editor::is_auto_pair_neighbor(buffer.rope(), cursor.cursor_pos)
+                bevy_instanced_text_editor::is_auto_pair_neighbor(buffer.rope(), cursor.position.0)
             }
             crate::settings::AutoClosingAuto::Never => false,
         };
@@ -346,8 +346,8 @@ fn insert_typed_char(
         });
         if let Some(close_char) = closing {
             let (start, end) = sel.selections.primary().range();
-            let start = start.min(buffer.len_chars());
-            let end = end.min(buffer.len_chars());
+            let start = start.0.min(buffer.len_chars());
+            let end = end.0.min(buffer.len_chars());
             buffer.insert_char(end, close_char);
             buffer.insert_char(start, c);
             return;
@@ -356,15 +356,15 @@ fn insert_typed_char(
 
     bevy_instanced_text_editor::widget::text_input::insert_char(sel, hist, cursor, buffer, c);
 
-    if auto_close_allowed(brackets_mode, buffer.rope(), cursor.cursor_pos) {
+    if auto_close_allowed(brackets_mode, buffer.rope(), cursor.position.0) {
         if let Some(closing) = get_closing_bracket(c, &auto_edit.pairs) {
             insert_closing_char(cursor, buffer, closing);
         }
     }
-    if auto_close_allowed(quotes_mode, buffer.rope(), cursor.cursor_pos) {
+    if auto_close_allowed(quotes_mode, buffer.rope(), cursor.position.0) {
         if let Some(closing) = get_closing_quote(c) {
             let should_close = if c == '\'' {
-                let cur_pos = cursor.cursor_pos;
+                let cur_pos = cursor.position.0;
                 if cur_pos >= 2 {
                     !buffer.char(cur_pos - 2).is_alphanumeric()
                 } else {
@@ -396,7 +396,7 @@ fn insert_typed_char(
         let entity = *entity;
 
         if lsp.completion.enabled {
-            let cursor_pos = cursor.cursor_pos;
+            let cursor_pos = cursor.position.0;
 
             let context = match syntax_tree.and_then(|st| st.tree.as_ref()) {
                 Some(tree) => {
@@ -464,8 +464,8 @@ fn insert_typed_char(
                 if completion_state.visible {
                     update_completion_filter(cursor, buffer.rope(), completion_state);
                 } else {
-                    let word_start = find_word_start(buffer.rope(), cursor.cursor_pos);
-                    let word_len = cursor.cursor_pos - word_start;
+                    let word_start = find_word_start(buffer.rope(), cursor.position.0);
+                    let word_len = cursor.position.0 - word_start;
                     if word_len >= lsp.completion.min_word_length {
                         completion_state.start_char_index = word_start;
                         request_completion(

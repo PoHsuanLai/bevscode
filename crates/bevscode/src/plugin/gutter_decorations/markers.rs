@@ -1,5 +1,5 @@
 //! Glyph-margin SVG icons. Host-facing surface is [`GlyphMarkers`];
-//! `sync_gutter_icons` mirrors that Vec into a pool of child `UiSvg`
+//! `sync_gutter_icons` mirrors that Vec into a pool of child `ImageNode`
 //! Nodes anchored in the glyph-margin column.
 //!
 //! Deleted-line indicators come in via `GutterDecorations` instead
@@ -7,7 +7,6 @@
 //! to bar). They render here as `diff_removed` icons.
 
 use bevy::prelude::*;
-use bevy_resvg::prelude::*;
 
 use crate::settings::EditorUi;
 use crate::types::{CodeEditor, GutterContainer};
@@ -79,8 +78,7 @@ pub(crate) fn sync_gutter_icons(
         Entity,
         &GutterIcon,
         &mut Node,
-        &mut SvgColor,
-        &mut UiSvg,
+        &mut ImageNode,
         &mut Visibility,
     )>,
     containers: Query<(Entity, &GutterContainer)>,
@@ -100,7 +98,7 @@ pub(crate) fn sync_gutter_icons(
             continue;
         }
 
-        let mut desired: Vec<(usize, Handle<SvgFile>, Color)> = Vec::new();
+        let mut desired: Vec<(usize, Handle<Image>, Color)> = Vec::new();
         for m in &markers.0 {
             desired.push((m.line, atlas.handle_for(m.kind), m.color));
         }
@@ -116,9 +114,7 @@ pub(crate) fn sync_gutter_icons(
         // frames. Hidden lines (collapsed inside a fold) get their slot
         // hidden in place rather than skipped-and-compacted, so the
         // remaining slots retain their original `(line, kind)` and
-        // their `UiSvg` handle never has to change. That sidesteps
-        // `bevy_resvg`'s "only attach ImageNode on Added" quirk
-        // entirely.
+        // their image handle never has to change.
         for (idx, (line, handle, color)) in desired.iter().enumerate() {
             let geom = RowGeometry::compute(*line, gl.font, gl.line_height, gl.padding, gl.layout);
             let line = *line;
@@ -139,12 +135,10 @@ pub(crate) fn sync_gutter_icons(
                     (geom.top_px + (geom.line_height_px - icon_size) * 0.5 - optical_lift).round();
 
                 if let Some(&entity) = pool.get(idx) {
-                    if let Ok((_, _gi, mut node, mut svg_color, _ui_svg, mut vis)) =
-                        existing.get_mut(entity)
-                    {
+                    if let Ok((_, _gi, mut node, mut image, mut vis)) = existing.get_mut(entity) {
                         diff_place(&mut node, icon_left, icon_top, icon_size, icon_size);
-                        if svg_color.0 != color {
-                            svg_color.0 = color;
+                        if image.color != color {
+                            image.color = color;
                         }
                         if *vis != Visibility::Inherited {
                             *vis = Visibility::Inherited;
@@ -161,8 +155,7 @@ pub(crate) fn sync_gutter_icons(
                                 editor: editor_entity,
                                 line,
                             },
-                            UiSvg(handle),
-                            SvgColor(color),
+                            ImageNode::new(handle).with_color(color),
                             Node {
                                 position_type: PositionType::Absolute,
                                 left: Val::Px(icon_left),
@@ -188,7 +181,7 @@ pub(crate) fn sync_gutter_icons(
                 // Buffer line is hidden by a fold (or layout hasn't
                 // produced it yet) — keep the entity but hide it in
                 // place so its slot identity is preserved.
-                if let Ok((_, _, _, _, _, mut vis)) = existing.get_mut(entity) {
+                if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
                     if *vis != Visibility::Hidden {
                         *vis = Visibility::Hidden;
                     }
@@ -199,7 +192,7 @@ pub(crate) fn sync_gutter_icons(
         // Any pool entries past `desired.len()` came from a previous
         // frame with more markers; hide them.
         for &entity in pool.iter().skip(desired.len()) {
-            if let Ok((_, _, _, _, _, mut vis)) = existing.get_mut(entity) {
+            if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }

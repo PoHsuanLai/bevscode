@@ -61,7 +61,7 @@ pub use ui::*;
 pub use views::*;
 pub use wrapping::*;
 
-pub use bevy_instanced_text_editor::KeyRepeatSettings;
+pub use crate::input::key_repeat::KeyRepeatSettings;
 
 #[cfg(feature = "lsp")]
 pub use lsp::*;

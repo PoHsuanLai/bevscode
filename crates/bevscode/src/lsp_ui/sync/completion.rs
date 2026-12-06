@@ -1,3 +1,4 @@
+use crate::text_view::CellPx;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::MonoCellWidth;
@@ -73,8 +74,8 @@ pub fn sync_completion_popup(
         return;
     }
 
-    let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
-    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.cursor_pos));
+    let line_height = crate::text_view::line_height_px(*lh, font.font_size);
+    let (line, character) = buffer_position(&buffer, CharOffset(cursor_state.position.0));
 
     let max_char_count = filtered_items
         .iter()
@@ -87,7 +88,7 @@ pub fn sync_completion_popup(
         .max()
         .unwrap_or(20);
 
-    let calculated_width = (max_char_count as f32 * mono.px) + 20.0;
+    let calculated_width = (max_char_count as f32 * mono.px()) + 20.0;
     let box_width = calculated_width.clamp(200.0, 600.0);
 
     let max_visible = lsp.completion.max_items;

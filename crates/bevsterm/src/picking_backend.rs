@@ -1,6 +1,8 @@
-//! `On<Pointer<Press>>` observer on the terminal root: hit-test the click
+//! `On<PointerPress>` observer on the terminal root: hit-test the click
 //! against `TerminalBlockState` and emit `TerminalBlockSelected`.
 
+use bevy::picking::events::PointerPress;
+use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy_instanced_text::DisplayLayout;
@@ -9,7 +11,7 @@ use crate::messages::TerminalBlockSelected;
 use crate::text::TerminalBlockState;
 
 pub fn on_terminal_block_press(
-    trigger: On<Pointer<Press>>,
+    trigger: On<PointerPress>,
     q: Query<(
         &TerminalBlockState,
         &DisplayLayout,
@@ -42,7 +44,7 @@ pub fn on_terminal_block_press(
         return;
     };
 
-    let buffer_row = line.buffer_row as i64;
+    let buffer_row = i64::from(line.buffer_row.0);
     let Some(block) = state
         .blocks
         .iter()

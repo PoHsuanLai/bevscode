@@ -11,7 +11,7 @@
 //! `bevy_instanced_text_editor::TextViewDragState` is the unified drag-tracking
 //! Component.
 //!
-//! LSP hover is similarly an observer on `Pointer<Move>`: when the cursor
+//! LSP hover is similarly an observer on `PointerMove`: when the cursor
 //! lingers on a position long enough, a hover request is sent. Mouse-leave
 //! resets the timer.
 //!
@@ -22,8 +22,8 @@
 use crate::settings::GutterConfig;
 use crate::text_view::InstancedText;
 use crate::types::*;
-use bevy::picking::events::Move;
-use bevy::picking::events::{Pointer, Press};
+use bevy::picking::events::PointerMove;
+use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
@@ -171,25 +171,24 @@ fn screen_to_char_pos(screen_pos: Vec2, ctx: &HitTestCtx<'_>) -> usize {
     let line_start_char = ctx.rope.line_to_char(buffer_line);
 
     if let Some(layout) = ctx.layout {
-        if let Some(byte_in_row) = layout.byte_at_x(display_row as u32, relative_x) {
-            let row = layout
-                .lines
-                .iter()
-                .find(|l| l.display_row == display_row as u32);
-            let row_buffer_line = row.map(|r| r.buffer_row as usize).unwrap_or(buffer_line);
-            let buffer_byte_offset = row.map(|r| r.buffer_byte_offset).unwrap_or(0);
+        let display_row = bevy_instanced_text::DisplayRow(display_row as u32);
+        if let Some(byte_in_row) = layout.byte_at_x(display_row, relative_x) {
+            let row = layout.find_line(display_row);
+            let row_buffer_line = row.map(|r| r.buffer_row.as_usize()).unwrap_or(buffer_line);
+            let buffer_byte_offset = row.map(|r| r.buffer_byte_offset.0).unwrap_or(0);
             let line_start_byte = ctx.rope.line_to_byte(row_buffer_line);
             let line_end_byte = if row_buffer_line + 1 < line_count {
                 ctx.rope.line_to_byte(row_buffer_line + 1)
             } else {
                 ctx.rope.len_bytes()
             };
-            let abs_byte = (line_start_byte + buffer_byte_offset + byte_in_row).min(line_end_byte);
+            let abs_byte =
+                (line_start_byte + buffer_byte_offset + byte_in_row.0).min(line_end_byte);
             return ctx.rope.byte_to_char(abs_byte);
         }
     }
 
-    let col = (relative_x / ctx.mono.px).max(0.0) as usize;
+    let col = (relative_x / ctx.mono.px()).max(0.0) as usize;
     let line_len = ctx.rope.line(buffer_line).len_chars().saturating_sub(1);
     let char_in_line = col.min(line_len);
     line_start_char + char_in_line
@@ -198,7 +197,7 @@ fn screen_to_char_pos(screen_pos: Vec2, ctx: &HitTestCtx<'_>) -> usize {
 /// Fold-gutter click observer: toggle fold regions when the click lands in
 /// the narrow strip just before the gutter separator.
 pub fn on_fold_gutter_press(
-    trigger: On<Pointer<Press>>,
+    trigger: On<PointerPress>,
     mut editor_query: Query<
         (
             &ComputedNode,
@@ -254,7 +253,7 @@ pub fn on_fold_gutter_press(
 /// Click-past-EOL observer: when `Folding::unfold_on_click_after_eol` is set,
 /// a click whose x lands past the end of a folded line unfolds the region.
 pub fn on_click_past_eol_unfold(
-    trigger: On<Pointer<Press>>,
+    trigger: On<PointerPress>,
     mut editor_query: ClickPastEolQuery,
     keyboard: Res<ButtonInput<KeyCode>>,
 ) {
@@ -283,7 +282,7 @@ pub fn on_click_past_eol_unfold(
         return;
     };
     let inv = computed.inverse_scale_factor();
-    let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
+    let line_height = crate::text_view::line_height_px(*lh, font.font_size);
     let text_area_top = computed.content_inset().min_inset.y * inv;
     let text_area_left = computed.content_inset().min_inset.x * inv;
     let relative_y = local_pos.y - text_area_top + scroll.y;
@@ -297,10 +296,15 @@ pub fn on_click_past_eol_unfold(
     }
     let line_chars = buffer.line(buffer_line).len_chars().saturating_sub(1);
     let last_x = layout
-        .and_then(|l| l.x_at_byte(display_row as u32, buffer.line(buffer_line).len_bytes()))
-        .unwrap_or(line_chars as f32 * mono.px);
+        .and_then(|l| {
+            l.x_at_byte(
+                bevy_instanced_text::DisplayRow(display_row as u32),
+                bevy_instanced_text::SourceByte(buffer.line(buffer_line).len_bytes()),
+            )
+        })
+        .unwrap_or(line_chars as f32 * mono.px());
     let relative_x = local_pos.x - text_area_left;
-    if relative_x > last_x + mono.px && fold_state.is_foldable_line(buffer_line) {
+    if relative_x > last_x + mono.px() && fold_state.is_foldable_line(buffer_line) {
         if let Some(region) = fold_state
             .regions
             .iter_mut()
@@ -317,7 +321,7 @@ pub fn on_click_past_eol_unfold(
 /// selection when Alt is held, so this observer owns the alt-click semantic
 /// exclusively — no fight with the plain-click path.
 pub fn on_alt_click(
-    trigger: On<Pointer<Press>>,
+    trigger: On<PointerPress>,
     mut editor_query: AltClickQuery,
     keyboard: Res<ButtonInput<KeyCode>>,
     #[cfg(feature = "lsp")] mut lsp_query: Query<
@@ -351,7 +355,7 @@ pub fn on_alt_click(
             rope: buffer.rope(),
             layout,
             mono,
-            line_height: bevy_instanced_text::resolve_line_height(*lh, font.font_size),
+            line_height: crate::text_view::line_height_px(*lh, font.font_size),
             text_area_left: computed.content_inset().min_inset.x * inv,
             text_area_top: computed.content_inset().min_inset.y * inv,
             fold_state,
@@ -359,7 +363,7 @@ pub fn on_alt_click(
         },
     );
 
-    sel.add_cursor_at(&**buffer, char_pos);
+    sel.add_selection_cursor_at(&**buffer, char_pos);
     sel.refresh_primary_cursor(&mut cursor);
 
     #[cfg(feature = "lsp")]
@@ -387,7 +391,7 @@ type CtrlClickLspQuery<'w, 's> = Query<
 /// character. Editor crate only; under `feature = "lsp"`.
 #[cfg(feature = "lsp")]
 pub fn on_ctrl_click_goto_definition(
-    trigger: On<Pointer<Press>>,
+    trigger: On<PointerPress>,
     editor_query: CtrlClickQuery,
     lsp_query: CtrlClickLspQuery,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -422,7 +426,7 @@ pub fn on_ctrl_click_goto_definition(
             rope: buffer.rope(),
             layout,
             mono,
-            line_height: bevy_instanced_text::resolve_line_height(*lh, font.font_size),
+            line_height: crate::text_view::line_height_px(*lh, font.font_size),
             text_area_left: computed.content_inset().min_inset.x * inv,
             text_area_top: computed.content_inset().min_inset.y * inv,
             fold_state,
@@ -465,7 +469,7 @@ pub fn on_ctrl_click_goto_definition(
 /// resets the timer; the system advances it.
 #[cfg(feature = "lsp")]
 pub fn on_pointer_move_for_hover(
-    trigger: On<Pointer<Move>>,
+    trigger: On<PointerMove>,
     editor_query: HoverMoveQuery,
     mut hover_query: Query<
         (
@@ -490,7 +494,7 @@ pub fn on_pointer_move_for_hover(
         return;
     };
 
-    // Pointer<Move> on a popup child auto-propagates up to the editor
+    // PointerMove on a popup child auto-propagates up to the editor
     // (popups are reparented under the editor for camera/render-layer
     // inheritance). If the pointer is currently inside the popup
     // chrome, the editor's hit-test would compute a nonsense char
@@ -508,7 +512,7 @@ pub fn on_pointer_move_for_hover(
     };
 
     // Re-entering the editor (or moving inside it) always cancels a
-    // pending dismiss. The popup's own `Pointer<Over>` observer cancels
+    // pending dismiss. The popup's own `PointerOver` observer cancels
     // it when the cursor reaches the popup chrome; this branch covers
     // the reverse — moving back into the text.
     if hover_lifecycle.dismiss_after.is_some() {
@@ -519,14 +523,14 @@ pub fn on_pointer_move_for_hover(
     // in screen space since the last trigger — saves the per-event work on
     // sub-pixel jitter and at-rest cursors. Threshold is one char width.
     if let Some(last) = hover_state.last_pointer_pos {
-        if (last - local_pos).length_squared() < (mono.px * mono.px) {
+        if (last - local_pos).length_squared() < (mono.px() * mono.px()) {
             return;
         }
     }
     hover_state.last_pointer_pos = Some(local_pos);
 
     let inv = computed.inverse_scale_factor();
-    let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
+    let line_height = crate::text_view::line_height_px(*lh, font.font_size);
     let char_pos = screen_to_char_pos(
         local_pos,
         &HitTestCtx {
@@ -572,14 +576,14 @@ pub fn on_pointer_move_for_hover(
 
 /// LSP hover-out observer: arms the dismiss-grace timer when the pointer
 /// leaves the editor entity. The popup is allowed to "catch" the pointer
-/// during the grace window via its own `Pointer<Over>` observer, which
+/// during the grace window via its own `PointerOver` observer, which
 /// flips `pointer_in_popup` and the grace tick skips dismissal.
 ///
 /// Previously this called `reset()` immediately, which made the popup
 /// disappear the moment the cursor stepped onto its own chrome.
 #[cfg(feature = "lsp")]
 pub fn on_pointer_out_for_hover(
-    trigger: On<bevy::picking::events::Pointer<bevy::picking::events::Out>>,
+    trigger: On<bevy::picking::events::PointerOut>,
     mut hover_query: Query<&mut crate::lsp_ui::state::HoverLifecycle, With<CodeEditor>>,
     hover_settings_query: Query<&crate::settings::LspConfig, With<CodeEditor>>,
 ) {
@@ -653,7 +657,7 @@ pub fn tick_lsp_hover_timer(
 /// `Folding::show_controls::Mouseover` and the OS cursor toggle in
 /// `sync_cursor_icon`.
 pub fn on_pointer_move_for_gutter_hover(
-    trigger: On<Pointer<Move>>,
+    trigger: On<PointerMove>,
     mut editor_query: Query<
         (
             &ComputedNode,

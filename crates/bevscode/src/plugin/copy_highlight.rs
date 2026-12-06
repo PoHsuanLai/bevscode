@@ -8,11 +8,15 @@
 //! already written plain text by the time this fires; this system either
 //! leaves that text alone (setting disabled / no provider / empty
 //! selection) or replaces it with `set_html(html, alt_text)`.
+//!
+//! Bevy's `Clipboard` holds text and images only, so the HTML goes to the OS
+//! clipboard through `arboard` (feature `clipboard`); without it, or on the
+//! web, copies stay plain text.
 
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::InstancedText;
-use bevy_instanced_text_editor::{ClipboardResource, CopyRequested, RopeBuffer, SelectionState};
+use bevy_instanced_text_editor::{CopyRequested, RopeBuffer, SelectionState};
 
 use crate::plugin::syntax_highlighting::EditorSyntaxState;
 use crate::settings::{EditorTheme, SelectionConfig, SyntaxColors};
@@ -36,7 +40,7 @@ type CopyHighlightQuery<'w, 's> = Query<
 pub(crate) fn handle_copy_with_highlighting(
     mut events: MessageReader<CopyRequested>,
     input_focus: Res<InputFocus>,
-    clipboard: Res<ClipboardResource>,
+    mut html_clipboard: HtmlClipboard,
     q: CopyHighlightQuery,
 ) {
     if events.read().next().is_none() {
@@ -56,8 +60,8 @@ pub(crate) fn handle_copy_with_highlighting(
     let Some((start, end)) = sel.primary_range() else {
         return;
     };
-    let start = start.min(buffer.len_chars());
-    let end = end.min(buffer.len_chars());
+    let start = start.0.min(buffer.len_chars());
+    let end = end.0.min(buffer.len_chars());
     if start == end {
         return;
     }
@@ -126,8 +130,37 @@ pub(crate) fn handle_copy_with_highlighting(
     }
     html.push_str("</pre>");
 
-    clipboard.set_html(&html, &plain);
+    write_html(&mut html_clipboard, &html, &plain);
 }
+
+#[cfg(all(feature = "clipboard", not(target_arch = "wasm32")))]
+type HtmlClipboard<'s> = Local<'s, Option<arboard::Clipboard>>;
+#[cfg(not(all(feature = "clipboard", not(target_arch = "wasm32"))))]
+type HtmlClipboard<'s> = Local<'s, ()>;
+
+/// Write `html` with a plain-text fallback to the OS clipboard. The
+/// `arboard` handle is kept alive between copies: on X11 a dropped handle
+/// can take the clipboard contents with it.
+#[cfg(all(feature = "clipboard", not(target_arch = "wasm32")))]
+fn write_html(clipboard: &mut HtmlClipboard, html: &str, plain: &str) {
+    if clipboard.is_none() {
+        match arboard::Clipboard::new() {
+            Ok(handle) => **clipboard = Some(handle),
+            Err(err) => {
+                warn!("HTML copy unavailable: {err}");
+                return;
+            }
+        }
+    }
+    if let Some(handle) = clipboard.as_mut() {
+        if let Err(err) = handle.set_html(html, Some(plain)) {
+            warn!("HTML copy failed, keeping plain text: {err}");
+        }
+    }
+}
+
+#[cfg(not(all(feature = "clipboard", not(target_arch = "wasm32"))))]
+fn write_html(_: &mut HtmlClipboard, _html: &str, _plain: &str) {}
 
 fn emit_line_html(
     segments: &[LineSegment],

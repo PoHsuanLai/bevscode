@@ -19,15 +19,13 @@ use crate::backend;
     bevy_instanced_text::LineStyles,
     bevy_instanced_text::HiddenLines,
     bevy_instanced_text::TextColor,
-    bevy_instanced_text::TextBackgroundColor,
-    bevy_instanced_text_interaction::SelectionState,
-    bevy_instanced_text_interaction::TextViewDragState,
-    bevy_instanced_text_interaction::TextCursorColor,
-    bevy_instanced_text_interaction::TextSelectionColor,
-    bevy_instanced_text_interaction::CursorSettings,
-    bevy_instanced_text_interaction::BlinkPhase,
-    bevy_instanced_text_interaction::InteractionSettings,
-    bevy_instanced_text_interaction::ScrollConfig,
+    TerminalDefaultBackground,
+    bevy::text::TextLayout = bevy::text::TextLayout::no_wrap(),
+    bevy_instanced_text::SelectableText,
+    bevy_instanced_text::TextCursorColor,
+    bevy_instanced_text::TextSelectionColor,
+    bevy_instanced_text::CursorSettings,
+    bevy_instanced_text::CursorBlink,
     TerminalGridSnapshot,
     TerminalShellInfo,
     TerminalInputMode,
@@ -127,6 +125,23 @@ pub enum BlockStatus {
     Pending,
     Running,
     Completed,
+}
+
+/// The color the terminal's *default* background resolves to: cells with an
+/// explicit default background, and the foreground of reverse-video cells
+/// with a default background.
+///
+/// Not painted. The terminal node's own `BackgroundColor` shows behind the
+/// text, as before; Bevy's `TextBackgroundColor` would paint behind every
+/// run, covering the selection highlight.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Deref, Reflect)]
+#[reflect(Component, Default, Debug, PartialEq)]
+pub struct TerminalDefaultBackground(pub Color);
+
+impl Default for TerminalDefaultBackground {
+    fn default() -> Self {
+        Self(Color::BLACK)
+    }
 }
 
 /// ANSI 16-color palette for terminal rendering.

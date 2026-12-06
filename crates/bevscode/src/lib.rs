@@ -160,6 +160,8 @@ pub mod lsp_ui_tempera;
 
 #[cfg(test)]
 mod scroll_flicker_tests;
+#[cfg(test)]
+mod test_support;
 
 pub mod prelude {
     //! Convenient re-exports for common editor usage.
@@ -190,11 +192,10 @@ pub mod prelude {
     pub use bevy_tree_sitter::TreeSitterGrammar;
 
     pub use bevy_instanced_text_editor::{
-        InstancedTextEditPlugin, InstancedTextInteractionPlugin, RopeBuffer, SetTextRequested,
-        TextEditor,
+        InstancedTextEditPlugin, RopeBuffer, SetTextRequested, TextEditor,
     };
 
-    pub use bevy_instanced_text::TextViewRenderSet;
+    pub use bevy_instanced_text::TextViewRenderSystems;
 
     pub use crate::input::EditorAction;
     pub use crate::types::{Selection, SelectionCollection};

@@ -4,9 +4,10 @@ use crate::input::word_boundary::is_word_char;
 use crate::settings::{
     CursorLine, CursorSettings, EditorBufferView, EditorLayoutView, EditorTheme, SelectionConfig,
 };
-use crate::text_view::{RectOverlay, RowVertical};
+use crate::text_view::{RowRect, RowVertical};
 use crate::types::*;
 use bevy::prelude::*;
+use bevy_instanced_text::{DisplayRow, RowSpanX, SourceByte};
 
 type PushCursorOverlaysQuery<'w, 's> = Query<
     'w,
@@ -16,7 +17,7 @@ type PushCursorOverlaysQuery<'w, 's> = Query<
         EditorBufferView,
         EditorLayoutView,
         &'static SelectionState,
-        &'static bevy_instanced_text_editor::BlinkPhase,
+        &'static bevy_instanced_text_editor::CursorBlink,
         &'static mut CaretRects,
         &'static EditorTheme,
         &'static CursorSettings,
@@ -103,47 +104,46 @@ impl Plugin for CursorPlugin {
     }
 }
 
+/// Restart the caret blink when the cursor moves, else advance it.
 pub(crate) fn track_cursor_movement(
     mut editor_query: Query<
         (
-            &mut CursorState,
-            &mut bevy_instanced_text_editor::BlinkPhase,
+            Entity,
+            &CursorState,
+            &mut bevy_instanced_text_editor::CursorBlink,
+            &CursorSettings,
         ),
         With<CodeEditor>,
     >,
     time: Res<Time>,
+    mut last_positions: Local<bevy::ecs::entity::EntityHashMap<usize>>,
 ) {
-    for (mut cursor, mut blink) in editor_query.iter_mut() {
-        let current_pos = cursor.cursor_pos;
-        if current_pos != cursor.last_cursor_pos_for_blink {
-            blink.last_change_secs = time.elapsed_secs_f64();
-            cursor.last_cursor_pos_for_blink = current_pos;
+    for (entity, cursor, mut blink, settings) in editor_query.iter_mut() {
+        let current_pos = cursor.position.0;
+        if last_positions.insert(entity, current_pos) != Some(current_pos) {
+            blink.reset_on_move(settings);
+        } else {
+            blink.tick(time.delta(), settings);
         }
     }
+    last_positions.retain(|entity, _| editor_query.contains(*entity));
 }
 
 pub(crate) fn push_cursor_overlays(
     mut editor_query: PushCursorOverlaysQuery,
     input_focus: Res<bevy::input_focus::InputFocus>,
-    time: Res<Time>,
 ) {
     for (entity, buf, layout_view, sel, blink, mut carets, theme, cursor_settings) in
         editor_query.iter_mut()
     {
         let focused = input_focus.get() == Some(entity);
-        let visible = focused
-            && bevy_instanced_text_editor::cursor_blink_visible(
-                cursor_settings.blink_rate,
-                cursor_settings.blink_pause_secs,
-                time.elapsed_secs_f64(),
-                blink.last_change_secs,
-            );
+        let visible = focused && blink.is_visible();
 
-        let mut new_rects: Vec<RectOverlay> = Vec::new();
+        let mut new_rects: Vec<RowRect> = Vec::new();
         if visible {
-            let char_width = layout_view.mono.px;
+            let char_width = layout_view.mono.px();
             for selection in sel.selections.iter() {
-                let cursor_pos = selection.head_offset().min(buf.buffer.len_chars());
+                let cursor_pos = selection.head_offset().0.min(buf.buffer.len_chars());
                 let line_index = buf.buffer.char_to_line(cursor_pos);
                 let line_start = buf.buffer.line_to_char(line_index);
                 let col_index = cursor_pos - line_start;
@@ -152,9 +152,14 @@ pub(crate) fn push_cursor_overlays(
                 let byte_in_line = line.slice(..col_clamped).len_bytes();
                 let (display_row, byte_in_row) = layout_view
                     .layout
-                    .and_then(|l| l.buffer_to_display(line_index as u32, byte_in_line))
-                    .map(|(r, b)| (r as usize, b))
-                    .unwrap_or_else(|| (buf.fold.actual_to_display_line(line_index), byte_in_line));
+                    .and_then(|l| l.buffer_to_display(line_index as u32, SourceByte(byte_in_line)))
+                    .map(|(r, b)| (r.as_usize(), b))
+                    .unwrap_or_else(|| {
+                        (
+                            buf.fold.actual_to_display_line(line_index),
+                            SourceByte(byte_in_line),
+                        )
+                    });
                 let glyph_x = layout_view
                     .layout
                     .and_then(|l| l.x_at_byte(display_row as u32, byte_in_row));
@@ -206,7 +211,7 @@ pub(crate) fn update_cursor_line_highlight(
             crate::settings::RenderLineHighlight::All
         );
 
-        let char_width = layout_view.mono.px;
+        let char_width = layout_view.mono.px();
         let border_thickness = cursor_line.border_thickness;
         let border_color = cursor_line.border_color;
         let word_highlight_color = cursor_line.word_highlight_color;
@@ -216,9 +221,9 @@ pub(crate) fn update_cursor_line_highlight(
         let band_x_left = -text_area_left;
         let band_x_right = viewport_width - text_area_left;
 
-        let mut new_rects: Vec<RectOverlay> = Vec::new();
+        let mut new_rects: Vec<RowRect> = Vec::new();
         for selection in sel.selections.iter() {
-            let cursor_pos = selection.head_offset().min(buf.buffer.len_chars());
+            let cursor_pos = selection.head_offset().0.min(buf.buffer.len_chars());
             let line_index = buf.buffer.char_to_line(cursor_pos);
             if buf.fold.is_line_hidden(line_index) {
                 continue;
@@ -231,30 +236,28 @@ pub(crate) fn update_cursor_line_highlight(
             let cursor_byte = line_for_byte.slice(..col_clamped).len_bytes();
             let display_row = layout_view
                 .layout
-                .and_then(|l| l.buffer_to_display(line_index as u32, cursor_byte))
-                .map(|(r, _)| r as usize)
+                .and_then(|l| l.buffer_to_display(line_index as u32, SourceByte(cursor_byte)))
+                .map(|(r, _)| r.as_usize())
                 .unwrap_or_else(|| buf.fold.actual_to_display_line(line_index));
 
             let _ = show_band;
             if show_border {
-                new_rects.push(RectOverlay {
-                    display_row: display_row as u32,
-                    x_range: band_x_left..band_x_right,
+                new_rects.push(RowRect {
+                    display_row: DisplayRow::from(display_row as u32),
+                    horizontal: (band_x_left..band_x_right).into(),
                     vertical: RowVertical::TopBand {
                         thickness: border_thickness,
                     },
                     color: border_color,
-                    z: 0,
                     corners: bevy_instanced_text::CornerRadii::ZERO,
                 });
-                new_rects.push(RectOverlay {
-                    display_row: display_row as u32,
-                    x_range: band_x_left..band_x_right,
+                new_rects.push(RowRect {
+                    display_row: DisplayRow::from(display_row as u32),
+                    horizontal: (band_x_left..band_x_right).into(),
                     vertical: RowVertical::BottomBand {
                         thickness: border_thickness,
                     },
                     color: border_color,
-                    z: 0,
                     corners: bevy_instanced_text::CornerRadii::ZERO,
                 });
             }
@@ -302,12 +305,12 @@ pub(crate) fn update_cursor_line_highlight(
                 let we_byte = line_for_byte.slice(..we_clamped).len_bytes();
                 let (start_row, start_byte) = layout_view
                     .layout
-                    .and_then(|l| l.buffer_to_display(line_index as u32, ws_byte))
-                    .unwrap_or((display_row as u32, ws_byte));
+                    .and_then(|l| l.buffer_to_display(line_index as u32, SourceByte(ws_byte)))
+                    .unwrap_or((DisplayRow(display_row as u32), SourceByte(ws_byte)));
                 let (end_row, end_byte) = layout_view
                     .layout
-                    .and_then(|l| l.buffer_to_display(line_index as u32, we_byte))
-                    .unwrap_or((display_row as u32, we_byte));
+                    .and_then(|l| l.buffer_to_display(line_index as u32, SourceByte(we_byte)))
+                    .unwrap_or((DisplayRow(display_row as u32), SourceByte(we_byte)));
                 if start_row == end_row {
                     let xl = layout_view
                         .layout
@@ -320,12 +323,11 @@ pub(crate) fn update_cursor_line_highlight(
                         .layout
                         .and_then(|l| l.x_after_source_range(end_row, start_byte, end_byte))
                         .unwrap_or(word_end as f32 * char_width);
-                    new_rects.push(RectOverlay {
+                    new_rects.push(RowRect {
                         display_row: start_row,
-                        x_range: xl..xr,
-                        vertical: RowVertical::Full,
+                        horizontal: (xl..xr).into(),
+                        vertical: RowVertical::GlyphBand,
                         color: word_highlight_color,
-                        z: 0,
                         corners: bevy_instanced_text::CornerRadii::ZERO,
                     });
                 } else {
@@ -333,12 +335,11 @@ pub(crate) fn update_cursor_line_highlight(
                         .layout
                         .and_then(|l| l.x_at_byte(start_row, start_byte))
                         .unwrap_or(word_start as f32 * char_width);
-                    new_rects.push(RectOverlay {
+                    new_rects.push(RowRect {
                         display_row: start_row,
-                        x_range: xl..f32::MAX,
-                        vertical: RowVertical::Full,
+                        horizontal: RowSpanX::to_line_end(xl),
+                        vertical: RowVertical::GlyphBand,
                         color: word_highlight_color,
-                        z: 0,
                         corners: bevy_instanced_text::CornerRadii::ZERO,
                     });
                 }

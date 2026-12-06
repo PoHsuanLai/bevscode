@@ -30,9 +30,7 @@ pub fn cells_from_viewport(
 #[query_data(mutable)]
 pub(crate) struct TerminalSizeRow {
     computed: &'static ComputedNode,
-    font: &'static TextFont,
-    line_height: &'static bevy::text::LineHeight,
-    mono: &'static MonoCellWidth,
+    cell: crate::metrics::CellMetrics,
     session: &'static mut TerminalSession,
 }
 
@@ -41,7 +39,9 @@ type TerminalSizeChanged = Or<(Changed<ComputedNode>, Changed<MonoCellWidth>)>;
 pub(crate) fn sync_terminal_size(
     mut q: Query<TerminalSizeRow, TerminalSizeChanged>,
     windows: Query<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
+    rem_size: Option<Res<bevy::text::RemSize>>,
 ) {
+    let rem = crate::metrics::rem(&rem_size);
     let scale = windows
         .single()
         .map(|w| w.scale_factor() as u32)
@@ -49,10 +49,9 @@ pub(crate) fn sync_terminal_size(
         .max(1);
 
     for mut row in q.iter_mut() {
-        let (computed, font, lh, mono) = (row.computed, row.font, row.line_height, row.mono);
+        let computed = row.computed;
+        let (char_width, line_height) = row.cell.resolve(rem);
         let session = &mut row.session;
-        let line_height = bevy_instanced_text::resolve_line_height(*lh, font.font_size);
-        let char_width = mono.px;
         let Some((raw_cols, raw_rows)) = cells_from_viewport(computed, char_width, line_height)
         else {
             continue;
