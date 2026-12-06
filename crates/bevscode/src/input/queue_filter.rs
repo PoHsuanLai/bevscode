@@ -1,19 +1,26 @@
 //! bevscode's say over the commands queued on the focused editor before the
 //! editor applies them.
 //!
-//! Keys the editor maps itself (arrows, Enter, Backspace, typing, copy and
-//! paste) are queued straight onto its `TextEditQueue` by
-//! `bevy_instanced_text`'s keyboard observer, without passing through
-//! [`execute_editor_action`](super::execute_editor_action). Popups that own
-//! some of those keys take them back here.
+//! The editor's keys (typing, motion, copy/paste, undo/redo, Tab, paging,
+//! Escape) are queued straight onto its `TextEditQueue` / `CodeEditQueue` by
+//! `bevy_instanced_text`'s and `bevy_instanced_text_editor`'s keyboard
+//! observers. Popups and the go-to-line state that own some of those keys
+//! take them back here.
 
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::TextEdit;
-use bevy_instanced_text_editor::TextEditQueue;
+#[cfg(feature = "lsp")]
+use bevy_instanced_text_editor::CodeEdit;
+use bevy_instanced_text_editor::{CodeEditQueue, TextEditQueue};
 
-use crate::input::action_events::CopyRequested;
-use crate::types::CodeEditor;
+use crate::types::{CodeEditor, GotoLineState};
+
+/// A queued `Copy` on an editor, so bevscode can put the syntax-highlighted
+/// copy on the clipboard after the editor's plain one.
+#[derive(Message, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Clone, Debug, Default)]
+pub struct CopyRequested;
 
 /// Runs in `PostUpdate`, before the editor applies its queue
 /// ([`EditorSystems::Apply`](bevy_instanced_text_editor::EditorSystems)).
@@ -35,22 +42,36 @@ type FilterLspQuery<'w, 's> = Query<
         Option<&'static crate::lsp_ui::state::LspRenamePopup>,
         &'static crate::settings::LspConfig,
         Option<&'static crate::settings::Suggest>,
-        &'static mut bevy_instanced_text_editor::CodeEditQueue,
     ),
     With<CodeEditor>,
 >;
 
-/// Filter the focused editor's queued `TextEdit`s:
+type FilterQueues<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut TextEditQueue,
+        &'static mut CodeEditQueue,
+        &'static mut GotoLineState,
+        &'static mut crate::settings::Misc,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Filter the focused editor's queued commands:
 /// - a visible rename popup owns the keyboard: drop everything, including
 ///   the key that closed it;
-/// - a visible completion popup takes Up, Down and Enter;
-/// - Ctrl+Alt+Up/Down add cursors, so their plain caret motion is dropped;
+/// - a visible completion popup takes Up, Down, Enter, Tab and Escape;
+/// - an open go-to-line closes on Escape, which then does nothing else;
+/// - Escape leaves tab focus mode;
+/// - Ctrl+Alt+Up/Down add cursors in the usual keymaps, so their plain caret
+///   motion is dropped;
 /// - a queued `Copy` also requests the syntax-highlighted copy;
 /// - a queued `Backspace` arms the completion refilter.
 pub fn filter_focused_queue(
     input_focus: Res<InputFocus>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut queues: Query<&mut TextEditQueue, With<CodeEditor>>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut queues: FilterQueues,
     mut copy: MessageWriter<CopyRequested>,
     #[cfg(feature = "lsp")] mut lsp: FilterLspQuery,
     #[cfg(feature = "lsp")] mut rename_keys: ResMut<crate::input::keyboard::RenameOwnedKeys>,
@@ -60,20 +81,22 @@ pub fn filter_focused_queue(
 ) {
     #[cfg(feature = "lsp")]
     for entity in rename_keys.0.drain(..) {
-        if let Ok(mut queue) = queues.get_mut(entity) {
-            queue.clear();
+        if let Ok((mut text, mut code, _, _)) = queues.get_mut(entity) {
+            text.clear();
+            code.retain(|_| false);
         }
     }
     let Some(focused) = input_focus.get() else {
         return;
     };
-    let Ok(mut queue) = queues.get_mut(focused) else {
+    let Ok((mut queue, code_queue, mut goto_line, mut misc)) = queues.get_mut(focused) else {
         return;
     };
-    if queue.is_empty() {
+    #[cfg(feature = "lsp")]
+    let mut code_queue = code_queue;
+    if queue.is_empty() && code_queue.is_empty() {
         return;
     }
-    let queued = queue.pending().to_vec();
 
     #[cfg(feature = "lsp")]
     let mut lsp = lsp.get_mut(focused).ok();
@@ -84,35 +107,54 @@ pub fn filter_focused_queue(
         .is_some_and(|rename| rename.is_visible())
     {
         queue.clear();
+        code_queue.retain(|_| false);
         return;
     }
 
-    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    // Offers `key` to a visible completion popup; `true` if it took it.
+    #[cfg(feature = "lsp")]
+    let mut popup_takes = |key: crate::lsp_ui::interceptors::PopupKey,
+                           code_queue: &mut CodeEditQueue| {
+        let Some((Some(completion), Some(lifecycle), _, lsp_settings, suggest)) = lsp.as_mut()
+        else {
+            return false;
+        };
+        let config =
+            crate::lsp_ui::interceptors::CompletionPopupConfig::new(lsp_settings, *suggest);
+        crate::lsp_ui::interceptors::completion_popup_intercept(
+            key, completion, lifecycle, &config, code_queue,
+        )
+    };
+
+    let held = |codes: [KeyCode; 2]| keys.as_ref().is_some_and(|k| k.any_pressed(codes));
+    let ctrl = held([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let alt = held([KeyCode::AltLeft, KeyCode::AltRight]);
+    let queued = queue.pending().to_vec();
     let mut kept = Vec::with_capacity(queued.len());
     for edit in queued {
         if ctrl && alt && matches!(edit, TextEdit::Up(_) | TextEdit::Down(_)) {
             continue;
         }
         #[cfg(feature = "lsp")]
-        if let Some((Some(completion), Some(lifecycle), _, lsp_settings, suggest, code_queue)) =
-            lsp.as_mut()
         {
-            let action = match &edit {
-                TextEdit::Up(false) => Some(super::EditorAction::MoveCursorUp),
-                TextEdit::Down(false) => Some(super::EditorAction::MoveCursorDown),
-                TextEdit::Insert(text) if text.as_str() == "\n" => {
-                    Some(super::EditorAction::InsertNewline)
-                }
+            use crate::lsp_ui::interceptors::PopupKey;
+            let key = match &edit {
+                TextEdit::Up(false) => Some(PopupKey::Up),
+                TextEdit::Down(false) => Some(PopupKey::Down),
+                TextEdit::Insert(text) if text.as_str() == "\n" => Some(PopupKey::Enter),
+                TextEdit::CollapseSelection => Some(PopupKey::Escape),
                 _ => None,
             };
-            let config =
-                crate::lsp_ui::interceptors::CompletionPopupConfig::new(lsp_settings, *suggest);
-            if action.is_some_and(|action| {
-                crate::lsp_ui::interceptors::completion_popup_intercept(
-                    action, completion, lifecycle, &config, code_queue,
-                )
-            }) {
+            if key.is_some_and(|key| popup_takes(key, &mut code_queue)) {
+                continue;
+            }
+        }
+        if matches!(edit, TextEdit::CollapseSelection) {
+            if misc.tab_focus_mode {
+                misc.tab_focus_mode = false;
+            }
+            if goto_line.active {
+                goto_line.clear();
                 continue;
             }
         }
@@ -128,5 +170,19 @@ pub fn filter_focused_queue(
     queue.clear();
     for edit in kept {
         queue.queue_edit(edit);
+    }
+
+    #[cfg(feature = "lsp")]
+    if code_queue.pending().contains(&CodeEdit::Tab) {
+        let queued = code_queue.pending().to_vec();
+        code_queue.retain(|_| false);
+        for edit in queued {
+            if edit == CodeEdit::Tab
+                && popup_takes(crate::lsp_ui::interceptors::PopupKey::Tab, &mut code_queue)
+            {
+                continue;
+            }
+            code_queue.push(edit);
+        }
     }
 }

@@ -16,9 +16,8 @@ use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 
 /// True when any modifier key is held — used by the char observer to skip
-/// shortcut keystrokes (Ctrl+C, Cmd+S, etc.) that should be handled by
-/// the action dispatcher via leafwing's `ActionState`, not inserted as
-/// raw characters.
+/// shortcut keystrokes (Ctrl+C, Cmd+S, etc.), which are the editor's own
+/// keys or the app's keymap, not typed characters.
 fn modifier_held(keyboard: &ButtonInput<KeyCode>) -> bool {
     keyboard.pressed(KeyCode::ControlLeft)
         || keyboard.pressed(KeyCode::ControlRight)
@@ -52,8 +51,10 @@ pub fn on_focused_keyboard(
     mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
     mut typed: ResMut<TypedChars>,
     mut rename_keys: ResMut<RenameOwnedKeys>,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
 ) {
+    let no_keys = ButtonInput::<KeyCode>::default();
+    let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
     let entity = trigger.event().focused_entity;
 
     let Ok(misc) = misc_query.get(entity) else {
@@ -141,9 +142,9 @@ pub fn on_focused_keyboard(
         }
     }
 
-    // Shortcut keystrokes (Ctrl+C, Cmd+S, …) belong to the action
-    // dispatcher; only plain typing feeds completion.
-    if modifier_held(&keyboard) {
+    // Shortcut keystrokes (Ctrl+C, Cmd+S, …) are not typing; only plain
+    // typing feeds completion.
+    if modifier_held(keyboard) {
         return;
     }
     // The editor itself inserts the text (upstream's keyboard observer

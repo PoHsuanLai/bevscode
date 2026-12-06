@@ -13,7 +13,7 @@
 //! clipboard through `arboard` (feature `clipboard`); without it, or on the
 //! web, copies stay plain text.
 
-use crate::input::action_events::CopyRequested;
+use crate::input::CopyRequested;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::InstancedText;

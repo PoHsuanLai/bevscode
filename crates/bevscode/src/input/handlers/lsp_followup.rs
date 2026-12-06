@@ -5,14 +5,13 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 
-/// Carries the action snapshot from `dispatch_action_events` to
-/// `lsp_followup`. Reset at the start of `lsp_followup` so it never leaks
-/// into the next frame.
+/// Set by `filter_focused_queue` when a `Backspace` is queued, for
+/// `lsp_followup` to refilter completion once it is applied. Reset at the
+/// start of `lsp_followup` so it never leaks into the next frame.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingActionFollowup {
     #[default]
     Idle,
-    Action,
     DeleteBackward,
 }
 

@@ -180,6 +180,53 @@ The editor is a UI node the host lays out. Nothing in bevscode queries the
 - `ScrollConfig::scroll_beyond_last_line` is no longer forced to `false` when an
   editor is spawned.
 
+### The app owns the keymap
+
+bevscode no longer has a keymap or depends on leafwing. The `leafwing`
+feature and `default = ["clipboard", "leafwing"]` are gone (default is
+`["clipboard"]`).
+
+- **The editor's own keys.** Like Bevy's text input, the editor maps only
+  what it can't work without. `bevy_instanced_text` maps typing, motion,
+  copy/paste and select-all. New in `bevy_instanced_text_editor`:
+  Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z and Ctrl+Y redo, Tab / Shift+Tab
+  indent/outdent, PageUp/PageDown (with Shift to select), and Escape, which
+  drops extra carets and keeps focus. `TabMovesFocus` on a `TextEditor`
+  leaves Tab to focus navigation; bevscode inserts it from
+  `Misc::tab_focus_mode`. Key repeat is the OS's.
+- **Commands are `EntityEvent`s on the editor** (`bevscode::input::commands`,
+  also in the prelude): `ToggleFold`, `Fold`, `Unfold`, `FoldAll`, `UnfoldAll`,
+  `AddCursorAtNextOccurrence`, `AddCursorAbove`, `AddCursorBelow`,
+  `ClearSecondaryCursors`, `ToggleGotoLine`, and with `lsp`
+  `RequestCompletion` and `RenameSymbol`. The app's keymap triggers them:
+  `commands.trigger(ToggleFold { entity })`. A command acts on the editor it
+  names. Before, every handler acted on whichever entity had focus (B11).
+  Text commands go on the editor's queues as before (`TextEditQueue`,
+  `CodeEditQueue`).
+- **Removed:**
+  - `EditorAction`, `default_input_map`, `EditorDispatchPlugin`,
+    `EditorInputManager`, `execute_editor_action`, `dispatch_action_events`,
+    `editing_command`, `QueuedCommand`, `DispatchParams`.
+  - `EditorAppExt`, `ActionDispatchSet`, `KeyRepeatSettings`,
+    `KeyRepeatState`, and the leafwing re-exports.
+  - The `*Requested` IDE messages (`GotoLineRequested`, `ToggleFoldRequested`,
+    …). Use the command events instead.
+  - `SaveRequested` and `OpenRequested`. Save and open are the app's: read the
+    editor's `InstancedText<RopeBuffer>` when your shortcut fires.
+  - `GotoDefinitionRequested`, which had no reader. Ctrl+click still goes to
+    the definition.
+- `input::action_events::CopyRequested` → `input::CopyRequested`.
+- `completion_popup_intercept` takes a `PopupKey` (`Up`, `Down`, `Enter`,
+  `Tab`, `Escape`) instead of an `EditorAction`. `goto_line_intercept` is
+  removed: Escape closing go-to-line happens in the queue filter.
+- The examples bind the old default keys with a plain Bevy observer
+  (`examples/support/editor_keymap.rs`, `editor_lsp_keymap.rs`).
+- `CodeEditor` no longer requires `TabIndex`. `bevy_instanced_text` gives
+  every selectable view one.
+- Gutter and link hover state reset when the pointer leaves the editor (B12).
+- Systems that read `ButtonInput<KeyCode>` treat a missing resource as no
+  keys held, instead of failing.
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`

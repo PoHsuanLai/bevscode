@@ -1,10 +1,11 @@
-//! Multi-cursor handlers — AddCursor{AtNextOccurrence,Above,Below},
+//! Multi-cursor command observers — AddCursor{AtNextOccurrence,Above,Below},
 //! ClearSecondaryCursors.
 
-use crate::input::action_events::*;
+use crate::input::commands::{
+    AddCursorAbove, AddCursorAtNextOccurrence, AddCursorBelow, ClearSecondaryCursors,
+};
 use crate::input::rope_search::add_cursor_at_next_occurrence;
 use crate::types::*;
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 
@@ -31,18 +32,11 @@ type EditorViewWithSelection<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-pub fn handle_add_cursor_at_next_occurrence(
-    mut events: MessageReader<AddCursorAtNextOccurrenceRequested>,
-    input_focus: Res<InputFocus>,
+pub fn on_add_cursor_at_next_occurrence(
+    trigger: On<AddCursorAtNextOccurrence>,
     mut q: EditorViewWithSelection,
 ) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok((mut sel, mut cursor, buffer, selection_cfg)) = q.get_mut(entity) else {
+    let Ok((mut sel, mut cursor, buffer, selection_cfg)) = q.get_mut(trigger.event().entity) else {
         return;
     };
     if selection_cfg.limit > 0 && sel.selections.iter().count() >= selection_cfg.limit as usize {
@@ -56,52 +50,22 @@ pub fn handle_add_cursor_at_next_occurrence(
     );
 }
 
-pub fn handle_add_cursor_above(
-    mut events: MessageReader<AddCursorAboveRequested>,
-    input_focus: Res<InputFocus>,
-    mut q: EditorView,
-) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok((mut sel, mut cursor, buffer)) = q.get_mut(entity) else {
+pub fn on_add_cursor_above(trigger: On<AddCursorAbove>, mut q: EditorView) {
+    let Ok((mut sel, mut cursor, buffer)) = q.get_mut(trigger.event().entity) else {
         return;
     };
     add_cursor_above(&mut sel, &mut cursor, buffer);
 }
 
-pub fn handle_add_cursor_below(
-    mut events: MessageReader<AddCursorBelowRequested>,
-    input_focus: Res<InputFocus>,
-    mut q: EditorView,
-) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok((mut sel, mut cursor, buffer)) = q.get_mut(entity) else {
+pub fn on_add_cursor_below(trigger: On<AddCursorBelow>, mut q: EditorView) {
+    let Ok((mut sel, mut cursor, buffer)) = q.get_mut(trigger.event().entity) else {
         return;
     };
     add_cursor_below(&mut sel, &mut cursor, buffer);
 }
 
-pub fn handle_clear_secondary_cursors(
-    mut events: MessageReader<ClearSecondaryCursorsRequested>,
-    input_focus: Res<InputFocus>,
-    mut q: EditorView,
-) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok((mut sel, mut cursor, _buffer)) = q.get_mut(entity) else {
+pub fn on_clear_secondary_cursors(trigger: On<ClearSecondaryCursors>, mut q: EditorView) {
+    let Ok((mut sel, mut cursor, _buffer)) = q.get_mut(trigger.event().entity) else {
         return;
     };
     if sel.has_multiple_selections() {

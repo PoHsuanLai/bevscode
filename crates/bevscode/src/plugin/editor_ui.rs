@@ -373,8 +373,10 @@ type PolicyChanged = (
     )>,
 );
 
-/// Map `AutoEdit` onto the editor's typing aids and `Misc::read_only` onto
-/// Bevy's `TextReadWriteMode`, which the editor's apply loop honours.
+/// Map `AutoEdit` onto the editor's typing aids, `Misc::read_only` onto
+/// Bevy's `TextReadWriteMode`, which the editor's apply loop honours, and
+/// `Misc::tab_focus_mode` onto `TabMovesFocus`, which leaves Tab to focus
+/// navigation.
 pub(crate) fn sync_editing_policy(
     mut commands: Commands,
     editors: Query<
@@ -397,6 +399,11 @@ pub(crate) fn sync_editing_policy(
             } else {
                 bevy::text::TextReadWriteMode::Editable
             });
+            if misc.tab_focus_mode {
+                e.insert(bevy_instanced_text_editor::TabMovesFocus);
+            } else {
+                e.remove::<bevy_instanced_text_editor::TabMovesFocus>();
+            }
         }
     }
 }
@@ -519,14 +526,16 @@ fn run_detect_indentation(
 /// otherwise `Misc::mouse_style`. The host's `CursorIconPlugin` (or Feathers)
 /// copies the hovered entity's `EntityCursor` to the window; the editor never
 /// touches a window.
-fn sync_entity_cursor(mut editors: CursorEditorQuery, keyboard: Res<ButtonInput<KeyCode>>) {
+fn sync_entity_cursor(mut editors: CursorEditorQuery, keyboard: Option<Res<ButtonInput<KeyCode>>>) {
     use bevy::window::SystemCursorIcon;
-    let ctrl_held = keyboard.any_pressed([
-        KeyCode::ControlLeft,
-        KeyCode::ControlRight,
-        KeyCode::SuperLeft,
-        KeyCode::SuperRight,
-    ]);
+    let ctrl_held = keyboard.is_some_and(|keyboard| {
+        keyboard.any_pressed([
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+            KeyCode::SuperLeft,
+            KeyCode::SuperRight,
+        ])
+    });
     for (mut cursor, misc, in_gutter, hovered_link) in editors.iter_mut() {
         let target = if in_gutter.0 {
             SystemCursorIcon::Default

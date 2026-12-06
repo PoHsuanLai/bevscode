@@ -8,34 +8,16 @@
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::ButtonState;
-use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
 use bevy_instanced_text_editor::{OnEdit, RopeBuffer};
 
 use crate::text_view::InstancedText;
-use crate::types::marker::CodeEditor;
 use crate::types::SelectionState;
 
 fn make_app() -> App {
-    let mut app = App::new();
-    app.add_plugins(MinimalPlugins);
-    app.add_plugins(bevy::input::InputPlugin);
-    app.add_plugins(bevy::asset::AssetPlugin::default());
-    crate::test_support::add_text_plugins(&mut app);
-    app.add_plugins((
-        bevy::input_focus::InputFocusPlugin,
-        bevy::input_focus::InputDispatchPlugin,
-    ));
-    app.add_message::<bevy::window::WindowEvent>();
-    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
-    app.add_plugins(crate::plugin::CodeEditorPlugin);
-    crate::test_support::add_editor_prerequisites(&mut app);
+    let mut app = crate::test_support::input_app();
     app.init_resource::<EditLog>();
     app.add_observer(log_edits);
-    // Focused input is only dispatched when a primary window exists.
-    app.world_mut()
-        .spawn((bevy::window::Window::default(), bevy::window::PrimaryWindow));
-    crate::test_support::finish(&mut app);
     app
 }
 
@@ -54,18 +36,7 @@ fn log_edits(trigger: On<OnEdit>, mut log: ResMut<EditLog>) {
 }
 
 fn spawn_focused_editor(app: &mut App, text: &str) -> Entity {
-    let entity = app
-        .world_mut()
-        .spawn((
-            CodeEditor,
-            InstancedText::<RopeBuffer>::new(RopeBuffer::new(text)),
-        ))
-        .id();
-    app.world_mut()
-        .resource_mut::<InputFocus>()
-        .set(entity, FocusCause::Navigated);
-    app.update();
-    entity
+    crate::test_support::spawn_focused_editor(app, text)
 }
 
 fn select(app: &mut App, entity: Entity, f: impl FnOnce(&mut SelectionState)) {

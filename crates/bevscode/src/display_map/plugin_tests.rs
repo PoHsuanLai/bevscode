@@ -1119,7 +1119,7 @@ fn backspace_before_folded_region_keeps_same_content_hidden() {
 ///
 /// Loads the entire `examples/editor_lsp.rs` source, awaits initial parse
 /// AND initial fold detection, then inserts `\n` at the **start of the
-/// blank row above `fn main`** (row 17). Asserts every layer (rope,
+/// blank row above `fn main`**. Asserts every layer (rope,
 /// LineStyles cache, DisplayLayout, HiddenLines) holds the displaced
 /// `fn main` row in the right place.
 #[test]
@@ -1137,13 +1137,14 @@ fn insert_newline_above_fn_main_full_pipeline() {
     )
     .expect("read editor_lsp.rs");
     let lines: Vec<&str> = source.lines().collect();
-    assert_eq!(lines.get(17).copied(), Some(""), "row 17 should be blank");
-    assert!(
-        lines
-            .get(18)
-            .map(|s| s.starts_with("fn main"))
-            .unwrap_or(false),
-        "row 18 should start with `fn main`",
+    let main_row = lines
+        .iter()
+        .position(|s| s.starts_with("fn main"))
+        .expect("editor_lsp.rs has `fn main`");
+    let blank_row = main_row - 1;
+    assert_eq!(
+        lines[blank_row], "",
+        "the row above `fn main` should be blank"
     );
 
     let mut app = make_test_app();
@@ -1163,22 +1164,22 @@ fn insert_newline_above_fn_main_full_pipeline() {
     let pre_fn_main_fold = pre_fold
         .regions
         .iter()
-        .find(|r| r.start_line == 18)
+        .find(|r| r.start_line == main_row)
         .cloned();
     assert!(
         pre_fn_main_fold.is_some(),
-        "expected a fold region starting at row 18 (`fn main`). \
+        "expected a fold region starting at row {main_row} (`fn main`). \
          Got regions: {:?}",
         pre_fold.regions,
     );
 
-    // EDIT: insert `\n` at start of row 17.
-    let row_17_byte = {
+    // EDIT: insert `\n` at the start of the blank row above `fn main`.
+    let blank_row_byte = {
         let buf = app
             .world()
             .get::<InstancedText<RopeBuffer>>(entity)
             .unwrap();
-        buf.rope().line_to_byte(17)
+        buf.rope().line_to_byte(blank_row)
     };
     let mut expected = app
         .world()
@@ -1186,11 +1187,11 @@ fn insert_newline_above_fn_main_full_pipeline() {
         .unwrap()
         .rope()
         .clone();
-    expected.insert(expected.byte_to_char(row_17_byte), "\n");
+    expected.insert(expected.byte_to_char(blank_row_byte), "\n");
     replace_bytes(
         &mut app,
         entity,
-        row_17_byte..row_17_byte,
+        blank_row_byte..blank_row_byte,
         "\n",
         &expected.to_string(),
     );
@@ -1216,11 +1217,12 @@ fn insert_newline_above_fn_main_full_pipeline() {
     };
     assert!(
         post_rope_lines
-            .get(19)
+            .get(main_row + 1)
             .map(|s| s.starts_with("fn main"))
             .unwrap_or(false),
-        "post-edit rope row 19 must start with `fn main`, got {:?}",
-        post_rope_lines.get(19),
+        "post-edit rope row {} must start with `fn main`, got {:?}",
+        main_row + 1,
+        post_rope_lines.get(main_row + 1),
     );
 
     // Assert: fold region shifted to start at row 19.
@@ -1228,39 +1230,44 @@ fn insert_newline_above_fn_main_full_pipeline() {
     let post_fn_main_fold = post_fold
         .regions
         .iter()
-        .find(|r| r.start_line == 19)
+        .find(|r| r.start_line == main_row + 1)
         .cloned();
     assert!(
         post_fn_main_fold.is_some(),
-        "fold region for `fn main` did not shift from start_line=18 to start_line=19. \
+        "fold region for `fn main` did not shift from start_line={main_row} to {}. \
          Post-edit regions: {:?}",
+        main_row + 1,
         post_fold.regions,
     );
 
     // Assert: HiddenLines doesn't hide row 19 (the fold is NOT folded).
     let hidden = app.world().get::<HiddenLines>(entity).unwrap();
     assert!(
-        hidden.is_visible(19),
-        "HiddenLines hides row 19 (`fn main`) after the edit. Hidden: {:?}",
+        hidden.is_visible((main_row + 1) as u32),
+        "HiddenLines hides row {} (`fn main`) after the edit. Hidden: {:?}",
+        main_row + 1,
         hidden.0.iter().copied().collect::<Vec<_>>(),
     );
 
-    // Assert: DisplayLayout has a line for buffer_row=19 with `fn main` text.
+    // Assert: DisplayLayout has a line for the shifted `fn main` row.
     let layout = app.world().get::<DisplayLayout>(entity).unwrap();
-    let row_19_line = layout.lines.iter().find(|l| l.buffer_row.0 == 19);
+    let fn_main_line = layout
+        .lines
+        .iter()
+        .find(|l| l.buffer_row.0 as usize == main_row + 1);
     let layout_dump: Vec<(u32, u32, String)> = layout
         .lines
         .iter()
         .map(|l| (l.display_row.0, l.buffer_row.0, l.text.clone()))
         .collect();
     assert!(
-        row_19_line.is_some(),
-        "DisplayLayout has no ShapedLine with buffer_row=19. Lines: {layout_dump:?}",
+        fn_main_line.is_some(),
+        "DisplayLayout has no ShapedLine for the `fn main` row. Lines: {layout_dump:?}",
     );
-    let layout_text_19 = &row_19_line.unwrap().text;
+    let fn_main_text = &fn_main_line.unwrap().text;
     assert!(
-        layout_text_19.starts_with("fn main"),
-        "DisplayLayout.lines[buffer_row=19].text = {layout_text_19:?}. Lines: {layout_dump:?}",
+        fn_main_text.starts_with("fn main"),
+        "DisplayLayout `fn main` row text = {fn_main_text:?}. Lines: {layout_dump:?}",
     );
 }
 

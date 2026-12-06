@@ -162,8 +162,10 @@ pub fn on_fold_gutter_press(
 pub fn on_click_past_eol_unfold(
     trigger: On<PointerPress>,
     mut editor_query: ClickPastEolQuery,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
 ) {
+    let no_keys = ButtonInput::<KeyCode>::default();
+    let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
     if trigger.event().button != PointerButton::Primary {
         return;
     }
@@ -229,7 +231,7 @@ pub fn on_click_past_eol_unfold(
 pub fn on_alt_click(
     trigger: On<PointerPress>,
     mut editor_query: AltClickQuery,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
     #[cfg(feature = "lsp")] mut lsp_query: Query<
         (
             &mut crate::lsp_ui::state::LspHoverPopup,
@@ -238,6 +240,8 @@ pub fn on_alt_click(
         With<CodeEditor>,
     >,
 ) {
+    let no_keys = ButtonInput::<KeyCode>::default();
+    let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
     if trigger.event().button != PointerButton::Primary {
         return;
     }
@@ -284,9 +288,11 @@ pub fn on_ctrl_click_goto_definition(
     trigger: On<PointerPress>,
     editor_query: CtrlClickQuery,
     lsp_query: CtrlClickLspQuery,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
+    let no_keys = ButtonInput::<KeyCode>::default();
+    let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
     if trigger.event().button != PointerButton::Primary {
         return;
     }
@@ -553,5 +559,86 @@ pub fn on_pointer_move_for_gutter_hover(
     let next = crate::plugin::gutter_decorations::buffer_line_at_y(layout, local_pos.y);
     if hovered.0 != next {
         hovered.0 = next;
+    }
+}
+
+type HoverResetQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut HoveredGutterLine,
+        &'static mut HoveredInGutter,
+        &'static mut crate::plugin::HoveredLink,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Clear the gutter and link hover state when the pointer leaves the editor
+/// (and every part of it), so chevrons, the link underline and the cursor
+/// don't stay as they were at the edge.
+pub fn on_pointer_leave_reset_hover(
+    trigger: On<bevy::picking::events::PointerLeave>,
+    mut editors: HoverResetQuery,
+) {
+    let Ok((mut line, mut in_gutter, mut link)) = editors.get_mut(trigger.event().entity) else {
+        return;
+    };
+    if line.0.is_some() {
+        line.0 = None;
+    }
+    if in_gutter.0 {
+        in_gutter.0 = false;
+    }
+    if link.0.is_some() {
+        link.0 = None;
+    }
+}
+
+#[cfg(test)]
+mod hover_reset_tests {
+    //! B12: hover state outlived the pointer leaving the editor.
+    use super::*;
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::{Pointer, PointerLeave};
+    use bevy::picking::pointer::{Location, PointerId};
+
+    #[test]
+    fn leaving_the_editor_clears_gutter_and_link_hover() {
+        let mut app = App::new();
+        app.add_observer(on_pointer_leave_reset_hover);
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                HoveredGutterLine(Some(3)),
+                HoveredInGutter(true),
+                crate::plugin::HoveredLink(Some(0)),
+            ))
+            .id();
+
+        app.world_mut().trigger(PointerLeave {
+            entity: editor,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 1,
+                        height: 1,
+                    },
+                    position: Vec2::ZERO,
+                },
+            ),
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            was_in_bounds: true,
+        });
+
+        let world = app.world();
+        assert_eq!(world.get::<HoveredGutterLine>(editor).unwrap().0, None);
+        assert!(!world.get::<HoveredInGutter>(editor).unwrap().0);
+        assert_eq!(
+            world.get::<crate::plugin::HoveredLink>(editor).unwrap().0,
+            None
+        );
     }
 }

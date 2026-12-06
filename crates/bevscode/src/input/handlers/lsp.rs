@@ -1,12 +1,11 @@
-//! LSP-related handlers -- RequestCompletion, RenameSymbol.
+//! LSP command observers -- RequestCompletion, RenameSymbol.
 //!
 //! Goto-definition is mouse-driven (`input::mouse::on_ctrl_click_goto_definition`);
 //! there is no keyboard handler.
 
-use crate::input::action_events::*;
 use crate::input::actions::request_completion;
+use crate::input::commands::{RenameSymbol, RequestCompletion};
 use crate::types::*;
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 use bevy_lsp::{CharOffset, LspDocument, LspDocumentOf, LspRequest, LspServerCapabilities};
@@ -37,9 +36,8 @@ type RenameLspQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-pub fn handle_request_completion(
-    mut events: MessageReader<RequestCompletionRequested>,
-    input_focus: Res<InputFocus>,
+pub fn on_request_completion(
+    trigger: On<RequestCompletion>,
     editor_query: Query<
         (&CursorState, &crate::text_view::InstancedText<RopeBuffer>),
         With<CodeEditor>,
@@ -47,12 +45,7 @@ pub fn handle_request_completion(
     mut lsp_query: CompletionLspQuery,
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
-    if events.read().next().is_none() {
-        return;
-    }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
+    let entity = trigger.event().entity;
     let Ok((cursor, buffer)) = editor_query.get(entity) else {
         return;
     };
@@ -79,25 +72,26 @@ pub fn handle_request_completion(
     );
 }
 
-pub fn handle_rename_symbol(
-    mut events: MessageReader<RenameSymbolRequested>,
-    input_focus: Res<InputFocus>,
+pub fn on_rename_symbol(
+    trigger: On<RenameSymbol>,
     editor_query: Query<
-        (&CursorState, &crate::text_view::InstancedText<RopeBuffer>),
+        (
+            &CursorState,
+            &crate::text_view::InstancedText<RopeBuffer>,
+            &crate::settings::Misc,
+        ),
         With<CodeEditor>,
     >,
     mut lsp_query: RenameLspQuery,
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
-    if events.read().next().is_none() {
+    let entity = trigger.event().entity;
+    let Ok((cursor, buffer, misc)) = editor_query.get(entity) else {
+        return;
+    };
+    if misc.read_only {
         return;
     }
-    let Some(entity) = input_focus.get() else {
-        return;
-    };
-    let Ok((cursor, buffer)) = editor_query.get(entity) else {
-        return;
-    };
     let Ok((lsp_document, document_of, capabilities, mut rename_state, mut rename_lifecycle)) =
         lsp_query.get_mut(entity)
     else {

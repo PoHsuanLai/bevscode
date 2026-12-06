@@ -2,7 +2,10 @@
 //!
 //! Input is upstream's: a [`TextEditor`] is a `TextEditable` view, so keys,
 //! IME and the pointer queue Bevy [`TextEdit`](bevy::text::TextEdit)s on its
-//! `TextEditQueue`. This crate adds the editing policy around them: the
+//! `TextEditQueue`. The few keys a code editor needs on top (undo/redo,
+//! Tab/Shift+Tab, PageUp/PageDown, Escape dropping extra carets) are
+//! [`on_editor_keyboard`]'s; anything else is the app's keymap, which queues
+//! a [`CodeEdit`] or a `TextEdit`. This crate adds the editing policy around them: the
 //! typing rewrite ([`AutoEdits`]), applying each command to every selection,
 //! [`CodeEdit`]s Bevy has no word for (undo, indent, ...), undo history, and
 //! one [`OnEdit`] per frame listing every change, journaled by [`RopeBuffer`].
@@ -30,6 +33,7 @@ pub mod apply;
 pub mod commands;
 pub mod editing;
 pub mod history;
+pub mod keyboard;
 pub mod line_index;
 pub mod plugin;
 pub mod rewrite;
@@ -41,6 +45,7 @@ pub use apply::EditorSystems;
 pub use commands::{CodeEdit, CodeEditQueue, PendingPaste};
 pub use editing::EditOutcome;
 pub use history::{EditHistory, EditKind, EditOperation, EditTransaction};
+pub use keyboard::{key_to_code_edit, on_editor_keyboard, TabMovesFocus};
 pub use line_index::{shift_line, LineShift};
 pub use plugin::InstancedTextEditPlugin;
 pub use rewrite::{AutoClose, AutoEdits, AutoIndentMode, PairAction};

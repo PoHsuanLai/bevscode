@@ -23,7 +23,9 @@ impl Plugin for InstancedTextEditPlugin {
         app.register_type::<crate::TextEditor>()
             .register_type::<crate::IndentConfig>()
             .register_type::<crate::AutoEdits>()
-            .register_type::<crate::OnEdit>();
+            .register_type::<crate::OnEdit>()
+            .register_type::<crate::TabMovesFocus>();
+        app.add_observer(crate::keyboard::on_editor_keyboard);
 
         app.configure_sets(
             PostUpdate,

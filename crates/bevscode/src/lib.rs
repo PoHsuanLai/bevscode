@@ -138,26 +138,16 @@
 //! alone and compose only the sub-plugins they need, or disable specific ones:
 //! `CodeEditorPlugins.build().disable::<EditorUiPlugin>()`.
 //!
-//! ## Keybindings
+//! ## Keys
 //!
-//! Input runs in two stages, and only the first knows what a *keybinding* is:
-//! something decides an [`input::EditorAction`] should happen, then
-//! [`input::execute_editor_action`] turns it into the `*Requested` messages every
-//! handler reads. The `leafwing` feature (on by default) supplies the first
-//! stage; the second is always present.
-//!
-//! Three ways to bind keys, in increasing order of host control:
-//!
-//! 1. **Do nothing.** `CodeEditorPlugins` adds `EditorDispatchPlugin`, which
-//!    spawns a default `InputMap<EditorAction>` and polls it.
-//! 2. **Your own map, our polling.** Spawn an `EditorInputManager` carrying your
-//!    `InputMap<EditorAction>` before `PostStartup` — the default one is only
-//!    added if none exists.
-//! 3. **Your own pipeline.** Turn the `leafwing` feature off and call
-//!    [`input::execute_editor_action`] from your own system, having decided the
-//!    action however you like. Nothing in the public API then names a leafwing
-//!    type. This is the right choice for a host that already has an input layer:
-//!    two systems binding the same key is a race, not a configuration.
+//! The editor maps only the keys it can't work without, like Bevy's text
+//! input: typing, motion, copy/paste and Escape come from
+//! `bevy_instanced_text`, undo/redo, Tab/Shift+Tab and paging from
+//! `bevy_instanced_text_editor`. Everything else is the app's keymap
+//! (D9): trigger an [`input::commands`] event on the editor (`ToggleFold`,
+//! `AddCursorAbove`, `ToggleGotoLine`, …), or queue a `TextEdit` /
+//! [`CodeEdit`](bevy_instanced_text_editor::CodeEdit) on it. bevscode has no
+//! keymap and no leafwing dependency; save and open are the app's.
 
 pub mod display_map;
 pub mod input;
@@ -203,13 +193,10 @@ pub mod prelude {
 
     pub use bevy_instanced_text::prelude::*;
 
-    #[cfg(feature = "leafwing")]
-    pub use crate::plugin::EditorDispatchPlugin;
-    pub use crate::plugin::{CodeEditorPlugin, CodeEditorPlugins, EditorAppExt, EditorUiPlugin};
+    pub use crate::plugin::{CodeEditorPlugin, CodeEditorPlugins, EditorUiPlugin};
 
     pub use crate::types::events::FoldStateChanged;
     pub use crate::types::events::SetLanguageRequested;
-    pub use crate::types::events::{OpenRequested, SaveRequested};
     pub use crate::types::marker::CodeEditor;
     pub use bevy_tree_sitter::TreeSitterGrammar;
 
@@ -219,7 +206,7 @@ pub mod prelude {
 
     pub use bevy_instanced_text::TextViewRenderSystems;
 
-    pub use crate::input::EditorAction;
+    pub use crate::input::commands::*;
     pub use crate::types::{Selection, SelectionCollection};
 
     pub use crate::settings::{EditorTheme, GutterConfig};

@@ -1,4 +1,4 @@
-//! "Go to line" dialog state and its input interceptor.
+//! "Go to line" state. Escape closes it (`input::queue_filter`).
 
 use bevy_instanced_text_editor::RopeBuffer;
 
@@ -45,25 +45,4 @@ impl GotoLineState {
         self.active = false;
         self.input.clear();
     }
-}
-
-/// Goto-line dialog interceptor.
-///
-/// When the dialog is active and the user presses `ClearSelection`
-/// (Escape), dismisses the dialog without falling through to the
-/// `bevy_instanced_text_editor::ClearSelectionRequested` handler. Returns `true`
-/// when the action was consumed.
-pub fn goto_line_intercept(
-    action: crate::input::keybindings::EditorAction,
-    state: &mut GotoLineState,
-) -> bool {
-    if matches!(
-        action,
-        crate::input::keybindings::EditorAction::ClearSelection
-    ) && state.active
-    {
-        state.clear();
-        return true;
-    }
-    false
 }

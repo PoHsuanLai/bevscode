@@ -32,7 +32,6 @@ use bevy::prelude::*;
     crate::settings::Find,
     crate::settings::Misc,
     crate::settings::ScrollConfig,
-    crate::settings::KeyRepeatSettings,
     crate::plugin::ui_elements::ScrolledToCursor,
     bevy_instanced_text::MonoCellWidth =
         bevy_instanced_text::MonoCellWidth::from_font_size(crate::text_view::DEFAULT_CELL_FONT_PX),
@@ -54,7 +53,6 @@ use bevy::prelude::*;
     crate::plugin::LineDecorationRects,
     crate::types::gutter::HoveredGutterLine,
     crate::types::gutter::HoveredInGutter,
-    bevy::input_focus::tab_navigation::TabIndex,
     // The host's `CursorIconPlugin` (or Feathers) shows it while hovered;
     // `sync_entity_cursor` swaps it over the gutter and links.
     bevy::picking::cursor::EntityCursor =

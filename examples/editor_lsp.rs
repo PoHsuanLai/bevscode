@@ -16,6 +16,11 @@ use bevscode::types::{CodeEditor, CursorState};
 use bevy::prelude::*;
 use bevy_lsp::messages::{LspLogReceived, LspShowMessageReceived};
 
+#[path = "support/editor_keymap.rs"]
+mod editor_keymap;
+#[path = "support/editor_lsp_keymap.rs"]
+mod editor_lsp_keymap;
+
 fn main() {
     let mut app = App::new();
     app.add_plugins(
@@ -45,6 +50,8 @@ fn main() {
     ));
     app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
     app.add_plugins(CodeEditorPlugins);
+    app.add_observer(editor_keymap::editor_keymap)
+        .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 
     app.add_systems(Startup, (setup_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor)
