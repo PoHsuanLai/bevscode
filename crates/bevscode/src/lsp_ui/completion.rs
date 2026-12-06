@@ -3,7 +3,7 @@
 //! selected entry with `completionItem/resolve`.
 
 use bevy::prelude::*;
-use bevy_instanced_text_editor::{RopeBuffer, SelectionState};
+use bevy_instanced_text_editor::{ByteEdit, RopeBuffer, SelectionState, TextRevision};
 use bevy_lsp::{
     lsp_position_to_rope_char, LspCompletionItemResolveResponse, LspCompletionResponse,
     LspDocument, LspDocumentOf, LspOutbound, LspRequest, LspRequestId, LspServerCapabilities,
@@ -19,7 +19,7 @@ use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
 
 use super::state::{CompletionLifecycle, LspDidChangeBatcher};
-use super::workspace_edit::{text_edits_to_ranges, WorkspaceEdits};
+use super::workspace_edit::WorkspaceEdits;
 
 /// The server's items behind an editor's [`CompletionMenu`] entries (an
 /// entry's [`key`](CompletionEntry::key) indexes them), and the requests in
@@ -35,6 +35,11 @@ pub struct LspCompletionItems {
     /// A resolve for an accepted entry whose `additionalTextEdits` may come
     /// late.
     late_edits: Option<(usize, LspRequestId)>,
+    /// The text the latest request was made against, and the edits made
+    /// since: the answer's positions are in that text.
+    request_text: Option<ropey::Rope>,
+    since_request: Vec<ByteEdit>,
+    logged: TextRevision,
 }
 
 impl LspCompletionItems {
@@ -60,7 +65,11 @@ impl LspCompletionItems {
 
 pub(crate) fn kind_from_lsp(kind: Option<CompletionItemKind>) -> CompletionKind {
     match kind {
-        Some(CompletionItemKind::FUNCTION | CompletionItemKind::METHOD) => CompletionKind::Function,
+        Some(
+            CompletionItemKind::FUNCTION
+            | CompletionItemKind::METHOD
+            | CompletionItemKind::CONSTRUCTOR,
+        ) => CompletionKind::Function,
         Some(CompletionItemKind::VARIABLE) => CompletionKind::Variable,
         Some(CompletionItemKind::CLASS | CompletionItemKind::STRUCT) => {
             CompletionKind::StructOrClass
@@ -102,17 +111,29 @@ fn single_chars(strings: &[String]) -> Vec<char> {
 /// Where an entry is converted: the text, its encoding, the word being
 /// completed and the server's default commit characters.
 struct EntryContext<'a> {
+    /// The text the server's positions are in.
     rope: &'a ropey::Rope,
+    /// The edits from `rope` to today's text.
+    since: &'a [ByteEdit],
     encoding: PositionEncoding,
     word: std::ops::Range<usize>,
     commit_characters: &'a [char],
 }
 
 impl EntryContext<'_> {
+    /// A server range, in today's text.
     fn range(&self, range: lsp_types::Range) -> std::ops::Range<usize> {
-        let start = lsp_position_to_rope_char(self.rope, range.start, self.encoding).get();
-        let end = lsp_position_to_rope_char(self.rope, range.end, self.encoding).get();
-        start..end.max(start)
+        let map = |position, end| {
+            let offset = lsp_position_to_rope_char(self.rope, position, self.encoding).get();
+            self.since.iter().fold(offset, |o, edit| {
+                bevy_instanced_text_editor::map_char_offset(o, edit, end)
+            })
+        };
+        // As `CompletionMenu::sync`: text inserted where a non-empty range
+        // starts goes before it.
+        let empty = range.start == range.end;
+        let start = map(range.start, !empty);
+        start..map(range.end, false).max(start)
     }
 
     fn entry(&self, key: usize, item: &CompletionItem) -> CompletionEntry {
@@ -164,10 +185,19 @@ impl EntryContext<'_> {
     }
 
     fn additional_edits(&self, item: &CompletionItem) -> Vec<(std::ops::Range<usize>, String)> {
-        item.additional_text_edits
-            .as_deref()
-            .and_then(|edits| text_edits_to_ranges(self.rope, self.encoding, edits))
-            .unwrap_or_default()
+        let Some(edits) = item.additional_text_edits.as_deref() else {
+            return Vec::new();
+        };
+        if edits
+            .iter()
+            .any(|e| e.range.start.line as usize >= self.rope.len_lines())
+        {
+            return Vec::new();
+        }
+        edits
+            .iter()
+            .map(|e| (self.range(e.range), e.new_text.clone()))
+            .collect()
     }
 }
 
@@ -231,6 +261,9 @@ pub fn send_completion_requests(
             continue;
         }
         let caret = selection.selections.primary().head_offset();
+        items.request_text = Some(buffer.rope().clone());
+        items.since_request.clear();
+        items.logged = buffer.revision();
         lsp_requests.write(LspRequest::routed(
             entity,
             document_of,
@@ -288,8 +321,11 @@ pub fn on_lsp_completion(trigger: On<LspCompletionResponse>, mut editors: Respon
     let commit_characters = caps
         .map(|c| single_chars(c.completion_commit_characters()))
         .unwrap_or_default();
+    let request_text = items.request_text.take();
+    let since = std::mem::take(&mut items.since_request);
     let context = EntryContext {
-        rope: buffer.rope(),
+        rope: request_text.as_ref().unwrap_or(buffer.rope()),
+        since: if request_text.is_some() { &since } else { &[] },
         encoding: caps.map_or(PositionEncoding::Utf16, |c| c.position_encoding()),
         word: menu.anchor()..caret.max(menu.anchor()),
         commit_characters: &commit_characters,
@@ -400,6 +436,7 @@ pub fn on_lsp_resolved_completion(
     }
     let context = EntryContext {
         rope: buffer.rope(),
+        since: &[],
         encoding: caps.map_or(PositionEncoding::Utf16, |c| c.position_encoding()),
         word: 0..0,
         commit_characters: &[],
@@ -468,4 +505,23 @@ pub fn on_completion_accepted(
         document_of,
         LspOutbound::ResolveCompletionItem { item, id },
     ));
+}
+
+/// Keep the edits made while a completion request is out, to carry its
+/// answer's positions into today's text.
+pub fn log_edits_for_completion(
+    mut editors: Query<(&mut LspCompletionItems, &InstancedText<RopeBuffer>), With<CodeEditor>>,
+) {
+    for (mut items, buffer) in &mut editors {
+        if items.request_text.is_none() {
+            continue;
+        }
+        let items = &mut *items;
+        match buffer.edits_since(items.logged) {
+            Some(edits) => items.since_request.extend_from_slice(edits),
+            // Lost track: positions are read against today's text instead.
+            None => items.request_text = None,
+        }
+        items.logged = buffer.revision();
+    }
 }

@@ -1615,3 +1615,122 @@ fn completion_requests_follow_the_typed_change() {
     assert!(change.is_some() && completion.is_some(), "{seen:?}");
     assert!(change < completion, "{seen:?}");
 }
+
+/// Buffer words work in an editor with no language server.
+#[test]
+fn buffer_words_complete_without_a_server() {
+    use bevscode::completion::WordCompletion;
+
+    let mut app = make_editor_lsp_app();
+    let editor = spawn_focused_code_editor(&mut app, "foobar fo");
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(WordCompletion::default());
+    app.world_mut()
+        .get_mut::<bevscode::types::SelectionState>(editor)
+        .unwrap()
+        .selections = bevscode::types::SelectionCollection::with_cursor(9);
+    app.update();
+    app.world_mut()
+        .trigger(bevscode::input::commands::RequestCompletion { entity: editor });
+    app.update();
+    assert_eq!(menu_labels(&app, editor), vec!["foobar"]);
+    type_text(&mut app, editor, "\n");
+    assert_eq!(editor_text(&app, editor), "foobar foobar");
+}
+
+/// Backspacing the typed word away closes the menu, so Enter breaks the
+/// line again.
+#[test]
+fn backspacing_the_word_away_closes_the_menu() {
+    use bevscode::completion::CompletionMenu;
+
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "f");
+    complete_with(&mut app, editor, vec![item("foo")], false);
+    assert!(app
+        .world()
+        .get::<CompletionMenu>(editor)
+        .unwrap()
+        .is_shown());
+    app.world_mut()
+        .get_mut::<bevy_instanced_text_editor::TextEditQueue>(editor)
+        .unwrap()
+        .queue_edit(bevy::text::TextEdit::Backspace);
+    app.update();
+    assert!(!app.world().get::<CompletionMenu>(editor).unwrap().is_open());
+}
+
+/// A snippet accepted by a commit character still starts its tabstops.
+#[test]
+fn a_snippet_accepted_by_a_commit_character_keeps_its_tabstops() {
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "ve");
+    let snippet = lsp_types::CompletionItem {
+        insert_text: Some("vec![${1:x}]".into()),
+        insert_text_format: Some(lsp_types::InsertTextFormat::SNIPPET),
+        commit_characters: Some(vec![";".into()]),
+        ..item("vec!")
+    };
+    complete_with(&mut app, editor, vec![snippet], false);
+    type_text(&mut app, editor, ";");
+    assert_eq!(editor_text(&app, editor), "vec![x];");
+    let selection = app
+        .world()
+        .get::<bevscode::types::SelectionState>(editor)
+        .unwrap();
+    let primary = selection.selections.primary();
+    assert_eq!((primary.anchor_offset().0, primary.head_offset().0), (5, 6));
+}
+
+/// Positions in an answer are read in the text the request saw, and carried
+/// over the edits made while it was out.
+#[test]
+fn answers_are_mapped_over_edits_made_while_waiting() {
+    use bevscode::input::commands::ApplyCompletion;
+    use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue};
+
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "fo");
+    app.world_mut()
+        .trigger(bevscode::input::commands::RequestCompletion { entity: editor });
+    app.update();
+    let id = last_completion_id(&app);
+    let at = app
+        .world()
+        .get::<bevscode::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>>(editor)
+        .unwrap()
+        .revision();
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(editor)
+        .unwrap()
+        .push(CodeEdit::ReplaceMany {
+            at,
+            edits: vec![(0..0, "// c\n".into())],
+        });
+    app.update();
+    let foobar = lsp_types::CompletionItem {
+        text_edit: Some(lsp_types::CompletionTextEdit::Edit(lsp_types::TextEdit {
+            range: lsp_range(0, 0, 2),
+            new_text: "foobar".into(),
+        })),
+        additional_text_edits: Some(vec![lsp_types::TextEdit {
+            range: lsp_range(0, 0, 0),
+            new_text: "use a;\n".into(),
+        }]),
+        ..item("foobar")
+    };
+    app.world_mut().trigger(bevy_lsp::LspCompletionResponse {
+        entity: editor,
+        id,
+        items: vec![foobar],
+        is_incomplete: false,
+    });
+    app.update();
+    app.world_mut().trigger(ApplyCompletion {
+        entity: editor,
+        item_index: 0,
+    });
+    app.update();
+    assert_eq!(editor_text(&app, editor), "use a;\n// c\nfoobar");
+}

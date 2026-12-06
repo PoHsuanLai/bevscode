@@ -479,7 +479,6 @@ impl Editor<'_> {
         }
     }
 
-    /// One undo step for the journal entries since `from`.
     /// Apply `(order, range, text)` edits, ranges in today's offsets, as one
     /// undo step; at one offset the lower `order` lands first.
     fn replace_many(&mut self, mut edits: Vec<(usize, Range<usize>, String)>) {
@@ -503,6 +502,7 @@ impl Editor<'_> {
         self.record(journaled, EditKind::Other, before);
     }
 
+    /// One undo step for the journal entries since `from`.
     fn record(&mut self, from: usize, kind: EditKind, before: usize) {
         let after = self.head();
         let mut ops: Vec<_> = self.content.journal()[from..]

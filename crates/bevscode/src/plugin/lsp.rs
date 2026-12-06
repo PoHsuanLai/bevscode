@@ -131,6 +131,11 @@ impl Plugin for EditorLspPlugin {
 
         app.add_systems(Update, (end_tabstop_session_on_cursor_leave,));
 
+        app.add_systems(
+            PostUpdate,
+            crate::lsp_ui::completion::log_edits_for_completion
+                .in_set(crate::input::queue_filter::AfterEditSet),
+        );
         app.add_observer(listen_text_edit_events);
         app.add_systems(
             PostUpdate,

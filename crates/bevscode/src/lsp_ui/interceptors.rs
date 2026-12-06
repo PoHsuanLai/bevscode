@@ -61,6 +61,11 @@ pub fn completion_popup_intercept(
     commands: &mut Commands,
 ) -> bool {
     if !menu.is_shown() {
+        // An open menu with nothing to show still closes on Escape, which
+        // goes on to the editor since nothing visible took it.
+        if key == PopupKey::Escape {
+            menu.close();
+        }
         return false;
     }
     let kind = menu.active_entry().map(|e| e.kind);

@@ -201,6 +201,7 @@ impl Default for WordCompletion {
 /// focus. While open it follows the typed word (its [`query`](Self::query))
 /// and shows the entries matching it, if any.
 #[derive(Component, Default, Debug)]
+#[require(crate::settings::LspConfig)]
 pub struct CompletionMenu {
     open: bool,
     anchor: usize,
@@ -338,6 +339,18 @@ impl CompletionMenu {
             .enumerate()
             .filter_map(|(i, e)| matcher.score(&self.query, e.filter_text()).map(|s| (i, s)))
             .collect();
+        // Words: not before anything is typed, and not twice.
+        let served: std::collections::HashSet<&str> = self
+            .entries
+            .iter()
+            .filter(|e| e.source != CompletionSource::Words)
+            .map(|e| e.label.as_str())
+            .collect();
+        scored.retain(|&(i, _)| {
+            let e = &self.entries[i];
+            e.source != CompletionSource::Words
+                || (!self.query.is_empty() && !served.contains(e.label.as_str()))
+        });
         if scored.iter().any(|&(i, _)| !self.entries[i].fallback) {
             scored.retain(|&(i, _)| !self.entries[i].fallback);
         }
@@ -395,12 +408,14 @@ impl CompletionMenu {
                 bevy_instanced_text_editor::map_char_offset(o, edit, end)
             })
         };
+        // Text inserted where a non-empty range starts goes before it; at an
+        // empty one (a caret) it is typing, which the range takes in.
         let map_range = |range: &Range<usize>| {
-            let start = map(range.start, false);
+            let start = map(range.start, !range.is_empty());
             start..map(range.end, false).max(start)
         };
         if !since.is_empty() {
-            self.anchor = map(self.anchor, false);
+            self.anchor = map(self.anchor, !self.query.is_empty());
             for entry in &mut self.entries {
                 entry.edit.range = map_range(&entry.edit.range);
                 for (range, _) in &mut entry.additional_edits {
@@ -424,6 +439,12 @@ impl CompletionMenu {
             return;
         }
         let query = rope.slice(self.anchor..caret).to_string();
+        // Backspacing the word away closes the menu; one opened on an
+        // empty word (after a trigger character) stays.
+        if query.is_empty() && !self.query.is_empty() {
+            self.close();
+            return;
+        }
         if query != self.query {
             self.query = query;
             if self.incomplete {
@@ -463,6 +484,9 @@ pub struct CompletionAccepted {
 /// A snippet waiting for its text to land before its tabstops start.
 #[derive(Component, Debug)]
 pub(crate) struct PendingSnippet {
+    /// The revision `start` is in.
+    at: TextRevision,
+    start: usize,
     text: String,
     stops: Vec<SnippetStop>,
 }
@@ -659,6 +683,8 @@ pub(crate) fn on_apply_completion(
     });
     if !entry.edit.stops.is_empty() {
         commands.entity(entity).insert(PendingSnippet {
+            at: menu.at,
+            start: entry.edit.range.start,
             text: entry.edit.text,
             stops: entry.edit.stops,
         });
@@ -686,18 +712,24 @@ type SnippetQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-/// Start the tabstops of a snippet that just landed: it ends at the caret.
-/// Dropped if the text there isn't the snippet (the edit didn't apply).
+/// Start the tabstops of a snippet that just landed, at its start carried
+/// across this frame's edits. Dropped if the text there isn't the snippet
+/// (the edit didn't apply).
 pub(crate) fn start_snippet_tabstops(mut editors: SnippetQuery, mut commands: Commands) {
     for (entity, pending, mut selection, mut history, mut cursor, buffer, mut session) in
         &mut editors
     {
         commands.entity(entity).remove::<PendingSnippet>();
-        let caret = primary_head(&selection);
-        let Some(start) = caret.checked_sub(pending.text.chars().count()) else {
+        let Some(since) = buffer.edits_since(pending.at) else {
             continue;
         };
-        if buffer.rope().slice(start..caret) != pending.text.as_str() {
+        let start = since.iter().fold(pending.start, |o, edit| {
+            bevy_instanced_text_editor::map_char_offset(o, edit, false)
+        });
+        let end = start + pending.text.chars().count();
+        if end > buffer.rope().len_chars()
+            || buffer.rope().slice(start..end) != pending.text.as_str()
+        {
             continue;
         }
         let mut stops = pending.stops.clone();
