@@ -6,8 +6,9 @@ use bevy_instanced_text::{MonoCellWidth, TextOverlays, TextUnderlays};
 
 use crate::settings::*;
 use crate::types::{
-    BracketMatchRects, CaretRects, CodeEditor, CursorLineRects, FoldHighlightRects,
-    IndentGuideRects, RulerRects, SelectionRects, Separator, WhitespaceRects,
+    BracketMatchRects, CaretRects, CodeEditor, CursorLineRects, DiagnosticUnderlineRects,
+    DocumentHighlightRects, FoldHighlightRects, IndentGuideRects, RulerRects, SelectionRects,
+    Separator, WhitespaceRects,
 };
 
 use super::gutter_decorations::{
@@ -32,7 +33,6 @@ type IndentationDetectQuery<'w, 's> = Query<
     (With<CodeEditor>, Without<DetectIndentationDone>),
 >;
 
-#[cfg(not(feature = "lsp"))]
 type OverlayChangedFilter = (
     With<CodeEditor>,
     Or<(
@@ -47,26 +47,8 @@ type OverlayChangedFilter = (
         Changed<WhitespaceRects>,
         Changed<GlyphMarginRects>,
         Changed<LineDecorationRects>,
-    )>,
-);
-
-#[cfg(feature = "lsp")]
-type OverlayChangedFilterLsp = (
-    With<CodeEditor>,
-    Or<(
-        Changed<SelectionRects>,
-        Changed<IndentGuideRects>,
-        Changed<RulerRects>,
-        Changed<FoldHighlightRects>,
-        Changed<CursorLineRects>,
-        Changed<CaretRects>,
-        Changed<BracketMatchRects>,
-        Changed<LinkRects>,
-        Changed<WhitespaceRects>,
-        Changed<GlyphMarginRects>,
-        Changed<LineDecorationRects>,
-        Changed<super::diagnostic_underlines::DiagnosticUnderlineRects>,
-        Changed<super::diagnostic_underlines::DocumentHighlightRects>,
+        Changed<DiagnosticUnderlineRects>,
+        Changed<DocumentHighlightRects>,
     )>,
 );
 
@@ -205,18 +187,6 @@ impl Plugin for EditorUiPlugin {
                 .in_set(super::RenderingSet),
         );
 
-        #[cfg(feature = "lsp")]
-        app.add_systems(
-            Update,
-            super::gutter_decorations::sync_lsp_glyph_markers.in_set(super::ApplyStateSet),
-        );
-
-        #[cfg(feature = "lsp")]
-        app.add_systems(
-            PostUpdate,
-            super::diagnostic_underlines::update_diagnostic_underlines.in_set(super::RenderingSet),
-        );
-
         app.add_systems(
             PostUpdate,
             merge_overlay_components
@@ -267,6 +237,8 @@ struct OverlaySourcesView {
     whitespace: &'static WhitespaceRects,
     glyph_margin: &'static GlyphMarginRects,
     line_dec: &'static LineDecorationRects,
+    highlights: Option<&'static DocumentHighlightRects>,
+    diagnostics: Option<&'static DiagnosticUnderlineRects>,
 }
 
 fn assemble_overlays(
@@ -280,6 +252,9 @@ fn assemble_overlays(
     underlays.0.extend_from_slice(&src.fold_hl.0);
     underlays.0.extend_from_slice(&src.sel.0);
     underlays.0.extend_from_slice(&src.line_dec.0);
+    if let Some(highlights) = src.highlights {
+        underlays.0.extend_from_slice(&highlights.0);
+    }
 
     overlays.0.clear();
     overlays.0.extend_from_slice(&src.cursor_line.0);
@@ -288,9 +263,11 @@ fn assemble_overlays(
     overlays.0.extend_from_slice(&src.links.0);
     overlays.0.extend_from_slice(&src.whitespace.0);
     overlays.0.extend_from_slice(&src.glyph_margin.0);
+    if let Some(diagnostics) = src.diagnostics {
+        overlays.0.extend_from_slice(&diagnostics.0);
+    }
 }
 
-#[cfg(not(feature = "lsp"))]
 fn merge_overlay_components(
     mut query: Query<
         (OverlaySourcesView, &mut TextUnderlays, &mut TextOverlays),
@@ -299,28 +276,6 @@ fn merge_overlay_components(
 ) {
     for (src, mut underlays, mut overlays) in &mut query {
         assemble_overlays(&src, &mut underlays, &mut overlays);
-    }
-}
-
-#[cfg(feature = "lsp")]
-fn merge_overlay_components(
-    mut query: Query<
-        (
-            OverlaySourcesView,
-            &super::diagnostic_underlines::DiagnosticUnderlineRects,
-            Option<&super::diagnostic_underlines::DocumentHighlightRects>,
-            &mut TextUnderlays,
-            &mut TextOverlays,
-        ),
-        OverlayChangedFilterLsp,
-    >,
-) {
-    for (src, diag_underlines, highlights, mut underlays, mut overlays) in &mut query {
-        assemble_overlays(&src, &mut underlays, &mut overlays);
-        if let Some(highlights) = highlights {
-            underlays.0.extend_from_slice(&highlights.0);
-        }
-        overlays.0.extend_from_slice(&diag_underlines.0);
     }
 }
 

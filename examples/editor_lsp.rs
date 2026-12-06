@@ -3,14 +3,15 @@
 //! All popup rendering (completion, hover, signature help, code actions,
 //! rename) plus inline decorations (inlay hints, document highlights)
 //! ship inside `CodeEditorPlugins` under the `lsp` feature — no host UI
-//! code required. The host spawns an `LspClient` entity (owns the LSP
-//! transport), spawns an editor with `LspDocumentOf` pointing at it,
-//! and sends the `Initialize` / `DidOpen` requests.
+//! code required. The app starts the language server
+//! (`support/language_service.rs`), attaches the editor to it, opens
+//! ctrl-clicked links with the OS, and binds the LSP commands
+//! (`support/editor_lsp_keymap.rs`).
 //!
 //! Run: `cargo run --example editor_lsp --features lsp`. Requires
 //! `rust-analyzer` on `PATH` (`rustup component add rust-analyzer`).
 
-use bevscode::lsp_ui::{attach_lsp, spawn_language_service, LspClient, LspRequest};
+use bevscode::lsp_ui::{attach_lsp, LspClient, LspRequest};
 use bevscode::prelude::*;
 use bevscode::types::CodeEditor;
 use bevy::prelude::*;
@@ -20,6 +21,10 @@ use bevy_lsp::messages::{LspLogReceived, LspShowMessageReceived};
 mod editor_keymap;
 #[path = "support/editor_lsp_keymap.rs"]
 mod editor_lsp_keymap;
+#[path = "support/language_service.rs"]
+mod language_service;
+#[path = "support/open_link.rs"]
+mod open_link;
 
 fn main() {
     let mut app = App::new();
@@ -51,6 +56,7 @@ fn main() {
     app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
     app.add_plugins(CodeEditorPlugins);
     app.add_observer(editor_keymap::editor_keymap)
+        .add_observer(open_link::open_link)
         .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 
     app.add_systems(Startup, (setup_camera, spawn_editor))
@@ -139,7 +145,7 @@ fn setup_editor(
 
     let capabilities = bevscode::lsp_ui::client_capabilities();
 
-    let service = spawn_language_service(
+    let service = language_service::spawn_language_service(
         &mut commands,
         &mut lsp_requests,
         "rust-analyzer",

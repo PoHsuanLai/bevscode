@@ -19,6 +19,8 @@ mod editor_keymap;
 #[cfg(feature = "lsp")]
 #[path = "support/editor_lsp_keymap.rs"]
 mod editor_lsp_keymap;
+#[path = "support/open_link.rs"]
+mod open_link;
 
 fn main() {
     App::new()
@@ -48,6 +50,7 @@ fn main() {
         ))
         .add_plugins(lsp_prerequisites)
         .add_observer(editor_keymap::editor_keymap)
+        .add_observer(open_link::open_link)
         .add_plugins(CodeEditorPlugins)
         .add_plugins(TerminalPlugin)
         .add_plugins(bevsterm::TerminalPtyPlugin)

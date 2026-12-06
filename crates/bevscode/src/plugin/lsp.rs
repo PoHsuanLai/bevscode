@@ -53,6 +53,60 @@ impl Plugin for EditorLspPlugin {
 
         app.init_resource::<crate::lsp_ui::components::InlineDecorationsTheme>();
 
+        // Completion (any provider) and the keys the LSP parts take.
+        app.init_resource::<crate::lsp_ui::keyboard::TypedChars>()
+            .init_resource::<crate::lsp_ui::keyboard::RenameOwnedKeys>();
+        app.add_systems(
+            PostUpdate,
+            (
+                crate::lsp_ui::keyboard::complete_after_typing,
+                crate::completion::follow_completion_query,
+                crate::completion::start_snippet_tabstops,
+            )
+                .chain()
+                .in_set(crate::input::queue_filter::AfterEditSet),
+        );
+        app.add_systems(Update, crate::completion::close_completion_on_blur);
+        app.add_observer(crate::completion::on_request_completion)
+            .add_observer(crate::completion::on_apply_completion)
+            .add_observer(crate::completion::on_dismiss_completion)
+            .add_observer(crate::lsp_ui::keyboard::on_focused_keyboard)
+            .add_observer(crate::lsp_ui::rename::on_rename_symbol);
+        app.register_type::<crate::completion::CompletionAccepted>()
+            .register_type::<crate::completion::WordCompletion>();
+        app.add_systems(PreUpdate, crate::lsp_ui::interceptors::sync_rename_modal);
+        app.add_systems(
+            PostUpdate,
+            (
+                crate::lsp_ui::interceptors::sync_rename_modal,
+                crate::lsp_ui::interceptors::filter_popup_keys,
+            )
+                .chain()
+                .in_set(crate::input::queue_filter::QueueFilterSet)
+                .before(crate::input::queue_filter::filter_focused_queue),
+        );
+
+        // Diagnostics drawn: glyph-margin markers and wavy underlines.
+        app.add_systems(
+            Update,
+            crate::plugin::gutter_decorations::sync_lsp_glyph_markers
+                .in_set(crate::plugin::ApplyStateSet),
+        );
+        app.add_systems(
+            PostUpdate,
+            crate::plugin::diagnostic_underlines::update_diagnostic_underlines
+                .in_set(crate::plugin::RenderingSet),
+        );
+
+        // Pointer: Ctrl+click definition, hover.
+        {
+            use crate::lsp_ui::pointer::*;
+            app.add_observer(on_ctrl_click_goto_definition)
+                .add_observer(on_pointer_move_for_hover)
+                .add_observer(on_pointer_out_for_hover)
+                .add_observer(dismiss_hover_on_press);
+        }
+
         app.add_observer(crate::lsp_ui::session::init_lsp_components_on_document_of)
             .add_observer(crate::lsp_ui::session::close_document_on_detach)
             .add_observer(crate::lsp_ui::session::on_document_saved)
@@ -159,7 +213,8 @@ impl Plugin for EditorLspPlugin {
             // Escape are the popup's first.
             advance_tabstop_session
                 .in_set(crate::input::queue_filter::QueueFilterSet)
-                .after(crate::input::queue_filter::filter_focused_queue),
+                .after(crate::input::queue_filter::filter_focused_queue)
+                .after(crate::lsp_ui::interceptors::filter_popup_keys),
         );
     }
 

@@ -18,20 +18,8 @@
 //! - [`PopupChrome`] is the `SystemParam` bundle popup renderers read so
 //!   they pull one parameter instead of five.
 
-#[cfg(feature = "lsp")]
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-// All three are read only by `PopupChrome`, which is LSP-only. They were
-// previously in one grouped `use` whose `#[cfg]` came from `MenuTokens`
-// sitting alongside them; splitting the import made that dependence visible.
-//
-// `MenuTokens` moved out of `theme` into its own module when the menu row
-// colours started coming from the palette (tempera 63fa64b).
-#[cfg(feature = "lsp")]
-use tempera::menu_tokens::MenuTokens;
 use tempera::theme::{ColorPalette, Spacing, ThemePlugin};
-#[cfg(feature = "lsp")]
-use tempera::theme::{FontHandle, Typography};
 
 use crate::settings::EditorTheme;
 use crate::types::CodeEditor;
@@ -39,38 +27,11 @@ use crate::types::CodeEditor;
 #[cfg(feature = "lsp")]
 pub mod markdown_theme;
 #[cfg(feature = "lsp")]
+mod popup;
+#[cfg(feature = "lsp")]
 pub use markdown_theme::markdown_theme_from_chrome;
-
-/// App-wide diagnostic palette + squiggle metrics. Lives alongside
-/// tempera's [`MenuTokens`] so a host can recolour every diagnostic
-/// surface (gutter icon, decoration bar, wavy underline) by swapping
-/// one resource. Per-editor overrides go on
-/// [`crate::settings::DiagnosticColors`].
 #[cfg(feature = "lsp")]
-#[derive(Resource, Clone, Debug)]
-pub struct DiagnosticTokens {
-    pub error: Color,
-    pub warning: Color,
-    pub info: Color,
-    pub hint: Color,
-    pub squiggle_alpha: f32,
-    pub squiggle_thickness: f32,
-}
-
-#[cfg(feature = "lsp")]
-impl Default for DiagnosticTokens {
-    fn default() -> Self {
-        let palette = ColorPalette::dark();
-        Self {
-            error: palette.destructive,
-            warning: Color::srgb(0.918, 0.706, 0.282),
-            info: Color::srgb(0.349, 0.706, 0.929),
-            hint: Color::srgb(0.631, 0.631, 0.671),
-            squiggle_alpha: 0.85,
-            squiggle_thickness: 1.5,
-        }
-    }
-}
+pub use popup::{DiagnosticTokens, PopupChrome};
 
 /// App-wide gutter metrics: decoration-bar geometry, glyph-icon scale,
 /// shared bar alpha. Built from [`Spacing`] so the gutter sits on the
@@ -111,10 +72,7 @@ impl Plugin for BevscodePalettePlugin {
         app.init_resource::<GutterTokens>()
             .add_systems(Update, sync_palette_into_editor_theme);
         #[cfg(feature = "lsp")]
-        {
-            app.init_resource::<DiagnosticTokens>();
-            app.add_systems(Update, sync_diagnostic_tokens_into_editor_colors);
-        }
+        popup::build(app);
     }
 
     fn finish(&self, app: &mut App) {
@@ -158,73 +116,5 @@ fn sync_palette_into_editor_theme(
         for mut theme in themes.p1().iter_mut() {
             palette_to_editor_theme(&palette, &mut theme);
         }
-    }
-}
-
-/// Map the four shadcn-aligned diagnostic colours onto every editor's
-/// per-entity [`crate::settings::DiagnosticColors`]. Mirrors
-/// [`sync_palette_into_editor_theme`] — touch every editor when the
-/// resource changes, and freshly-spawned editors on the next tick.
-#[cfg(feature = "lsp")]
-#[allow(clippy::type_complexity)]
-fn sync_diagnostic_tokens_into_editor_colors(
-    tokens: Res<DiagnosticTokens>,
-    mut colors: ParamSet<(
-        Query<&mut crate::settings::DiagnosticColors, With<CodeEditor>>,
-        Query<
-            &mut crate::settings::DiagnosticColors,
-            (With<CodeEditor>, Added<crate::settings::DiagnosticColors>),
-        >,
-    )>,
-) {
-    let apply = |c: &mut crate::settings::DiagnosticColors| {
-        c.error = tokens.error;
-        c.warning = tokens.warning;
-        c.info = tokens.info;
-        c.hint = tokens.hint;
-    };
-    if tokens.is_changed() {
-        for mut c in colors.p0().iter_mut() {
-            apply(&mut c);
-        }
-    } else {
-        for mut c in colors.p1().iter_mut() {
-            apply(&mut c);
-        }
-    }
-}
-
-/// Read-only slice of tempera tokens consumed by popup renderers. Pulls
-/// the five resources every chrome path touches in one `SystemParam`.
-#[cfg(feature = "lsp")]
-#[derive(SystemParam)]
-pub struct PopupChrome<'w> {
-    pub palette: Res<'w, ColorPalette>,
-    pub spacing: Res<'w, Spacing>,
-    pub typography: Res<'w, Typography>,
-    pub font: Res<'w, FontHandle>,
-    pub menu: Res<'w, MenuTokens>,
-}
-
-#[cfg(feature = "lsp")]
-impl PopupChrome<'_> {
-    /// Body-row font (typography.sm). Matches tempera's command palette
-    /// and dropdown row sizes.
-    #[must_use]
-    pub fn body_font(&self) -> TextFont {
-        self.font.text_font(self.typography.sm)
-    }
-
-    /// Bold variant of the body font — used for active signature
-    /// parameters.
-    #[must_use]
-    pub fn body_font_bold(&self) -> TextFont {
-        self.font.text_font_bold(self.typography.sm)
-    }
-
-    /// Smaller secondary font (typography.xs) — pagers, detail spans.
-    #[must_use]
-    pub fn small_font(&self) -> TextFont {
-        self.font.text_font(self.typography.xs)
     }
 }

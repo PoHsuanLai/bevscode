@@ -7,7 +7,10 @@ pub mod components;
 pub mod event_listeners;
 pub mod inlay_splice;
 pub mod interceptors;
+pub mod keyboard;
 pub mod lifecycle;
+pub mod pointer;
+pub mod rename;
 pub mod server_requests;
 pub mod session;
 pub mod snippet;
@@ -66,8 +69,6 @@ pub use lifecycle::{
     RenameLifecycle, SignatureLifecycle,
 };
 pub use server_requests::LspWorkspaceSettings;
-#[cfg(not(target_arch = "wasm32"))]
-pub use session::spawn_language_service;
 pub use session::{attach_lsp, DocumentSaved, LspReady};
 pub use state::{
     LspCodeActionsPopup, LspDebounceTimers, LspDidChangeBatcher, LspDocumentHighlights,

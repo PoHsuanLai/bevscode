@@ -11,20 +11,12 @@ mod command_tests;
 pub mod commands;
 mod edit_core_tests;
 pub mod handlers;
-#[cfg(feature = "lsp")]
-pub mod keyboard;
 pub mod mouse;
 pub mod queue_filter;
 pub mod rope_search;
 
-#[cfg(feature = "lsp")]
-pub use keyboard::on_focused_keyboard;
 pub use mouse::{
     on_alt_click, on_click_past_eol_unfold, on_fold_gutter_press, on_pointer_leave_reset_hover,
     on_pointer_move_for_gutter_hover,
-};
-#[cfg(feature = "lsp")]
-pub use mouse::{
-    on_ctrl_click_goto_definition, on_pointer_move_for_hover, on_pointer_out_for_hover,
 };
 pub(crate) use queue_filter::CopyRequested;

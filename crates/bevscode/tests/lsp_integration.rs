@@ -2318,3 +2318,85 @@ fn signature_help_needs_the_server_capability() {
     type_text(&mut app, editor, "1");
     assert!(last_signature_id(&app).is_none());
 }
+
+/// 14e: the popups take their keys in their own system before the
+/// editor's filter. Escape taken by the menu leaves go-to-line open, the
+/// caret motion of Ctrl+Alt+Down (add a cursor) isn't the menu's, and a
+/// shown rename field drops the editor's keys.
+#[test]
+fn popup_keys_hand_off_to_the_editor_filter() {
+    use bevscode::completion::CompletionMenu;
+    use bevscode::lsp_ui::LspRenamePopup;
+    use bevscode::types::{GotoLineState, ModalOpen};
+
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "f");
+    complete_with(&mut app, editor, vec![item("foo"), item("far")], false);
+    let menu = |app: &App| {
+        let menu = app.world().get::<CompletionMenu>(editor).unwrap();
+        (menu.is_shown(), menu.active())
+    };
+    assert_eq!(menu(&app), (true, 0));
+
+    // Ctrl+Alt+Down: not the menu's.
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ControlLeft);
+        keys.press(KeyCode::AltLeft);
+        keys.press(KeyCode::SuperLeft);
+    }
+    app.world_mut()
+        .get_mut::<bevy_instanced_text_editor::TextEditQueue>(editor)
+        .unwrap()
+        .queue_edit(bevy::text::TextEdit::Down(false));
+    app.update();
+    assert_eq!(menu(&app), (true, 0));
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release_all();
+        keys.clear();
+    }
+
+    // Escape closes the menu and nothing else.
+    app.world_mut()
+        .get_mut::<GotoLineState>(editor)
+        .unwrap()
+        .active = true;
+    send_key(
+        &mut app,
+        editor,
+        KeyCode::Escape,
+        bevy::input::keyboard::Key::Escape,
+    );
+    app.update();
+    assert!(!menu(&app).0);
+    assert!(app.world().get::<GotoLineState>(editor).unwrap().active);
+    // The next Escape, with no popup, closes go-to-line.
+    send_key(
+        &mut app,
+        editor,
+        KeyCode::Escape,
+        bevy::input::keyboard::Key::Escape,
+    );
+    app.update();
+    assert!(!app.world().get::<GotoLineState>(editor).unwrap().active);
+
+    // A shown rename field marks the editor modal; its keys are dropped.
+    *app.world_mut().get_mut::<LspRenamePopup>(editor).unwrap() = LspRenamePopup::Editing {
+        position: lsp_types::Position::new(0, 0),
+        range: lsp_range(0, 0, 1),
+        original_text: "f".into(),
+        new_name: "f".into(),
+    };
+    app.update();
+    assert!(app.world().get::<ModalOpen>(editor).is_some());
+    let before = editor_text(&app, editor);
+    type_text(&mut app, editor, "x");
+    assert_eq!(editor_text(&app, editor), before);
+    app.world_mut()
+        .get_mut::<LspRenamePopup>(editor)
+        .unwrap()
+        .dismiss();
+    app.update();
+    assert!(app.world().get::<ModalOpen>(editor).is_none());
+}

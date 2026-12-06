@@ -59,3 +59,12 @@ use bevy::prelude::*;
         bevy::picking::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Text)
 )]
 pub struct CodeEditor;
+
+/// On an editor while a modal part of it (the LSP rename field) owns the
+/// keyboard: the editor's queued commands are dropped, and commands that
+/// open UI or move carets wait. The plugin of the modal part keeps it in
+/// step with the part's state (`lsp_ui::interceptors::sync_rename_modal`
+/// for rename); another modal part does the same.
+#[derive(Component, Default, Debug, Clone, Copy, Reflect)]
+#[reflect(Component, Default, Debug)]
+pub struct ModalOpen;

@@ -1,4 +1,5 @@
-//! URL detection and ctrl-click open for `Misc::links`.
+//! URL detection and ctrl-click for `Misc::links` (the app opens the link,
+//! see [`OpenLinkRequested`]).
 //!
 //! - [`detection`]: the scan state machine ([`find_urls`]), a port of
 //!   Monaco's `linkComputer.ts` (no regex dep).
@@ -14,7 +15,7 @@ mod detection;
 mod input;
 mod overlay;
 
-pub use input::{on_ctrl_click_open_url, on_pointer_move_for_link_hover};
+pub use input::{on_ctrl_click_open_url, on_pointer_move_for_link_hover, OpenLinkRequested};
 pub(crate) use overlay::update_link_overlays;
 
 use bevy::prelude::*;
