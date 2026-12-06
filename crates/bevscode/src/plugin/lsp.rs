@@ -8,9 +8,8 @@ use bevy::prelude::*;
 use crate::lsp_ui::completion::LspCompletionPopup;
 use crate::lsp_ui::event_listeners::{
     advance_tabstop_session, dismiss_completion_on_cursor_move, drive_completion_resolve,
-    end_tabstop_session_on_cursor_leave, listen_apply_completion, listen_completion_requests,
-    listen_dismiss_completion, listen_hover_requests, listen_rename_requests,
-    listen_signature_help_requests, listen_text_edit_events, tick_lsp_debounce_timers,
+    end_tabstop_session_on_cursor_leave, listen_text_edit_events, on_apply_completion,
+    on_dismiss_completion, on_request_hover, on_request_signature_help, tick_lsp_debounce_timers,
 };
 use crate::lsp_ui::inlay_splice::splice_inlays_into_line_styles;
 use crate::lsp_ui::sync::{
@@ -23,8 +22,7 @@ use crate::lsp_ui::systems::{
     on_lsp_init_failed, on_lsp_initialized, on_lsp_inlay_hints, on_lsp_prepare_rename,
     on_lsp_references, on_lsp_rename, on_lsp_request_failed, on_lsp_resolved_completion,
     on_lsp_server_crashed, on_lsp_server_shutdown, on_lsp_signature_help,
-    request_document_highlights, request_inlay_hints, sync_lsp_document, MultipleLocations,
-    NavigateToFile, WorkspaceEditRequested,
+    request_document_highlights, request_inlay_hints, sync_lsp_document,
 };
 use crate::settings::LspConfig;
 use crate::types::CodeEditor;
@@ -40,25 +38,13 @@ impl EditorLspPlugin {
 
 impl Plugin for EditorLspPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<crate::types::events::CompletionApplied>()
-            .register_type::<crate::types::events::CompletionDismissed>()
-            .register_type::<crate::types::events::CompletionRequested>()
-            .register_type::<crate::types::events::HoverRequested>()
-            .register_type::<crate::types::events::RenameRequested>()
-            .register_type::<crate::types::events::SignatureHelpRequested>()
-            .register_type::<crate::settings::LspConfig>()
+        app.register_type::<crate::settings::LspConfig>()
             .register_type::<crate::settings::Suggest>();
 
-        app.add_message::<NavigateToFile>();
-        app.add_message::<MultipleLocations>();
-        app.add_message::<WorkspaceEditRequested>();
-
-        app.add_message::<crate::types::events::CompletionRequested>();
-        app.add_message::<crate::types::events::HoverRequested>();
-        app.add_message::<crate::types::events::RenameRequested>();
-        app.add_message::<crate::types::events::SignatureHelpRequested>();
-        app.add_message::<crate::types::events::CompletionDismissed>();
-        app.add_message::<crate::types::events::CompletionApplied>();
+        app.add_observer(on_request_hover)
+            .add_observer(on_request_signature_help)
+            .add_observer(on_apply_completion)
+            .add_observer(on_dismiss_completion);
 
         app.init_resource::<crate::lsp_ui::components::InlineDecorationsTheme>();
 
@@ -127,12 +113,6 @@ impl Plugin for EditorLspPlugin {
         app.add_systems(
             Update,
             (
-                listen_completion_requests,
-                listen_hover_requests,
-                listen_rename_requests,
-                listen_signature_help_requests,
-                listen_dismiss_completion,
-                listen_apply_completion,
                 dismiss_completion_on_cursor_move,
                 drive_completion_resolve,
                 sync_completion_settings,

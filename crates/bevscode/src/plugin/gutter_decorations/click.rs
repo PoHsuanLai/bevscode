@@ -1,5 +1,5 @@
 //! Glyph-margin click handling. Pointer presses inside the glyph
-//! margin emit [`GlyphMarginClicked`] with the resolved buffer line
+//! margin trigger [`GlyphMarginClicked`] with the resolved buffer line
 //! so hosts can wire breakpoints / step markers / etc.
 //!
 //! Also holds [`GlyphMarginRects`], a leftover Component that the
@@ -29,19 +29,23 @@ pub(crate) fn update_glyph_margin_overlays(mut q: Query<&mut GlyphMarginRects, W
     }
 }
 
-/// Emitted when the user clicks inside the glyph-margin column.
-#[derive(Message, Clone, Debug, Reflect)]
+/// Triggered on the editor when the user presses inside its glyph-margin
+/// column.
+#[derive(EntityEvent, Clone, Debug, Reflect)]
 #[reflect(Clone, Debug)]
 pub struct GlyphMarginClicked {
-    pub editor: Entity,
+    /// The editor.
+    pub entity: Entity,
+    /// Buffer line under the pointer.
     pub line: usize,
+    /// The pressed button.
     pub button: PointerButton,
 }
 
 pub fn on_glyph_margin_press(
     trigger: On<PointerPress>,
     editors: Query<(&ComputedNode, &GutterConfig, &DisplayLayout), With<CodeEditor>>,
-    mut writer: MessageWriter<GlyphMarginClicked>,
+    mut commands: Commands,
 ) {
     let entity = trigger.event().entity;
     let Ok((computed, gutter, layout)) = editors.get(entity) else {
@@ -60,8 +64,8 @@ pub fn on_glyph_margin_press(
     let Some(buffer_line) = super::common::buffer_line_at_y(layout, local_pos.y) else {
         return;
     };
-    writer.write(GlyphMarginClicked {
-        editor: entity,
+    commands.trigger(GlyphMarginClicked {
+        entity,
         line: buffer_line,
         button: trigger.event().button,
     });

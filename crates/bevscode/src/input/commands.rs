@@ -125,6 +125,55 @@ pub struct RenameSymbol {
     pub entity: Entity,
 }
 
+/// Request hover information for the character at `char_index`, after the
+/// editor's hover delay ([`LspConfig::hover`](crate::settings::LspConfig)),
+/// for example from a "show hover" key. Hovering with the pointer doesn't
+/// need it: the editor runs that itself.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct RequestHover {
+    /// The editor the command is for.
+    pub entity: Entity,
+    /// Char index into the editor's text.
+    pub char_index: usize,
+}
+
+/// Request signature help at `char_index`. Ignored when
+/// [`Suggest::parameter_hints`](crate::settings::Suggest) is off. The editor
+/// triggers this itself after typing one of the server's signature-help
+/// trigger characters.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct RequestSignatureHelp {
+    /// The editor the command is for.
+    pub entity: Entity,
+    /// Char index into the editor's text.
+    pub char_index: usize,
+}
+
+/// Accept the completion item at `item_index` of the open popup's filtered
+/// list.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ApplyCompletion {
+    /// The editor the command is for.
+    pub entity: Entity,
+    /// Index into the popup's filtered items.
+    pub item_index: usize,
+}
+
+/// Close the completion popup without accepting an item.
+#[cfg(feature = "lsp")]
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct DismissCompletion {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
 pub(crate) fn register(app: &mut App) {
     app.register_type::<ToggleFold>()
         .register_type::<Fold>()
@@ -138,5 +187,9 @@ pub(crate) fn register(app: &mut App) {
         .register_type::<ToggleGotoLine>();
     #[cfg(feature = "lsp")]
     app.register_type::<RequestCompletion>()
-        .register_type::<RenameSymbol>();
+        .register_type::<RenameSymbol>()
+        .register_type::<RequestHover>()
+        .register_type::<RequestSignatureHelp>()
+        .register_type::<ApplyCompletion>()
+        .register_type::<DismissCompletion>();
 }

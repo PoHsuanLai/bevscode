@@ -63,6 +63,35 @@ fn fold_commands_reach_an_unfocused_editor() {
 }
 
 #[test]
+fn fold_state_changed_is_triggered_on_the_editor() {
+    #[derive(Resource, Default)]
+    struct Seen(Vec<(Entity, usize, bool)>);
+
+    let mut app = input_app();
+    app.init_resource::<Seen>().add_observer(
+        |ev: On<crate::types::events::FoldStateChanged>, mut seen: ResMut<Seen>| {
+            seen.0.push((ev.entity, ev.start_line, ev.is_folded));
+        },
+    );
+    let editor = spawn_focused_editor(&mut app, "fn a() {\n    x\n}\n");
+    app.world_mut()
+        .get_mut::<FoldState>(editor)
+        .unwrap()
+        .regions
+        .push(crate::types::FoldRegion::new(
+            0,
+            2,
+            crate::types::FoldKind::Function,
+        ));
+    app.update();
+    app.world_mut().resource_mut::<Seen>().0.clear();
+
+    app.world_mut().trigger(ToggleFold { entity: editor });
+    app.update();
+    assert_eq!(app.world().resource::<Seen>().0, vec![(editor, 0, true)]);
+}
+
+#[test]
 fn escape_closes_go_to_line_before_it_drops_extra_carets() {
     let mut app = input_app();
     let editor = spawn_focused_editor(&mut app, "ab\ncd\n");

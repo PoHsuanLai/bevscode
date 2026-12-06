@@ -252,6 +252,42 @@ Declarative macros are replaced by derives and generics:
 - `bevy_lsp::LspServerCapabilities`' predicates are plain methods; their
   names and behaviour are unchanged.
 
+### Editor events target an editor
+
+The editor's messages become `EntityEvent`s that name the editor. Observe them
+with `app.add_observer(|ev: On<NavigateToFile>| …)`. Before, the inbound ones
+acted on whichever editor had focus, and the outbound ones didn't say which
+editor they came from.
+
+- **Outbound, triggered on the editor** (each has an `entity` field):
+  `FoldStateChanged`, `GlyphMarginClicked` (its `editor` field is now
+  `entity`), and with `lsp` `NavigateToFile`, `MultipleLocations` and
+  `WorkspaceEditRequested`. `lsp_ui::execute_code_action` takes `&mut Commands`
+  in place of a `MessageWriter<WorkspaceEditRequested>`.
+- **Inbound, with `lsp`**, in `input::commands` beside `RequestCompletion`:
+  - `HoverRequested { cursor_char }` → `RequestHover { entity, char_index }`.
+  - `SignatureHelpRequested { cursor_char }` →
+    `RequestSignatureHelp { entity, char_index }`.
+  - `CompletionApplied { item_index }` → `ApplyCompletion { entity, item_index }`.
+  - `CompletionDismissed` → `DismissCompletion { entity }`.
+- **Removed:**
+  - `CompletionRequested` and `RenameRequested`: use `RequestCompletion` and
+    `RenameSymbol`. The `editor_lsp` example no longer requests completion on
+    every buffer change. Typing already opens it.
+  - `SetLanguageRequested`: insert or remove the editor's `TreeSitterGrammar`.
+  - The `listen_*` systems those messages fed. The new observers are
+    `on_request_hover`, `on_request_signature_help`, `on_apply_completion` and
+    `on_dismiss_completion`.
+- Signature help opens after typing one of the server's signature-help
+  trigger characters. Before, nothing requested it.
+- `CompletionConfig::delay_ms`, `LspDebounceTimers::completion` and
+  `arm_completion` are removed: only `CompletionRequested` used them.
+- `input::CopyRequested` is internal now and names the editor it copied from.
+  The syntax-highlighted copy no longer reads focus.
+- `EditorUiPlugin`'s missing-`CursorIconPlugin` warning fires when the app has
+  a `Window`, not on `WinitPlugin`, so `bevscode` builds without Bevy's
+  `bevy_winit` feature.
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`

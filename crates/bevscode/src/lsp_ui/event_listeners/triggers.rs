@@ -1,4 +1,3 @@
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 use bevy_lsp::{
@@ -6,16 +5,13 @@ use bevy_lsp::{
     LspServerCapabilities,
 };
 
+use crate::input::commands::{RequestHover, RequestSignatureHelp};
 use crate::settings::{LspConfig, Suggest};
 use crate::text_view::InstancedText;
-use crate::types::events::{
-    CompletionRequested, HoverRequested, RenameRequested, SignatureHelpRequested,
-};
 use crate::types::CodeEditor;
 
 use super::super::state::{
-    CompletionLifecycle, HoverLifecycle, LspDebounceTimers, LspRenamePopup, LspSignatureHelpPopup,
-    PendingLspRequest, RenameLifecycle, SignatureLifecycle,
+    HoverLifecycle, LspDebounceTimers, LspSignatureHelpPopup, PendingLspRequest, SignatureLifecycle,
 };
 
 type DebounceRequestQuery<'w, 's> = Query<
@@ -27,21 +23,6 @@ type DebounceRequestQuery<'w, 's> = Query<
         &'static LspServerCapabilities,
         &'static mut LspDebounceTimers,
         &'static LspConfig,
-    ),
-    With<CodeEditor>,
->;
-
-type RenameRequestQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static InstancedText<RopeBuffer>,
-        Option<&'static LspDocument>,
-        &'static LspServerCapabilities,
-        &'static mut LspRenamePopup,
-        &'static mut RenameLifecycle,
-        Option<&'static LspDocumentOf>,
     ),
     With<CodeEditor>,
 >;
@@ -68,155 +49,71 @@ type DebounceTickQuery<'w, 's> = Query<
     (
         Entity,
         &'static mut LspDebounceTimers,
-        &'static mut CompletionLifecycle,
         &'static mut HoverLifecycle,
         Option<&'static LspDocumentOf>,
     ),
     With<CodeEditor>,
 >;
 
-pub fn listen_completion_requests(
-    mut events: MessageReader<CompletionRequested>,
-    mut query: DebounceRequestQuery,
-    input_focus: Res<InputFocus>,
-) {
-    let Some(focused) = input_focus.get() else {
-        return;
-    };
-    let Ok((buffer, lsp_document, caps, mut debounce, settings)) = query.get_mut(focused) else {
-        return;
-    };
-    let Some(lsp_document) = lsp_document else {
-        return;
-    };
-    let enc = caps.position_encoding();
-    for event in events.read() {
-        debounce.arm_completion(
-            settings.completion.delay_ms,
-            PendingLspRequest {
-                uri: lsp_document.uri.clone(),
-                position: rope_char_to_lsp_position(
-                    buffer.rope(),
-                    CharOffset(event.cursor_char),
-                    enc,
-                ),
-            },
-        );
-    }
-}
-
-pub fn listen_hover_requests(
-    mut events: MessageReader<HoverRequested>,
-    mut query: DebounceRequestQuery,
-    input_focus: Res<InputFocus>,
-) {
-    let Some(focused) = input_focus.get() else {
-        return;
-    };
-    let Ok((buffer, lsp_document, caps, mut debounce, settings)) = query.get_mut(focused) else {
-        return;
-    };
-    let Some(lsp_document) = lsp_document else {
-        return;
-    };
-    let enc = caps.position_encoding();
-    for event in events.read() {
-        debounce.arm_hover(
-            settings.hover.delay_ms,
-            PendingLspRequest {
-                uri: lsp_document.uri.clone(),
-                position: rope_char_to_lsp_position(
-                    buffer.rope(),
-                    CharOffset(event.cursor_char),
-                    enc,
-                ),
-            },
-        );
-    }
-}
-
-pub fn listen_rename_requests(
-    mut events: MessageReader<RenameRequested>,
-    mut query: RenameRequestQuery,
-    mut lsp_requests: MessageWriter<LspRequest>,
-    input_focus: Res<InputFocus>,
-) {
-    let Some(focused) = input_focus.get() else {
-        return;
-    };
-    let Ok((entity, buffer, lsp_document, caps, mut rename_state, mut rename_lifecycle, doc_of)) =
-        query.get_mut(focused)
+/// Arm the hover debounce for a [`RequestHover`].
+pub fn on_request_hover(trigger: On<RequestHover>, mut query: DebounceRequestQuery) {
+    let ev = trigger.event();
+    let Ok((buffer, Some(lsp_document), caps, mut debounce, settings)) = query.get_mut(ev.entity)
     else {
         return;
     };
-    let Some(lsp_document) = lsp_document else {
-        return;
-    };
-    let enc = caps.position_encoding();
-    for event in events.read() {
-        let position = rope_char_to_lsp_position(buffer.rope(), CharOffset(event.cursor_char), enc);
-        rename_state.start_prepare(position);
-        let id = rename_lifecycle.new_request();
-        lsp_requests.write(LspRequest::routed(
-            entity,
-            doc_of,
-            LspOutbound::PrepareRename {
-                uri: lsp_document.uri.clone(),
-                position,
-                id,
-            },
-        ));
-    }
+    debounce.arm_hover(
+        settings.hover.delay_ms,
+        PendingLspRequest {
+            uri: lsp_document.uri.clone(),
+            position: rope_char_to_lsp_position(
+                buffer.rope(),
+                CharOffset(ev.char_index),
+                caps.position_encoding(),
+            ),
+        },
+    );
 }
 
-pub fn listen_signature_help_requests(
-    mut events: MessageReader<SignatureHelpRequested>,
+/// Send `textDocument/signatureHelp` for a [`RequestSignatureHelp`].
+pub fn on_request_signature_help(
+    trigger: On<RequestSignatureHelp>,
     mut query: SignatureHelpRequestQuery,
     mut lsp_requests: MessageWriter<LspRequest>,
-    input_focus: Res<InputFocus>,
 ) {
-    let Some(focused) = input_focus.get() else {
-        return;
-    };
+    let ev = trigger.event();
     let Ok((
         entity,
         buffer,
-        lsp_document,
+        Some(lsp_document),
         caps,
         mut signature_state,
         mut signature_lifecycle,
         suggest,
         doc_of,
-    )) = query.get_mut(focused)
+    )) = query.get_mut(ev.entity)
     else {
         return;
     };
-    let Some(lsp_document) = lsp_document else {
-        return;
-    };
     if suggest.is_some_and(|s| !s.parameter_hints.enabled) {
-        let _ = events.read().count();
         return;
     }
-    let enc = caps.position_encoding();
-    for event in events.read() {
-        signature_state.dismiss();
-        signature_lifecycle.dismiss();
-        let id = signature_lifecycle.new_request();
-        lsp_requests.write(LspRequest::routed(
-            entity,
-            doc_of,
-            LspOutbound::SignatureHelp {
-                uri: lsp_document.uri.clone(),
-                position: rope_char_to_lsp_position(
-                    buffer.rope(),
-                    CharOffset(event.cursor_char),
-                    enc,
-                ),
-                id,
-            },
-        ));
-    }
+    signature_state.dismiss();
+    signature_lifecycle.dismiss();
+    let id = signature_lifecycle.new_request();
+    lsp_requests.write(LspRequest::routed(
+        entity,
+        doc_of,
+        LspOutbound::SignatureHelp {
+            uri: lsp_document.uri.clone(),
+            position: rope_char_to_lsp_position(
+                buffer.rope(),
+                CharOffset(ev.char_index),
+                caps.position_encoding(),
+            ),
+            id,
+        },
+    ));
 }
 
 /// Tick armed [`LspDebounceTimers`] across all editors and fire expired requests.
@@ -226,25 +123,7 @@ pub fn tick_lsp_debounce_timers(
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
     let dt = time.delta();
-    for (entity, mut debounce, mut completion_lifecycle, mut hover_lifecycle, doc_of) in &mut query
-    {
-        if let Some(debounced) = debounce.completion.as_mut() {
-            debounced.timer.tick(dt);
-            if debounced.timer.is_finished() {
-                let req = debounce.completion.take().expect("just ticked").request;
-                let id = completion_lifecycle.new_request();
-                lsp_requests.write(LspRequest::routed(
-                    entity,
-                    doc_of,
-                    LspOutbound::Completion {
-                        uri: req.uri,
-                        position: req.position,
-                        id,
-                    },
-                ));
-            }
-        }
-
+    for (entity, mut debounce, mut hover_lifecycle, doc_of) in &mut query {
         if let Some(debounced) = debounce.hover.as_mut() {
             debounced.timer.tick(dt);
             if debounced.timer.is_finished() {

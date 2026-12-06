@@ -237,9 +237,13 @@ impl Plugin for EditorUiPlugin {
         // The editor's `EntityCursor` only reaches the window through Bevy's
         // `CursorIconPlugin` (Feathers adds it; `DefaultPlugins` does not).
         // Optional, so a warning rather than a panic.
-        if app.is_plugin_added::<bevy::winit::WinitPlugin>()
-            && !app.is_plugin_added::<bevy::picking::cursor::CursorIconPlugin>()
-        {
+        let has_window = app
+            .world_mut()
+            .query::<&bevy::window::Window>()
+            .iter(app.world())
+            .next()
+            .is_some();
+        if has_window && !app.is_plugin_added::<bevy::picking::cursor::CursorIconPlugin>() {
             warn!(
                 "bevscode: the editor's cursor icon needs `bevy::picking::cursor::CursorIconPlugin`; \
                  without it the pointer stays an arrow over the text."

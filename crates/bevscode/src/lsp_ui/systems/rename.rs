@@ -15,9 +15,12 @@ use bevy_lsp::{
     LspRequest, LspRequestId, LspServerCapabilities, PositionEncoding, PrepareRenameOutcome,
 };
 
-/// Message emitted when a workspace edit needs to be applied.
-#[derive(bevy::prelude::Message, Clone, Debug)]
+/// Triggered on the editor when an LSP workspace edit (rename, code action)
+/// touches files the editor doesn't hold. Applying it is the app's job.
+#[derive(EntityEvent, Clone, Debug)]
 pub struct WorkspaceEditRequested {
+    /// The editor the edit came from.
+    pub entity: Entity,
     pub edit: WorkspaceEdit,
 }
 
@@ -58,7 +61,7 @@ pub struct RenameResponseRow {
 pub fn on_lsp_rename(
     trigger: On<LspRenameResponse>,
     mut q: Query<RenameResponseRow, With<CodeEditor>>,
-    mut workspace_edit_events: MessageWriter<WorkspaceEditRequested>,
+    mut commands: Commands,
 ) {
     let ev = trigger.event();
     let Ok(row) = q.get_mut(ev.entity) else {
@@ -91,7 +94,10 @@ pub fn on_lsp_rename(
         if let Some(doc) = lsp_document {
             strip_edits_for_uri(&mut forwarded, &doc.uri);
         }
-        workspace_edit_events.write(WorkspaceEditRequested { edit: forwarded });
+        commands.trigger(WorkspaceEditRequested {
+            entity: ev.entity,
+            edit: forwarded,
+        });
     }
     rename_state.dismiss();
 }

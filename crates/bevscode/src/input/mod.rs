@@ -29,4 +29,4 @@ pub use mouse::{
     on_ctrl_click_goto_definition, on_pointer_move_for_hover, on_pointer_out_for_hover,
     tick_lsp_hover_timer,
 };
-pub use queue_filter::CopyRequested;
+pub(crate) use queue_filter::CopyRequested;

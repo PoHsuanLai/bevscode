@@ -7,6 +7,5 @@
 //! `HighlightRange`s into colored `LineSegment`s.
 
 pub mod highlighter;
-pub mod language_swap;
 
 pub use highlighter::map_highlight_color;

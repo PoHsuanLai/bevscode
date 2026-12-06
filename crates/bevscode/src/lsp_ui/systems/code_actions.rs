@@ -67,12 +67,15 @@ pub fn execute_code_action(
     document_of: Option<&LspDocumentOf>,
     action: &CodeActionOrCommand,
     lsp_requests: &mut MessageWriter<LspRequest>,
-    workspace_edits: &mut MessageWriter<WorkspaceEditRequested>,
+    commands: &mut Commands,
 ) {
     match action {
         CodeActionOrCommand::Action(action) => {
             if let Some(edit) = &action.edit {
-                workspace_edits.write(WorkspaceEditRequested { edit: edit.clone() });
+                commands.trigger(WorkspaceEditRequested {
+                    entity,
+                    edit: edit.clone(),
+                });
             }
 
             if let Some(command) = &action.command {

@@ -17,10 +17,13 @@ use bevy_instanced_text_editor::{CodeEditQueue, TextEditQueue};
 use crate::types::{CodeEditor, GotoLineState};
 
 /// A queued `Copy` on an editor, so bevscode can put the syntax-highlighted
-/// copy on the clipboard after the editor's plain one.
-#[derive(Message, Clone, Copy, Debug, Default, Reflect)]
-#[reflect(Clone, Debug, Default)]
-pub struct CopyRequested;
+/// copy on the clipboard after the editor's plain one. A message rather than
+/// an `EntityEvent` because the reader must run after the editor applies its
+/// queue, not when the copy is queued.
+#[derive(Message, Clone, Copy, Debug)]
+pub(crate) struct CopyRequested {
+    pub(crate) entity: Entity,
+}
 
 /// Editors that got an Escape press this frame. The editor queues
 /// `CollapseSelection` for it, but other code may queue that edit too, so the
@@ -92,7 +95,7 @@ type FilterQueues<'w, 's> = Query<
 /// - a queued `Copy` also requests the syntax-highlighted copy;
 /// - a queued `Backspace` arms the completion refilter.
 #[allow(clippy::too_many_arguments)]
-pub fn filter_focused_queue(
+pub(crate) fn filter_focused_queue(
     input_focus: Res<InputFocus>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut queues: FilterQueues,
@@ -204,7 +207,7 @@ pub fn filter_focused_queue(
             }
         }
         if matches!(edit, TextEdit::Copy) {
-            copy.write(CopyRequested);
+            copy.write(CopyRequested { entity: focused });
         }
         #[cfg(feature = "lsp")]
         if matches!(edit, TextEdit::Backspace) {

@@ -39,9 +39,8 @@ pub mod prelude {
         InlineDecorationsTheme, PopupData, RenamePopupData, SignatureHelpPopupData,
     };
     pub use super::event_listeners::{
-        listen_apply_completion, listen_completion_requests, listen_dismiss_completion,
-        listen_hover_requests, listen_rename_requests, listen_signature_help_requests,
-        listen_text_edit_events,
+        listen_text_edit_events, on_apply_completion, on_dismiss_completion, on_request_hover,
+        on_request_signature_help,
     };
     pub use super::sync::{
         sync_code_actions_popup, sync_completion_popup, sync_document_highlights, sync_hover_popup,
