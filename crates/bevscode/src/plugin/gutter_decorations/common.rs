@@ -7,13 +7,11 @@
 //! lines to draw and which Components to spawn — instead of repeating
 //! the per-frame pooling bookkeeping in three places.
 
-use std::collections::HashMap;
-
 use bevy::prelude::*;
 
 use crate::display_map::VisibleLines;
 
-/// Resolved per-row vertical placement in the gutter container's
+/// Resolved per-row vertical placement in a gutter part's
 /// logical px space.
 pub(crate) struct RowGeometry {
     pub top_px: f32,
@@ -23,7 +21,7 @@ pub(crate) struct RowGeometry {
 impl RowGeometry {
     /// Where `buffer_line`'s first row is, from the editor's
     /// [`VisibleLines`] at its current scroll `scroll_y`, in px from the
-    /// editor's (and the gutter container's) top edge. `None` when the line
+    /// editor's top edge (a part's too: the row aligns them). `None` when the line
     /// isn't laid out (off screen or folded away).
     pub(crate) fn compute(
         buffer_line: usize,
@@ -36,29 +34,6 @@ impl RowGeometry {
             line_height_px: row.height,
         })
     }
-}
-
-/// Group existing child entities by their owning editor so each
-/// per-editor sync pass can index into its own slice. Returns a map
-/// keyed by the editor Entity; the per-editor `Vec<Entity>` is the
-/// pool the caller reuses (re-position + tint) or appends to (spawn).
-///
-/// `marker_editor` projects the marker Component back to its owning
-/// editor (e.g. `|gi: &GutterIcon| gi.editor`).
-pub(crate) fn group_pools_by_editor<'a, M, I, F>(
-    items: I,
-    marker_editor: F,
-) -> HashMap<Entity, Vec<Entity>>
-where
-    I: Iterator<Item = (Entity, &'a M)>,
-    M: 'a,
-    F: Fn(&M) -> Entity,
-{
-    let mut by_editor: HashMap<Entity, Vec<Entity>> = HashMap::new();
-    for (id, marker) in items {
-        by_editor.entry(marker_editor(marker)).or_default().push(id);
-    }
-    by_editor
 }
 
 /// The buffer line painted at editor-local `local_y` (what

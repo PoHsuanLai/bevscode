@@ -8,12 +8,12 @@
 
 use bevy::prelude::*;
 
-use crate::settings::EditorUi;
-use crate::types::{CodeEditor, GutterContainer};
+use crate::gutter::{EditorPartOf, GlyphMargin};
+use crate::types::CodeEditor;
 use crate::ui_kit::GutterTokens;
 
 use super::bars::{DecorationKind, GutterDecorations};
-use super::common::{diff_place, group_pools_by_editor, RowGeometry};
+use super::common::{diff_place, RowGeometry};
 use super::icons::IconAtlas;
 
 /// One marker in the glyph-margin column.
@@ -56,47 +56,45 @@ pub struct GlyphMarkers(pub Vec<GlyphMarker>);
 #[derive(Component, Reflect, Clone, Copy)]
 #[reflect(Component)]
 pub struct GutterIcon {
-    pub editor: Entity,
     pub line: usize,
 }
+
+type IconEditors<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static GlyphMarkers,
+        &'static GutterDecorations,
+        &'static crate::display_map::VisibleLines,
+        &'static bevy::ui::ScrollPosition,
+        &'static TextFont,
+        &'static bevy::text::LineHeight,
+    ),
+    With<CodeEditor>,
+>;
 
 pub(crate) fn sync_gutter_icons(
     mut commands: Commands,
     atlas: Option<Res<IconAtlas>>,
     tokens: Option<Res<GutterTokens>>,
-    editors: Query<
-        (
-            Entity,
-            &GlyphMarkers,
-            &GutterDecorations,
-            &EditorUi,
-            crate::settings::GutterLayoutView,
-        ),
-        With<CodeEditor>,
-    >,
-    mut existing: Query<(
-        Entity,
-        &GutterIcon,
-        &mut Node,
-        &mut ImageNode,
-        &mut Visibility,
-    )>,
-    containers: Query<(Entity, &GutterContainer)>,
+    parts: Query<(Entity, &GlyphMargin, &EditorPartOf, Option<&Children>)>,
+    editors: IconEditors,
+    mut existing: Query<(&mut GutterIcon, &mut Node, &mut ImageNode, &mut Visibility)>,
 ) {
     let Some(atlas) = atlas else {
         return;
     };
     let tokens = tokens.map(|t| t.clone()).unwrap_or_default();
 
-    let mut by_editor = group_pools_by_editor(
-        existing.iter().map(|(id, gi, ..)| (id, gi)),
-        |gi: &GutterIcon| gi.editor,
-    );
-
-    for (editor_entity, markers, decorations, ui, gl) in editors.iter() {
-        if !ui.glyph_margin || gl.gutter.glyph.is_empty() {
+    for (part, margin, part_of, children) in &parts {
+        let Ok((markers, decorations, visible, scroll, font, line_height)) = editors.get(part_of.0)
+        else {
             continue;
-        }
+        };
+        let column = crate::gutter::glyph_margin_width(
+            margin,
+            crate::gutter::editor_line_height(font, line_height),
+        );
 
         let mut desired: Vec<(usize, Handle<Image>, Color)> = Vec::new();
         for m in &markers.0 {
@@ -108,91 +106,82 @@ pub(crate) fn sync_gutter_icons(
             }
         }
 
-        let pool = by_editor.entry(editor_entity).or_default();
+        let mut pool: Vec<Entity> = children
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|child| existing.contains(*child))
+            .collect();
 
-        // Pool slot N corresponds to `desired[N]` permanently across
-        // frames. Hidden lines (collapsed inside a fold) get their slot
-        // hidden in place rather than skipped-and-compacted, so the
-        // remaining slots retain their original `(line, kind)` and
-        // their image handle never has to change.
+        // Pool slot N corresponds to `desired[N]` across frames. Hidden
+        // lines (inside a fold) get their slot hidden in place rather than
+        // skipped, so the other slots keep their `(line, kind)`.
         for (idx, (line, handle, color)) in desired.iter().enumerate() {
-            let geom = RowGeometry::compute(*line, gl.visible, gl.scroll.y);
             let line = *line;
             let color = *color;
-            let handle = handle.clone();
-
-            if let Some(geom) = geom {
-                let icon_size = (gl.gutter.glyph.width.min(geom.line_height_px)
-                    * tokens.glyph_icon_scale)
-                    .round()
-                    .max(8.0);
-                let optical_lift = (geom.line_height_px * 0.05).round();
-                let icon_left = gl.gutter.glyph.place_square(icon_size).round();
-                // Bias the icon slightly above geometric centre so it
-                // tracks the digits' optical centre (which sits above
-                // the row's mid-line because of the descender).
-                let icon_top =
-                    (geom.top_px + (geom.line_height_px - icon_size) * 0.5 - optical_lift).round();
-
+            let Some(geom) = RowGeometry::compute(line, visible, scroll.y) else {
                 if let Some(&entity) = pool.get(idx) {
-                    if let Ok((_, _gi, mut node, mut image, mut vis)) = existing.get_mut(entity) {
-                        diff_place(&mut node, icon_left, icon_top, icon_size, icon_size);
-                        if image.color != color {
-                            image.color = color;
+                    if let Ok((_, _, _, mut vis)) = existing.get_mut(entity) {
+                        if *vis != Visibility::Hidden {
+                            *vis = Visibility::Hidden;
                         }
-                        if *vis != Visibility::Inherited {
-                            *vis = Visibility::Inherited;
-                        }
-                        commands.entity(entity).insert(GutterIcon {
-                            editor: editor_entity,
-                            line,
-                        });
-                    }
-                } else {
-                    let id = commands
-                        .spawn((
-                            GutterIcon {
-                                editor: editor_entity,
-                                line,
-                            },
-                            ImageNode::new(handle).with_color(color),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(icon_left),
-                                top: Val::Px(icon_top),
-                                width: Val::Px(icon_size),
-                                height: Val::Px(icon_size),
-                                overflow: Overflow::clip(),
-                                ..default()
-                            },
-                            bevy::picking::Pickable::IGNORE,
-                            Name::new("GutterIcon"),
-                        ))
-                        .id();
-                    if let Some(parent) = containers
-                        .iter()
-                        .find_map(|(eid, c)| (c.editor == editor_entity).then_some(eid))
-                    {
-                        commands.entity(parent).add_child(id);
-                    }
-                    pool.push(id);
-                }
-            } else if let Some(&entity) = pool.get(idx) {
-                // Buffer line is hidden by a fold (or layout hasn't
-                // produced it yet) — keep the entity but hide it in
-                // place so its slot identity is preserved.
-                if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
-                    if *vis != Visibility::Hidden {
-                        *vis = Visibility::Hidden;
                     }
                 }
+                continue;
+            };
+            let icon_size = (column.min(geom.line_height_px) * tokens.glyph_icon_scale)
+                .round()
+                .max(8.0);
+            let optical_lift = (geom.line_height_px * 0.05).round();
+            let icon_left = ((column - icon_size) * 0.5).round();
+            // Bias the icon slightly above geometric centre so it tracks
+            // the digits' optical centre.
+            let icon_top =
+                (geom.top_px + (geom.line_height_px - icon_size) * 0.5 - optical_lift).round();
+
+            if let Some(&entity) = pool.get(idx) {
+                if let Ok((mut icon, mut node, mut image, mut vis)) = existing.get_mut(entity) {
+                    diff_place(&mut node, icon_left, icon_top, icon_size, icon_size);
+                    if image.image != *handle {
+                        image.image = handle.clone();
+                    }
+                    if image.color != color {
+                        image.color = color;
+                    }
+                    if *vis != Visibility::Inherited {
+                        *vis = Visibility::Inherited;
+                    }
+                    if icon.line != line {
+                        icon.line = line;
+                    }
+                }
+            } else {
+                let id = commands
+                    .spawn((
+                        GutterIcon { line },
+                        ImageNode::new(handle.clone()).with_color(color),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(icon_left),
+                            top: Val::Px(icon_top),
+                            width: Val::Px(icon_size),
+                            height: Val::Px(icon_size),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        bevy::picking::Pickable::IGNORE,
+                        Name::new("GutterIcon"),
+                        ChildOf(part),
+                    ))
+                    .id();
+                pool.push(id);
             }
         }
 
-        // Any pool entries past `desired.len()` came from a previous
-        // frame with more markers; hide them.
+        // Pool entries past `desired.len()` came from a frame with more
+        // markers; hide them.
         for &entity in pool.iter().skip(desired.len()) {
-            if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
+            if let Ok((_, _, _, mut vis)) = existing.get_mut(entity) {
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }

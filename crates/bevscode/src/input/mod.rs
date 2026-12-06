@@ -15,8 +15,5 @@ pub mod mouse;
 pub mod queue_filter;
 pub mod rope_search;
 
-pub use mouse::{
-    on_alt_click, on_click_past_eol_unfold, on_fold_gutter_press, on_pointer_leave_reset_hover,
-    on_pointer_move_for_gutter_hover,
-};
+pub use mouse::{on_alt_click, on_click_past_eol_unfold, on_pointer_leave_reset_hover};
 pub(crate) use queue_filter::CopyRequested;

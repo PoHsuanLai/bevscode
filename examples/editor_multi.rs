@@ -115,34 +115,44 @@ fn spawn_two_editors(
         Name::new("RightCamera"),
     ));
 
-    let left = commands
-        .spawn((
-            CodeEditor,
-            font.clone(),
-            faces.clone(),
+    let left = bevscode::gutter::spawn_code_editor(
+        &mut commands,
+        (
             Node {
                 width: Val::Px(log_half),
                 height: Val::Px(log_h),
                 ..default()
             },
+            left_layer.clone(),
+        ),
+        (
+            CodeEditor,
+            font.clone(),
+            faces.clone(),
             left_layer,
             Name::new("LeftEditor"),
-        ))
-        .id();
-    let right = commands
-        .spawn((
-            CodeEditor,
-            font,
-            faces,
+        ),
+    )
+    .editor;
+    let right = bevscode::gutter::spawn_code_editor(
+        &mut commands,
+        (
             Node {
                 width: Val::Px(window.width() - log_half),
                 height: Val::Px(log_h),
                 ..default()
             },
+            right_layer.clone(),
+        ),
+        (
+            CodeEditor,
+            font,
+            faces,
             right_layer,
             Name::new("RightEditor"),
-        ))
-        .id();
+        ),
+    )
+    .editor;
 
     input_focus.set(left, bevy::input_focus::FocusCause::Navigated);
 

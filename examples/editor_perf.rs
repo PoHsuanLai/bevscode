@@ -57,15 +57,15 @@ fn main() {
 }
 
 fn spawn_editor(mut commands: Commands) {
-    commands.spawn((
-        CodeEditor,
+    bevscode::gutter::spawn_code_editor(
+        &mut commands,
         Node {
             width: percent(100),
             height: percent(100),
             ..default()
         },
-        Name::new("CodeEditor"),
-    ));
+        CodeEditor,
+    );
 }
 
 fn setup_camera(mut commands: Commands) {

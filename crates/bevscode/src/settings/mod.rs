@@ -7,12 +7,12 @@
 //! ```rust,ignore
 //! commands.spawn((
 //!     CodeEditor,
-//!     EditorUi { line_numbers: LineNumbers::Off, ..default() },
+//!     Folding { show_controls: ShowFoldingControls::Always, ..default() },
 //!     Indentation { insert_spaces: false, tab_size: 2, ..default() },
 //! ));
 //! ```
 //!
-//! Or mutate at runtime via `Query<&mut EditorUi, With<CodeEditor>>`.
+//! Or mutate at runtime via `Query<&mut Folding, With<CodeEditor>>`.
 //!
 //! Field names follow Monaco's `IEditorOptions` for parity.
 
@@ -22,7 +22,6 @@ mod cursor;
 mod folding;
 mod guides;
 mod misc;
-mod padding;
 mod render_settings;
 mod rulers;
 mod scroll;
@@ -42,7 +41,6 @@ pub use cursor::*;
 pub use folding::*;
 pub use guides::*;
 pub use misc::*;
-pub use padding::*;
 pub use render_settings::*;
 pub use rulers::*;
 pub use scroll::*;

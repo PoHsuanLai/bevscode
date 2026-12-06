@@ -375,16 +375,17 @@ fn line_numbers_skip_the_rows_a_wrapped_line_continues_on() {
     app.world_mut()
         .run_system_once(crate::display_map::publish_visible_lines)
         .unwrap();
+    app.world_mut().spawn((
+        crate::gutter::LineNumbers::default(),
+        crate::gutter::EditorPartOf(entity),
+    ));
     app.world_mut()
-        .run_system_once(crate::plugin::line_numbers::setup_gutter_text_view)
-        .unwrap();
-    app.world_mut()
-        .run_system_once(crate::plugin::line_numbers::sync_gutter_text_view)
+        .run_system_once(crate::plugin::line_numbers::sync_line_numbers)
         .unwrap();
 
     let mut views = app
         .world_mut()
-        .query::<(&crate::types::GutterTextView, &InstancedText<String>)>();
+        .query::<(&crate::gutter::LineNumbers, &InstancedText<String>)>();
     let (_, text) = views.single(app.world()).unwrap();
     let mut expected = vec!["1"];
     expected.extend(std::iter::repeat_n("", continuations));
@@ -426,17 +427,330 @@ fn a_gutter_spawned_late_is_filled() {
     app.world_mut()
         .run_system_once(crate::display_map::publish_visible_lines)
         .unwrap();
-    app.add_systems(Update, crate::plugin::line_numbers::sync_gutter_text_view);
+    app.add_systems(Update, crate::plugin::line_numbers::sync_line_numbers);
     app.update();
     app.update();
-    app.world_mut()
-        .run_system_once(crate::plugin::line_numbers::setup_gutter_text_view)
-        .unwrap();
+    app.world_mut().spawn((
+        crate::gutter::LineNumbers::default(),
+        crate::gutter::EditorPartOf(entity),
+    ));
     app.update();
 
     let mut views = app
         .world_mut()
-        .query::<(&crate::types::GutterTextView, &InstancedText<String>)>();
+        .query::<(&crate::gutter::LineNumbers, &InstancedText<String>)>();
     let (_, text) = views.single(app.world()).unwrap();
     assert_eq!(text.as_str(), "1\n2\n3");
+}
+
+/// Primary press on `entity` (a node `size` px) at node-local `local_pos`.
+fn press(app: &mut App, entity: Entity, size: Vec2, local_pos: Vec2) {
+    let norm = local_pos / size - Vec2::splat(0.5);
+    let camera = app.world_mut().spawn_empty().id();
+    let window = app.world_mut().spawn_empty().id();
+    let target = bevy::window::WindowRef::Entity(window)
+        .normalize(None)
+        .unwrap();
+    app.world_mut().trigger(PointerPress {
+        entity,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(target),
+                position: local_pos,
+            },
+        ),
+        button: PointerButton::Primary,
+        hit: HitData::new(camera, 0.0, Some(norm.extend(0.0)), None),
+        count: 1,
+    });
+    app.world_mut().flush();
+}
+
+const PART: Vec2 = Vec2::new(20.0, NODE.y);
+
+/// A gutter part of `entity`, laid out beside it.
+fn spawn_part(app: &mut App, entity: Entity, part: impl Bundle) -> Entity {
+    app.world_mut()
+        .spawn((
+            part,
+            crate::gutter::EditorPartOf(entity),
+            ComputedNode {
+                size: PART,
+                inverse_scale_factor: 1.0,
+                ..default()
+            },
+        ))
+        .id()
+}
+
+/// The row of `buffer_line`'s first row, `VisibleLines`-relative.
+fn row_y(app: &App, entity: Entity, buffer_line: u32) -> f32 {
+    app.world()
+        .get::<crate::display_map::VisibleLines>(entity)
+        .unwrap()
+        .first_row_of(buffer_line, 0.0)
+        .unwrap()
+        .y
+}
+
+/// A press on the fold gutter beside a wrapped line's successor folds the
+/// region starting there, not one the wrap shifted it onto.
+#[test]
+fn a_press_on_the_fold_gutter_toggles_the_fold_beside_it() {
+    let mut app = app();
+    app.add_observer(crate::gutter::on_fold_gutter_press);
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    app.world_mut()
+        .get_mut::<FoldState>(entity)
+        .unwrap()
+        .add_region(crate::types::fold::FoldRegion::new(
+            1,
+            2,
+            crate::types::fold::FoldKind::Block,
+        ));
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    let gutter = spawn_part(&mut app, entity, crate::gutter::FoldGutter);
+    let y = row_y(&app, entity, 1) + LINE_H / 2.0;
+
+    press(&mut app, gutter, PART, Vec2::new(5.0, y));
+    assert!(app
+        .world()
+        .get::<FoldState>(entity)
+        .unwrap()
+        .is_folded_line(1));
+    press(&mut app, gutter, PART, Vec2::new(5.0, y));
+    assert!(!app
+        .world()
+        .get::<FoldState>(entity)
+        .unwrap()
+        .is_folded_line(1));
+}
+
+#[test]
+fn a_press_on_the_glyph_margin_reports_the_line_beside_it() {
+    #[derive(Resource, Default)]
+    struct Clicks(Vec<(Entity, usize)>);
+    let mut app = app();
+    app.init_resource::<Clicks>()
+        .add_observer(crate::gutter::on_glyph_margin_press)
+        .add_observer(
+            |click: On<crate::plugin::GlyphMarginClicked>, mut clicks: ResMut<Clicks>| {
+                clicks.0.push((click.entity, click.line));
+            },
+        );
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    let margin = spawn_part(&mut app, entity, crate::gutter::GlyphMargin::default());
+    let y = row_y(&app, entity, 2) + LINE_H / 2.0;
+
+    press(&mut app, margin, PART, Vec2::new(5.0, y));
+    assert_eq!(app.world().resource::<Clicks>().0, [(entity, 2)]);
+}
+
+#[test]
+fn parts_are_sized_from_their_editor() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    let numbers = spawn_part(&mut app, entity, crate::gutter::LineNumbers::default());
+    let margin = spawn_part(&mut app, entity, crate::gutter::GlyphMargin::default());
+    let fold = spawn_part(&mut app, entity, crate::gutter::FoldGutter);
+    let bars = spawn_part(&mut app, entity, crate::gutter::ChangeBars { width: 3.0 });
+    app.world_mut()
+        .get_mut::<Node>(numbers)
+        .unwrap()
+        .padding
+        .left = Val::Px(2.0);
+    app.world_mut()
+        .run_system_once(crate::gutter::size_gutter_parts)
+        .unwrap();
+    let width = |part| app.world().get::<Node>(part).unwrap().width;
+    // Four lines: one digit, padded to `min_chars` (2), plus the padding.
+    assert_eq!(width(numbers), Val::Px(2.0 * CELL_W + 2.0));
+    assert_eq!(width(margin), Val::Px(LINE_H));
+    assert_eq!(width(fold), Val::Px(LINE_H));
+    assert_eq!(width(bars), Val::Px(3.0));
+    assert_eq!(
+        app.world().get::<Node>(numbers).unwrap().overflow,
+        Overflow::clip()
+    );
+}
+
+#[test]
+fn parts_take_their_editors_render_layers() {
+    use bevy::camera::visibility::RenderLayers;
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, "a\n");
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(RenderLayers::layer(3));
+    let part = spawn_part(&mut app, entity, crate::gutter::FoldGutter);
+    app.world_mut()
+        .run_system_once(crate::gutter::sync_part_render_layers)
+        .unwrap();
+    assert_eq!(
+        app.world().get::<RenderLayers>(part),
+        Some(&RenderLayers::layer(3))
+    );
+    app.world_mut().entity_mut(entity).remove::<RenderLayers>();
+    app.world_mut()
+        .run_system_once(crate::gutter::sync_part_render_layers)
+        .unwrap();
+    assert!(app.world().get::<RenderLayers>(part).is_none());
+}
+
+#[test]
+fn spawn_code_editor_puts_the_parts_before_the_editor() {
+    let mut app = app();
+    let spawned = app
+        .world_mut()
+        .run_system_once(|mut commands: Commands| {
+            crate::gutter::spawn_code_editor(
+                &mut commands,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    width: Val::Px(300.0),
+                    ..default()
+                },
+                CodeEditor,
+            )
+        })
+        .unwrap();
+    let world = app.world();
+    let children: Vec<Entity> = world.get::<Children>(spawned.row).unwrap().iter().collect();
+    assert_eq!(children.len(), 6);
+    assert_eq!(children[5], spawned.editor);
+    assert!(world
+        .get::<crate::gutter::GlyphMargin>(children[0])
+        .is_some());
+    assert!(world
+        .get::<crate::gutter::LineNumbers>(children[1])
+        .is_some());
+    assert!(world
+        .get::<crate::gutter::FoldGutter>(children[2])
+        .is_some());
+    assert!(world
+        .get::<crate::gutter::ChangeBars>(children[3])
+        .is_some());
+    assert!(world
+        .get::<crate::gutter::GutterSeparator>(children[4])
+        .is_some());
+    let parts = world
+        .get::<crate::gutter::EditorParts>(spawned.editor)
+        .unwrap();
+    assert_eq!(parts.parts(), &children[..5]);
+    // The host's row `Node` keeps its size but is made a stretched row.
+    let row_node = world.get::<Node>(spawned.row).unwrap();
+    assert_eq!(row_node.width, Val::Px(300.0));
+    assert_eq!(row_node.flex_direction, FlexDirection::Row);
+    assert_eq!(row_node.align_items, AlignItems::Stretch);
+    let editor_node = world.get::<Node>(spawned.editor).unwrap();
+    assert_eq!(editor_node.flex_grow, 1.0);
+}
+
+#[test]
+fn a_press_on_a_line_number_puts_the_caret_on_that_line() {
+    let mut app = app();
+    app.add_observer(crate::gutter::on_line_numbers_press);
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    let numbers = spawn_part(&mut app, entity, crate::gutter::LineNumbers::default());
+    let y = row_y(&app, entity, 2) + LINE_H / 2.0;
+
+    press(&mut app, numbers, PART, Vec2::new(5.0, y));
+    let head = app
+        .world()
+        .get::<SelectionState>(entity)
+        .unwrap()
+        .selections
+        .primary()
+        .head_offset()
+        .0;
+    let line_2: usize = WRAPPED_THEN_INDENTED
+        .split('\n')
+        .take(2)
+        .map(|l| l.len() + 1)
+        .sum();
+    assert_eq!(head, line_2);
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(entity));
+}
+
+#[test]
+fn a_wheel_over_a_part_scrolls_its_editor() {
+    use bevy::picking::events::PointerScroll;
+    #[derive(Resource, Default)]
+    struct Scrolled(Vec<Entity>);
+    let mut app = app();
+    app.init_resource::<Scrolled>()
+        .add_observer(crate::gutter::forward_part_scroll)
+        .add_observer(|scroll: On<PointerScroll>, mut seen: ResMut<Scrolled>| {
+            seen.0.push(scroll.entity);
+        });
+    let entity = spawn_wrapped_editor(&mut app, "a\n");
+    let part = spawn_part(&mut app, entity, crate::gutter::LineNumbers::default());
+    let camera = app.world_mut().spawn_empty().id();
+    let window = app.world_mut().spawn_empty().id();
+    let target = bevy::window::WindowRef::Entity(window)
+        .normalize(None)
+        .unwrap();
+    app.world_mut().trigger(PointerScroll {
+        entity: part,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(target),
+                position: Vec2::ZERO,
+            },
+        ),
+        unit: bevy::input::mouse::MouseScrollUnit::Line,
+        x: 0.0,
+        y: -1.0,
+        phase: bevy::input::touch::TouchPhase::Moved,
+        hit: HitData::new(camera, 0.0, None, None),
+    });
+    app.world_mut().flush();
+    assert!(app.world().resource::<Scrolled>().0.contains(&entity));
+}
+
+#[test]
+fn a_part_whose_editor_despawns_is_emptied() {
+    let mut app = app();
+    app.add_observer(crate::gutter::on_part_unlinked);
+    let entity = spawn_wrapped_editor(&mut app, "a\nb\n");
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(bevy_instanced_text::MonoFontFaces::default());
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    let numbers = spawn_part(&mut app, entity, crate::gutter::LineNumbers::default());
+    let marker = app.world_mut().spawn(ChildOf(numbers)).id();
+    app.world_mut()
+        .run_system_once(crate::plugin::line_numbers::sync_line_numbers)
+        .unwrap();
+    assert!(!app
+        .world()
+        .get::<InstancedText<String>>(numbers)
+        .unwrap()
+        .is_empty());
+
+    app.world_mut().despawn(entity);
+    app.world_mut().flush();
+    assert!(app
+        .world()
+        .get::<InstancedText<String>>(numbers)
+        .unwrap()
+        .is_empty());
+    assert!(app.world().get_entity(marker).is_err());
+    assert_eq!(
+        app.world().get::<Node>(numbers).unwrap().width,
+        Val::Px(0.0)
+    );
 }

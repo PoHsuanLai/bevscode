@@ -149,20 +149,25 @@ fn layout_panes(
         Name::new("PaneDivider"),
     ));
 
-    let editor = commands
-        .spawn((
-            CodeEditor,
-            font.clone(),
-            faces.clone(),
+    let editor = bevscode::gutter::spawn_code_editor(
+        &mut commands,
+        (
             Node {
                 width: Val::Px(log_half),
                 height: Val::Px(log_h),
                 ..default()
             },
+            editor_layer.clone(),
+        ),
+        (
+            CodeEditor,
+            font.clone(),
+            faces.clone(),
             editor_layer,
             Name::new("Editor"),
-        ))
-        .id();
+        ),
+    )
+    .editor;
     input_focus.set(editor, bevy::input_focus::FocusCause::Navigated);
 
     // Terminal — right pane.

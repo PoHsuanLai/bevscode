@@ -17,7 +17,7 @@
 
 use super::plugin::DisplayMapPlugin;
 use crate::plugin::syntax_highlighting::SyntaxPlugin;
-use crate::settings::{BracketConfig, EditorDecorationColors, EditorUi, Indentation, SyntaxColors};
+use crate::settings::{BracketConfig, EditorDecorationColors, Indentation, SyntaxColors};
 use crate::types::{BracketMatchState, CodeEditor, CursorState, FoldState, SelectionState};
 use bevy::asset::{Assets, Handle};
 use bevy::ecs::system::RunSystemOnce;
@@ -117,7 +117,6 @@ fn spawn_test_editor(app: &mut App, text: &str) -> Entity {
         BackgroundColor(crate::settings::DEFAULT_BACKGROUND),
         EditorDecorationColors::default(),
         SyntaxColors::dark().clone(),
-        EditorUi::default(),
         Indentation::default(),
     );
     let editor_state_bundle = (

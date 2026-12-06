@@ -30,7 +30,6 @@ pub use self::click::GlyphMarginClicked;
 pub use self::icons::IconAtlas;
 pub use self::markers::{GlyphKind, GlyphMarker, GlyphMarkers, GutterIcon};
 
-pub use self::click::on_glyph_margin_press;
 pub use self::common::buffer_line_at_y;
 
 pub(crate) use self::bars::sync_gutter_decoration_bars;

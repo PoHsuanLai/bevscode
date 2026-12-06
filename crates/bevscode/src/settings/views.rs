@@ -101,16 +101,6 @@ impl EditorRenderViewItem<'_, '_> {
     }
 }
 
-/// Gutter-side layout: the editor's visible rows, its scroll and the
-/// gutter's columns. Used by gutter decoration sync systems (chevrons,
-/// markers, bars).
-#[derive(QueryData)]
-pub struct GutterLayoutView {
-    pub visible: &'static crate::display_map::VisibleLines,
-    pub scroll: &'static bevy::ui::ScrollPosition,
-    pub gutter: &'static crate::settings::GutterConfig,
-}
-
 /// Scroll-target shape — animator + content metrics + scroll config +
 /// mutable cursor + optional `TextLayout` (for wrap-aware horizontal
 /// gating). Mutability lets the auto-scroll system both *seed* the
