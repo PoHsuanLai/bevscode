@@ -11,10 +11,18 @@ use std::sync::LazyLock;
 ///
 /// Optional on the editor: without one, [`SyntaxColors::dark`] or
 /// [`SyntaxColors::light`] applies, picked by the editor's background
-/// luminance.
-#[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
+/// luminance. `Default` is the dark preset, so
+/// `SyntaxColors::default().with("keyword", red)` changes one colour;
+/// [`SyntaxColors::empty`] starts from nothing.
+#[derive(Component, Clone, Debug, PartialEq, Reflect, serde::Serialize, serde::Deserialize)]
 #[reflect(Component, Default, Debug, PartialEq)]
 pub struct SyntaxColors(pub HashMap<String, Color>);
+
+impl Default for SyntaxColors {
+    fn default() -> Self {
+        Self::dark().clone()
+    }
+}
 
 static DARK: LazyLock<SyntaxColors> = LazyLock::new(|| {
     let keyword = Color::srgb(0.337, 0.612, 0.839);
@@ -150,6 +158,11 @@ impl SyntaxColors {
         )
     }
 
+    /// No colours: every capture uses the editor's `TextColor`.
+    pub fn empty() -> Self {
+        Self(HashMap::default())
+    }
+
     /// The preset for dark backgrounds.
     pub fn dark() -> &'static SyntaxColors {
         &DARK
@@ -194,10 +207,15 @@ mod tests {
     #[test]
     fn captures_fall_back_to_their_parent() {
         let red = Color::srgb(1.0, 0.0, 0.0);
-        let colors = SyntaxColors::default().with("keyword", red);
+        let colors = SyntaxColors::empty().with("keyword", red);
         assert_eq!(colors.color_for("keyword.control.rust"), Some(red));
         assert_eq!(colors.color_for("keyword"), Some(red));
         assert_eq!(colors.color_for("string"), None);
+    }
+
+    #[test]
+    fn the_default_is_the_dark_preset() {
+        assert_eq!(&SyntaxColors::default(), SyntaxColors::dark());
     }
 
     #[test]

@@ -174,6 +174,7 @@ pub(crate) fn sync_gutter_text_view(
         hovered,
     ) in editor_query.iter()
     {
+        let colors_changed = theme.changed();
         let theme = theme.palette();
         let Some((
             gutter_entity,
@@ -326,6 +327,7 @@ pub(crate) fn sync_gutter_text_view(
 
         if cursor_lines != current_active
             || count_stale
+            || colors_changed
             || (always_chevrons && fold_state.is_changed())
             || (mouseover_chevrons && (hovered.is_changed() || fold_state.is_changed()))
         {

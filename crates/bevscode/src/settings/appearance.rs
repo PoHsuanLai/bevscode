@@ -11,7 +11,7 @@
 //! - Syntax colours are [`SyntaxColors`](super::SyntaxColors); without one,
 //!   a dark or light preset is picked by the background's luminance.
 
-use bevy::color::{Luminance, Mix, Oklaba};
+use bevy::color::{Mix, Oklaba};
 use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 use bevy::text::TextColor;
@@ -28,7 +28,9 @@ pub const DEFAULT_SELECTION: Color = Color::srgba(0.149, 0.310, 0.471, 1.0);
 /// Colours of the editor's decorations. `None` (the default) derives the
 /// colour from the editor's [`TextColor`] and [`BackgroundColor`]; see
 /// [`DecorationPalette`].
-#[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
+#[derive(
+    Component, Clone, Debug, Default, PartialEq, Reflect, serde::Serialize, serde::Deserialize,
+)]
 #[reflect(Component, Default, Debug, PartialEq)]
 pub struct EditorDecorationColors {
     /// Line numbers and fold chevrons.
@@ -99,17 +101,17 @@ impl EditorDecorationColors {
 }
 
 /// Whether `background` reads as light (so dark text and the light syntax
-/// preset suit it).
+/// preset suit it): its Oklab lightness is above 0.6, about a 50% grey.
 pub fn is_light(background: Color) -> bool {
-    background.luminance() > 0.5
+    Oklaba::from(background).lightness > 0.6
 }
 
 /// An editor's colours, for systems that draw with them.
 #[derive(QueryData)]
 pub struct EditorColors {
-    pub text: &'static TextColor,
-    pub background: &'static BackgroundColor,
-    pub decorations: &'static EditorDecorationColors,
+    pub text: Ref<'static, TextColor>,
+    pub background: Ref<'static, BackgroundColor>,
+    pub decorations: Ref<'static, EditorDecorationColors>,
 }
 
 impl EditorColorsItem<'_, '_> {
@@ -117,14 +119,13 @@ impl EditorColorsItem<'_, '_> {
     pub fn palette(&self) -> DecorationPalette {
         self.decorations.resolve(self.text.0, self.background.0)
     }
-}
 
-/// A filter matching editors whose colours changed.
-pub type ColorsChanged = Or<(
-    Changed<TextColor>,
-    Changed<BackgroundColor>,
-    Changed<EditorDecorationColors>,
-)>;
+    /// Whether any colour the palette derives from changed since the
+    /// system last ran.
+    pub fn changed(&self) -> bool {
+        self.text.is_changed() || self.background.is_changed() || self.decorations.is_changed()
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -138,6 +139,14 @@ mod tests {
         assert!(light.line_numbers.luminance() < Color::WHITE.luminance());
         assert!(dark.line_numbers_active.luminance() > dark.line_numbers.luminance());
         assert!(light.line_numbers_active.luminance() < light.line_numbers.luminance());
+    }
+
+    #[test]
+    fn light_greys_count_as_light() {
+        assert!(is_light(Color::srgb(0.73, 0.73, 0.73)));
+        assert!(is_light(Color::hsl(0.0, 0.0, 0.6)));
+        assert!(!is_light(Color::srgb(0.3, 0.3, 0.3)));
+        assert!(!is_light(DEFAULT_BACKGROUND));
     }
 
     #[test]

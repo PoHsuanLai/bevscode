@@ -531,7 +531,7 @@ follows the text and background colours, so a light editor needs two
 components.
 
 - **Background:** Bevy's `BackgroundColor` on the editor (the `CodeEditor`
-  marker requires a dark default). Nothing overwrites it any more.
+  marker requires a dark default). The editor no longer overwrites it.
 - **Default text colour:** Bevy's `TextColor` (default near-white).
 - **Caret and selection:** `bevy_instanced_text`'s `TextCursorColor` and
   `TextSelectionColor`; Bevy's `TextCursorStyle` wins when present, with
@@ -542,13 +542,16 @@ components.
   derives it from `TextColor` and `BackgroundColor` (perceptual mixes), the
   link a fixed blue.
 - **Syntax:** `SyntaxColors` is a map from tree-sitter capture name to
-  colour (`SyntaxColors(HashMap<String, Color>)`, `.with(capture, color)`);
+  colour (`SyntaxColors(HashMap<String, Color>)`, `.with(capture, color)`;
+  `Default` is the dark preset, `SyntaxColors::empty()` has no entries);
   a capture without an entry uses its nearest dotted parent's
   (`keyword.control` → `keyword`), then `TextColor`. It is optional: without
   one the editor uses `SyntaxColors::dark()` or `SyntaxColors::light()`,
-  picked by the background's luminance.
+  picked by the background's lightness (Oklab, above 0.6 is light).
 - `BevscodePalettePlugin` maps tempera's palette onto these
-  (`palette_to_editor_colors`).
+  (`palette_to_editor_colors`): with it, the palette owns each editor's
+  background, text colour, separator and line numbers (set on spawn and
+  on every palette change). Leave it out to set them per editor.
 - `PopupAnchor::theme` is removed.
 
 ### Migration
@@ -561,9 +564,9 @@ components.
   `EditorDecorationColors::fold_background`. `line_highlight`,
   `bracket_pair_colors` and `placeholder_color` were never drawn and are
   gone. `EditorTheme::default().background` → `settings::DEFAULT_BACKGROUND`.
-- `SyntaxColors { keyword, function, .. }` → `SyntaxColors::dark().clone()
+- `SyntaxColors { keyword, function, .. }` → `SyntaxColors::default()
   .with("keyword", color)`; the fields map to capture names (`type_name` →
-  `"type"`).
+  `"type"`). Its serde shape is now that map.
 - `InlineDecorationsTheme` is a component, not a resource: insert it on each
   editor it styles (there is no global theme any more; an editor without one
   uses the default colours).
