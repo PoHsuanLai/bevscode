@@ -60,7 +60,7 @@ fn setup_editor(
     editor_query: Query<Entity, With<CodeEditor>>,
     asset_server: Res<AssetServer>,
     mut input_focus: ResMut<bevy::input_focus::InputFocus>,
-    mut set_text_writer: MessageWriter<SetTextRequested>,
+    mut edit_queues: Query<&mut CodeEditQueue>,
 ) {
     let Ok(entity) = editor_query.single() else {
         return;
@@ -124,10 +124,9 @@ if __name__ == "__main__":
     main()
 "#;
 
-    set_text_writer.write(SetTextRequested {
-        entity,
-        text: initial_text.to_string(),
-    });
+    if let Ok(mut queue) = edit_queues.get_mut(entity) {
+        queue.push(CodeEdit::SetText(initial_text.to_string()));
+    }
 }
 
 fn update_cursor_icon(

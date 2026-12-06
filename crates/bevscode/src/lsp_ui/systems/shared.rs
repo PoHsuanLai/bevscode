@@ -1,18 +1,17 @@
 //! Shared helpers used across LSP system features.
 
-use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 use lsp_types::*;
 
 use crate::text_view::InstancedText;
 
-/// Apply text edits by emitting `ReplaceRangeRequested` events.
+/// Queue LSP text edits on the editor, last in the document first, so each
+/// range is still valid when it is applied.
 pub(super) fn apply_text_edits(
-    entity: Entity,
     buffer: &InstancedText<RopeBuffer>,
     encoding: bevy_lsp::PositionEncoding,
     edits: Vec<TextEdit>,
-    writer: &mut MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
+    queue: &mut bevy_instanced_text_editor::CodeEditQueue,
 ) {
     let mut edits_sorted = edits;
     edits_sorted.sort_by(|a, b| {
@@ -30,13 +29,9 @@ pub(super) fn apply_text_edits(
         let start_pos = bevy_lsp::lsp_position_to_rope_char(rope, edit.range.start, encoding).get();
         let end_pos = bevy_lsp::lsp_position_to_rope_char(rope, edit.range.end, encoding).get();
 
-        writer.write(bevy_instanced_text_editor::ReplaceRangeRequested {
-            entity,
-            start: start_pos,
-            end: end_pos,
+        queue.push(bevy_instanced_text_editor::CodeEdit::Replace {
+            range: start_pos..end_pos,
             text: edit.new_text,
-            kind: bevy_instanced_text_editor::EditKind::Other,
-            record_history: true,
         });
     }
 }

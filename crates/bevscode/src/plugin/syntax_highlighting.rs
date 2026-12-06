@@ -326,7 +326,7 @@ pub(crate) fn sync_editor_parse_source(editors: SyncEditorParseSourceQuery) {
     for (buffer, buf_ref) in editors.iter() {
         // `is_changed()` can miss the first observation of a buffer when
         // `EditorParseBufferRef` is attached on a later tick than the buffer
-        // itself (e.g. host-side `SetTextRequested` flows). Fall back to
+        // itself (e.g. a host-side `CodeEdit::SetText`). Fall back to
         // comparing rope byte length so we still resync after such a load.
         let buffer_bytes = buffer.rope().len_bytes();
         let needs_sync = buffer.is_changed() || {
@@ -342,14 +342,13 @@ pub(crate) fn sync_editor_parse_source(editors: SyncEditorParseSourceQuery) {
     }
 }
 
+/// Feed the edited editor's syntax tree every edit, in order.
 pub(crate) fn record_edits_for_incremental_parsing(
+    trigger: On<bevy_instanced_text_editor::OnEdit>,
     mut editor_query: Query<&mut bevy_tree_sitter::SyntaxTree, With<CodeEditor>>,
-    mut events: MessageReader<crate::types::events::TextEdited>,
 ) {
-    let collected_events: Vec<_> = events.read().cloned().collect();
-    for mut syntax_tree in editor_query.iter_mut() {
-        for event in collected_events.iter() {
-            let d = &event.delta;
+    if let Ok(mut syntax_tree) = editor_query.get_mut(trigger.event().entity) {
+        for d in &trigger.event().edits {
             let edit = bevy_tree_sitter::ts::InputEdit {
                 start_byte: d.start_byte,
                 old_end_byte: d.old_end_byte,
@@ -397,7 +396,7 @@ pub struct SyntaxPlugin;
 
 impl Plugin for SyntaxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<crate::types::events::TextEdited>();
+        app.add_observer(record_edits_for_incremental_parsing);
 
         app.add_systems(Startup, init_editor_syntax);
         app.add_systems(
@@ -412,11 +411,7 @@ impl Plugin for SyntaxPlugin {
 
             app.add_systems(
                 Update,
-                (
-                    react_language_changed,
-                    sync_editor_parse_source,
-                    record_edits_for_incremental_parsing,
-                )
+                (react_language_changed, sync_editor_parse_source)
                     .chain()
                     .in_set(crate::plugin::ApplyStateSet)
                     .before(bevy_tree_sitter::ParseSet),

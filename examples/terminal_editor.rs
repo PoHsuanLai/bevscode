@@ -164,7 +164,7 @@ fn layout_panes(
 fn setup_editor_content(
     mut commands: Commands,
     editor_query: Query<Entity, With<CodeEditor>>,
-    mut set_text_writer: MessageWriter<SetTextRequested>,
+    mut edit_queues: Query<&mut CodeEditQueue>,
 ) {
     let Ok(entity) = editor_query.single() else {
         return;
@@ -193,10 +193,9 @@ fn setup(mut commands: Commands) {
 }
 "#;
 
-    set_text_writer.write(SetTextRequested {
-        entity,
-        text: text.to_string(),
-    });
+    if let Ok(mut queue) = edit_queues.get_mut(entity) {
+        queue.push(CodeEdit::SetText(text.to_string()));
+    }
 
     commands.entity(entity).insert(TreeSitterGrammar::new(
         bevy_tree_sitter::arborium::lang_rust::language().into(),

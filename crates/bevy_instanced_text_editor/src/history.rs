@@ -132,6 +132,22 @@ impl EditHistory {
         self.redo_stack.clear();
     }
 
+    /// Record `operations` as one undo step of their own (for example one
+    /// command applied at several carets). Empty input records nothing.
+    pub fn record_group(&mut self, operations: Vec<EditOperation>) {
+        if operations.is_empty() {
+            return;
+        }
+        self.finalize_transaction();
+        self.current_transaction = Some(EditTransaction {
+            operations,
+            timestamp: Instant::now(),
+        });
+        // A later edit starts its own step rather than joining this one.
+        self.finalize_transaction();
+        self.redo_stack.clear();
+    }
+
     fn start_new_transaction(&mut self, operation: EditOperation, timestamp: Instant) {
         self.finalize_transaction();
         self.current_transaction = Some(EditTransaction {

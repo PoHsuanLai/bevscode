@@ -23,99 +23,16 @@ use leafwing_input_manager::prelude::*;
 pub fn default_input_map() -> InputMap<EditorAction> {
     let mut input_map = InputMap::default();
 
-    input_map.insert(EditorAction::DeleteBackward, KeyCode::Backspace);
-    input_map.insert(EditorAction::DeleteForward, KeyCode::Delete);
-    input_map.insert(
-        EditorAction::DeleteWordBackward,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::Backspace]),
-    );
-    input_map.insert(
-        EditorAction::DeleteWordForward,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::Delete]),
-    );
-
-    input_map.insert(EditorAction::InsertNewline, KeyCode::Enter);
+    // Typing, Enter, Backspace/Delete (and their word variants), arrows,
+    // Home/End (and Ctrl+Home/End), their Shift-selecting forms, Ctrl+A and
+    // Ctrl+C/X/V are queued by `bevy_instanced_text`'s own keyboard observer.
+    // Binding them here too would apply each of those keys twice.
     input_map.insert(EditorAction::InsertTab, KeyCode::Tab);
-
-    input_map.insert(EditorAction::MoveCursorLeft, KeyCode::ArrowLeft);
-    input_map.insert(EditorAction::MoveCursorRight, KeyCode::ArrowRight);
-    input_map.insert(EditorAction::MoveCursorUp, KeyCode::ArrowUp);
-    input_map.insert(EditorAction::MoveCursorDown, KeyCode::ArrowDown);
-    input_map.insert(
-        EditorAction::MoveCursorWordLeft,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::ArrowLeft]),
-    );
-    input_map.insert(
-        EditorAction::MoveCursorWordRight,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::ArrowRight]),
-    );
-    input_map.insert(EditorAction::MoveCursorLineStart, KeyCode::Home);
-    input_map.insert(EditorAction::MoveCursorLineEnd, KeyCode::End);
-    input_map.insert(
-        EditorAction::MoveCursorDocumentStart,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::Home]),
-    );
-    input_map.insert(
-        EditorAction::MoveCursorDocumentEnd,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::End]),
-    );
     input_map.insert(EditorAction::MoveCursorPageUp, KeyCode::PageUp);
     input_map.insert(EditorAction::MoveCursorPageDown, KeyCode::PageDown);
-
-    input_map.insert(
-        EditorAction::SelectLeft,
-        ButtonlikeChord::new([KeyCode::ShiftLeft, KeyCode::ArrowLeft]),
-    );
-    input_map.insert(
-        EditorAction::SelectRight,
-        ButtonlikeChord::new([KeyCode::ShiftLeft, KeyCode::ArrowRight]),
-    );
-    input_map.insert(
-        EditorAction::SelectUp,
-        ButtonlikeChord::new([KeyCode::ShiftLeft, KeyCode::ArrowUp]),
-    );
-    input_map.insert(
-        EditorAction::SelectDown,
-        ButtonlikeChord::new([KeyCode::ShiftLeft, KeyCode::ArrowDown]),
-    );
-    input_map.insert(
-        EditorAction::SelectWordLeft,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::ShiftLeft, KeyCode::ArrowLeft]),
-    );
-    input_map.insert(
-        EditorAction::SelectWordRight,
-        ButtonlikeChord::new([
-            KeyCode::ControlLeft,
-            KeyCode::ShiftLeft,
-            KeyCode::ArrowRight,
-        ]),
-    );
-    input_map.insert(
-        EditorAction::SelectLineStart,
-        ButtonlikeChord::new([KeyCode::ShiftLeft, KeyCode::Home]),
-    );
-    input_map.insert(
-        EditorAction::SelectLineEnd,
-        ButtonlikeChord::new([KeyCode::ShiftLeft, KeyCode::End]),
-    );
-    input_map.insert(
-        EditorAction::SelectAll,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::KeyA]),
-    );
+    // Upstream leaves Escape alone on a `KeepFocusOnEscape` editor, so it is
+    // bevscode's: popups and goto-line close on it before the selection does.
     input_map.insert(EditorAction::ClearSelection, KeyCode::Escape);
-
-    input_map.insert(
-        EditorAction::Copy,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::KeyC]),
-    );
-    input_map.insert(
-        EditorAction::Cut,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::KeyX]),
-    );
-    input_map.insert(
-        EditorAction::Paste,
-        ButtonlikeChord::new([KeyCode::ControlLeft, KeyCode::KeyV]),
-    );
 
     input_map.insert(
         EditorAction::Undo,
@@ -207,8 +124,9 @@ pub fn default_input_map() -> InputMap<EditorAction> {
 ///
 /// One variant per user-visible editing operation.
 /// [`execute_editor_action`](super::execute_editor_action) is the only thing
-/// that consumes these; it turns one into the corresponding `*Requested`
-/// message.
+/// that consumes these: editing actions are queued on the focused editor
+/// (see [`editing_command`](super::dispatch::editing_command)), IDE actions become
+/// their `*Requested` message.
 ///
 /// `Actionlike` is derived only under the `leafwing` feature — it is what lets
 /// a variant sit in an `InputMap`, which is a statement about keybindings, not

@@ -3,19 +3,15 @@
 //! Hosted by the LSP UI feature so the dispatcher (`crate::input::dispatch`)
 //! doesn't need to know about popup state details — each interceptor
 //! returns `true` when it consumed the action and the dispatcher early-
-//! returns. The editing handlers in `bevy_instanced_text_editor` never see the
-//! consumed event.
+//! returns, so the consumed action is never queued on the editor.
 
 use crate::input::actions;
 use crate::input::keybindings::EditorAction;
 use crate::lsp_ui::completion::{LspCompletionPopup, UnifiedCompletionItem};
 use crate::lsp_ui::state::CompletionLifecycle;
 use crate::settings::{AcceptSuggestionOnEnter, LspConfig, Suggest, TabCompletion};
-use crate::text_view::InstancedText;
-use crate::types::{CodeEditor, CursorState};
 use bevy::ecs::world::Mut;
-use bevy::prelude::*;
-use bevy_instanced_text_editor::RopeBuffer;
+use bevy_instanced_text_editor::CodeEditQueue;
 use lsp_types::CompletionItemKind;
 
 /// LSP completion popup interceptor.
@@ -53,19 +49,11 @@ impl CompletionPopupConfig {
 
 pub fn completion_popup_intercept(
     action: EditorAction,
-    focused: Entity,
+    cursor_pos: usize,
     completion_state: &mut Mut<'_, LspCompletionPopup>,
     completion_lifecycle: &mut Mut<'_, CompletionLifecycle>,
-    editor_query: &mut Query<
-        (
-            &mut CursorState,
-            &mut InstancedText<RopeBuffer>,
-            &mut crate::types::goto_line::GotoLineState,
-        ),
-        With<CodeEditor>,
-    >,
     config: &CompletionPopupConfig,
-    replace_writer: &mut MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
+    queue: &mut CodeEditQueue,
 ) -> bool {
     let filtered = completion_state.filtered_items();
     let filtered_count = filtered.len();
@@ -104,12 +92,11 @@ pub fn completion_popup_intercept(
                 return false;
             }
             apply_selected(
-                focused,
+                cursor_pos,
                 completion_state,
                 completion_lifecycle,
                 &filtered,
-                editor_query,
-                replace_writer,
+                queue,
             );
 
             true
@@ -126,12 +113,11 @@ pub fn completion_popup_intercept(
                 return false;
             }
             apply_selected(
-                focused,
+                cursor_pos,
                 completion_state,
                 completion_lifecycle,
                 &filtered,
-                editor_query,
-                replace_writer,
+                queue,
             );
 
             true
@@ -146,35 +132,18 @@ pub fn completion_popup_intercept(
 }
 
 fn apply_selected(
-    focused: Entity,
+    cursor_pos: usize,
     completion_state: &mut Mut<'_, LspCompletionPopup>,
     completion_lifecycle: &mut Mut<'_, CompletionLifecycle>,
     filtered: &[UnifiedCompletionItem],
-    editor_query: &mut Query<
-        (
-            &mut CursorState,
-            &mut InstancedText<RopeBuffer>,
-            &mut crate::types::goto_line::GotoLineState,
-        ),
-        With<CodeEditor>,
-    >,
-    replace_writer: &mut MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
+    queue: &mut CodeEditQueue,
 ) {
-    let Ok((cursor, _buffer, _)) = editor_query.get(focused) else {
-        return;
-    };
     if let Some(item) = filtered.get(completion_state.selected_index) {
         let label = item.label().to_string();
         let filter = completion_state.filter.clone();
         completion_state.remember_acceptance(&label, &filter);
     }
-    actions::apply_completion(
-        focused,
-        cursor.position.0,
-        completion_state,
-        completion_lifecycle,
-        replace_writer,
-    );
+    actions::apply_completion(cursor_pos, completion_state, completion_lifecycle, queue);
 }
 
 fn is_snippet(item: &UnifiedCompletionItem) -> bool {

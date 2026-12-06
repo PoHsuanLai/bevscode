@@ -1,9 +1,9 @@
 //! Proof that a host without leafwing can still drive the editor.
 //!
 //! The `leafwing` feature is meant to gate a *dependency*, not behaviour: with
-//! it off, [`execute_editor_action`] should still turn an `EditorAction` into
-//! the matching `*Requested` message, so a host that owns its input pipeline
-//! loses nothing but the keybinding layer.
+//! it off, [`execute_editor_action`] should still queue the matching command
+//! on the focused editor, so a host that owns its input pipeline loses
+//! nothing but the keybinding layer.
 //!
 //! That claim is only worth as much as a test that runs with the feature off —
 //! so these deliberately do **not** name a leafwing type, and the module is not
@@ -79,22 +79,18 @@ fn make_app() -> App {
     // `bevy_picking`'s input systems read `WindowEvent`, and a headless app has
     // no `WindowPlugin` to register it. Same workaround as `scroll_flicker_tests`.
     app.add_message::<bevy::window::WindowEvent>();
-    // The two plugins that between them register every `*Requested` message
-    // `execute_editor_action` writes: the editing plugin for the cursor/edit
-    // families, `CodeEditorPlugin` for the IDE ones plus Save/Open.
+    // The editing plugin (which applies queued commands) and
+    // `CodeEditorPlugin` (the IDE messages plus Save/Open).
     //
     // Deliberately *not* `EditorDispatchPlugin` — that is the keybinding
     // frontend, and the whole point is that a host works without it. Using the
-    // real plugins rather than a hand-copied `add_message` list also means this
-    // test breaks if the message set drifts, instead of silently under-covering.
-    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());
+    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
     app.add_systems(Update, host_dispatch_system);
     app
 }
 
-/// Spawn the minimum an editor entity needs for `execute_editor_action` to
-/// reach its `writers.emit(action)` tail, and focus it.
+/// Spawn a focused editor on `"hello\nworld\n"` with the caret at 0.
 fn spawn_focused_editor(app: &mut App) -> Entity {
     let entity = app
         .world_mut()
@@ -117,48 +113,49 @@ fn spawn_focused_editor(app: &mut App) -> Entity {
     entity
 }
 
-/// The core claim: no leafwing anywhere, and a navigation action still produces
-/// its message.
+fn caret(app: &App, entity: Entity) -> usize {
+    app.world()
+        .get::<crate::types::SelectionState>(entity)
+        .unwrap()
+        .selections
+        .primary()
+        .head_offset()
+        .0
+}
+
+fn text(app: &App, entity: Entity) -> String {
+    app.world()
+        .get::<crate::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>>(entity)
+        .unwrap()
+        .rope()
+        .to_string()
+}
+
+/// The core claim: no leafwing anywhere, and a navigation action still moves
+/// the caret.
 #[test]
 fn host_can_dispatch_without_leafwing() {
     let mut app = make_app();
-    spawn_focused_editor(&mut app);
+    let entity = spawn_focused_editor(&mut app);
 
     app.world_mut().resource_mut::<RequestedAction>().0 = Some(EditorAction::MoveCursorRight);
     app.update();
 
-    let messages = app
-        .world()
-        .resource::<Messages<crate::input::action_events::MoveCursorRightRequested>>();
-    let mut cursor = messages.get_cursor();
-    assert_eq!(
-        cursor.read(messages).count(),
-        1,
-        "execute_editor_action should emit exactly one MoveCursorRightRequested",
-    );
+    assert_eq!(caret(&app, entity), 1, "MoveCursorRight moves the caret");
 }
 
-/// Mutation guard for the test above: if `execute_editor_action` emitted
-/// unconditionally — ignoring the action it was handed — the previous test
-/// would still pass. Asking for a *different* action must not produce this
-/// message.
+/// Mutation guard for the test above: if `execute_editor_action` queued
+/// the same motion whatever it was handed, the previous test would still
+/// pass. A different action must do something different.
 #[test]
-fn a_different_action_does_not_emit_move_right() {
+fn a_different_action_does_not_move_right() {
     let mut app = make_app();
-    spawn_focused_editor(&mut app);
+    let entity = spawn_focused_editor(&mut app);
 
-    app.world_mut().resource_mut::<RequestedAction>().0 = Some(EditorAction::MoveCursorLeft);
+    app.world_mut().resource_mut::<RequestedAction>().0 = Some(EditorAction::MoveCursorDown);
     app.update();
 
-    let messages = app
-        .world()
-        .resource::<Messages<crate::input::action_events::MoveCursorRightRequested>>();
-    let mut cursor = messages.get_cursor();
-    assert_eq!(
-        cursor.read(messages).count(),
-        0,
-        "MoveCursorLeft must not emit MoveCursorRightRequested",
-    );
+    assert_eq!(caret(&app, entity), 6, "MoveCursorDown goes to line 2");
 }
 
 /// `Misc::read_only` gating lives in the execution half, so it must still work
@@ -174,16 +171,12 @@ fn read_only_still_gates_mutating_actions_for_a_host() {
         .unwrap()
         .read_only = true;
 
-    app.world_mut().resource_mut::<RequestedAction>().0 = Some(EditorAction::DeleteBackward);
+    app.world_mut().resource_mut::<RequestedAction>().0 = Some(EditorAction::DeleteForward);
     app.update();
 
-    let messages = app
-        .world()
-        .resource::<Messages<crate::input::action_events::DeleteBackwardRequested>>();
-    let mut cursor = messages.get_cursor();
     assert_eq!(
-        cursor.read(messages).count(),
-        0,
+        text(&app, entity),
+        "hello\nworld\n",
         "read_only must suppress a mutating action regardless of what selected it",
     );
 }
@@ -203,13 +196,9 @@ fn read_only_leaves_navigation_alone() {
     app.world_mut().resource_mut::<RequestedAction>().0 = Some(EditorAction::MoveCursorRight);
     app.update();
 
-    let messages = app
-        .world()
-        .resource::<Messages<crate::input::action_events::MoveCursorRightRequested>>();
-    let mut cursor = messages.get_cursor();
     assert_eq!(
-        cursor.read(messages).count(),
+        caret(&app, entity),
         1,
-        "read_only must not suppress navigation",
+        "read_only must not suppress navigation"
     );
 }

@@ -12,7 +12,6 @@
 //!   domain state changes. They run in [`LayoutSyncSet`], scheduled
 //!   `.before(TextLayoutSystems)`.
 
-use crate::types::events::TextEdited;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy_instanced_text::{
@@ -69,11 +68,19 @@ impl Plugin for DisplayMapPlugin {
                 .after(crate::plugin::syntax_highlighting::init_editor_syntax)
                 .in_set(crate::plugin::ApplyStateSet),
         );
+        // Edits are applied and reported in `PostUpdate`; restyle and re-hide
+        // lines after that and before layout, so the frame that shows an
+        // edit already styles it.
+        app.configure_sets(
+            PostUpdate,
+            LayoutSyncSet.after(bevy_instanced_text_editor::EditorSystems::Emit),
+        );
+        app.init_resource::<PendingLineEdits>();
+        app.add_observer(collect_line_edits);
         app.add_systems(
-            Update,
+            PostUpdate,
             (produce_hidden_lines, produce_line_styles, sync_layout_wrap).in_set(LayoutSyncSet),
         );
-        app.add_systems(PostUpdate, sync_layout_wrap.in_set(LayoutSyncSet));
     }
 }
 
@@ -175,9 +182,29 @@ type DirtyLinesMap = HashMap<
     Entity,
     (
         Option<(u32, u32)>,
-        Vec<bevy_instanced_text_editor::EditDelta>,
+        Vec<bevy_instanced_text_editor::ByteEdit>,
     ),
 >;
+
+/// Each editor's edits since `produce_line_styles` last ran, filled from
+/// [`OnEdit`](bevy_instanced_text_editor::OnEdit).
+#[derive(Resource, Default)]
+pub(crate) struct PendingLineEdits(HashMap<Entity, Vec<bevy_instanced_text_editor::ByteEdit>>);
+
+pub(crate) fn collect_line_edits(
+    trigger: On<bevy_instanced_text_editor::OnEdit>,
+    editors: Query<(), With<CodeEditor>>,
+    mut pending: ResMut<PendingLineEdits>,
+) {
+    let event = trigger.event();
+    if editors.contains(event.entity) {
+        pending
+            .0
+            .entry(event.entity)
+            .or_default()
+            .extend(event.edits.iter().cloned());
+    }
+}
 
 pub(crate) fn produce_line_styles(
     mut commands: Commands,
@@ -185,18 +212,16 @@ pub(crate) fn produce_line_styles(
     content_changed: Query<Entity, (With<CodeEditor>, Changed<InstancedText<RopeBuffer>>)>,
     full_rebuild_changed: FullRebuildChangedQuery,
     syntax_tree_changed: SyntaxTreeChangedQuery,
-    mut edit_events: MessageReader<TextEdited>,
+    mut pending: ResMut<PendingLineEdits>,
     mut dirty_lines: Local<DirtyLinesMap>,
 ) {
     let _span = bevy::prelude::info_span!("produce_line_styles").entered();
-    for event in edit_events.read() {
-        let start_row = event.delta.start_position.row;
-        let new_end_row = event.delta.new_end_position.row;
-        let dirty_range = Some((start_row, new_end_row));
-        for entity in content_changed.iter() {
+    for (entity, edits) in pending.0.drain() {
+        for delta in edits {
+            let dirty_range = Some((delta.start_position.row, delta.new_end_position.row));
             match dirty_lines.entry(entity) {
                 std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert((dirty_range, vec![event.delta]));
+                    v.insert((dirty_range, vec![delta]));
                 }
                 std::collections::hash_map::Entry::Occupied(mut o) => {
                     let entry = o.get_mut();
@@ -204,7 +229,7 @@ pub(crate) fn produce_line_styles(
                         (Some((lo, hi)), Some((new_lo, new_hi))) => {
                             *lo = (*lo).min(new_lo);
                             *hi = (*hi).max(new_hi);
-                            entry.1.push(event.delta);
+                            entry.1.push(delta);
                         }
                         _ => *entry = (None, Vec::new()),
                     }
@@ -415,14 +440,11 @@ pub(crate) fn produce_line_styles(
     }
 }
 
-/// Relocate `by_line` keys across an [`EditDelta`]. Keys whose lines were
+/// Relocate `by_line` keys across a [`ByteEdit`](bevy_instanced_text_editor::ByteEdit). Keys whose lines were
 /// deleted are dropped; keys whose lines moved are re-keyed. Routes every
 /// row through [`bevy_instanced_text_editor::shift_line`] so the line-shift
 /// semantics stay in one place.
-pub(crate) fn shift_by_line<V>(
-    map: &mut LineMap<V>,
-    delta: &bevy_instanced_text_editor::EditDelta,
-) {
+pub(crate) fn shift_by_line<V>(map: &mut LineMap<V>, delta: &bevy_instanced_text_editor::ByteEdit) {
     use bevy_instanced_text_editor::{shift_line, LineShift};
     let mut to_remove: Vec<BufferLine> = Vec::new();
     let mut to_insert: Vec<(BufferLine, V)> = Vec::new();
@@ -513,7 +535,7 @@ pub(crate) fn sync_layout_wrap(mut editors: SyncLayoutWrapQuery) {
 mod shift_tests {
     use super::shift_by_line;
     use bevy_instanced_text::BufferLine;
-    use bevy_instanced_text_editor::{EditDelta, EditPoint};
+    use bevy_instanced_text_editor::{ByteEdit, EditPoint};
 
     type LineMap<V> = super::LineMap<V>;
 
@@ -521,11 +543,16 @@ mod shift_tests {
         pairs.iter().map(|&(k, v)| (BufferLine(k), v)).collect()
     }
 
-    fn delta(start_row: u32, old_end_row: u32, new_end_row: u32) -> EditDelta {
-        EditDelta {
+    fn delta(start_row: u32, old_end_row: u32, new_end_row: u32) -> ByteEdit {
+        ByteEdit {
             start_byte: 0,
             old_end_byte: 0,
             new_end_byte: 0,
+            start_char: 0,
+            old_end_char: 0,
+            new_end_char: 0,
+            removed: String::new(),
+            inserted: String::new(),
             start_position: EditPoint {
                 row: start_row,
                 column_byte: 0,

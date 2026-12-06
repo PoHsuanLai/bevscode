@@ -1,5 +1,7 @@
 //! Integration tests for the `bevy_lsp` → `bevscode` LSP pipeline.
 
+#![cfg(feature = "lsp")]
+
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
@@ -293,7 +295,7 @@ fn make_editor_lsp_app() -> App {
         bevy::text::TextPlugin,
         bevy_instanced_text::GlyphAtlasPlugin,
     ));
-    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());
+    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(bevscode::plugin::CodeEditorPlugin);
     app.add_plugins(bevscode::plugin::EditorLspPlugin);
     app.world_mut()
@@ -332,11 +334,16 @@ fn send_key(
     use bevy::input::keyboard::KeyboardInput;
     use bevy::input::ButtonState;
 
+    // As winit does: printable keys carry their text.
+    let text = match &logical_key {
+        bevy::input::keyboard::Key::Character(c) => Some(c.clone()),
+        _ => None,
+    };
     app.world_mut().write_message(KeyboardInput {
         key_code,
         logical_key,
         state: ButtonState::Pressed,
-        text: None,
+        text,
         repeat: false,
         window: Entity::PLACEHOLDER,
     });

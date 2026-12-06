@@ -1,20 +1,7 @@
-//! Typed events emitted by `dispatch_action_events` -- one per
-//! [`super::EditorAction`] variant.
+//! Typed events for the IDE half of [`super::EditorAction`]. The editing
+//! half is queued on the editor as `TextEdit` / `CodeEdit` commands instead.
 
 use bevy::prelude::*;
-
-pub use bevy_instanced_text_editor::{
-    ClearSelectionRequested, CopyRequested, CutRequested, DeleteBackwardRequested,
-    DeleteForwardRequested, DeleteLineRequested, DeleteWordBackwardRequested,
-    DeleteWordForwardRequested, InsertNewlineRequested, InsertTabRequested,
-    MoveCursorDocumentEndRequested, MoveCursorDocumentStartRequested, MoveCursorDownRequested,
-    MoveCursorLeftRequested, MoveCursorLineEndRequested, MoveCursorLineStartRequested,
-    MoveCursorPageDownRequested, MoveCursorPageUpRequested, MoveCursorRightRequested,
-    MoveCursorUpRequested, MoveCursorWordLeftRequested, MoveCursorWordRightRequested,
-    PasteRequested, RedoRequested, SelectAllRequested, SelectDownRequested, SelectLeftRequested,
-    SelectLineEndRequested, SelectLineStartRequested, SelectRightRequested, SelectUpRequested,
-    SelectWordLeftRequested, SelectWordRightRequested, UndoRequested,
-};
 
 macro_rules! action_event {
     ($($name:ident),* $(,)?) => {
@@ -27,6 +14,10 @@ macro_rules! action_event {
 }
 
 action_event!(GotoLineRequested);
+
+// Notifications of a command bevscode queued or saw queued, for its own
+// follow-ups (syntax-highlighted copy).
+action_event!(CopyRequested);
 
 action_event!(
     RequestCompletionRequested,

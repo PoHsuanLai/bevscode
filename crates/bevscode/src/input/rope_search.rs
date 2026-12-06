@@ -1,8 +1,8 @@
 //! Text search and cursor operations on the editor's rope buffer.
 
-use crate::input::word_boundary::is_word_char;
 use crate::text_view::InstancedText;
 use crate::types::*;
+use bevy_instanced_text_editor::words::is_word_char;
 use bevy_instanced_text_editor::RopeBuffer;
 use ropey::Rope;
 
@@ -24,8 +24,8 @@ pub fn word_at_position(rope: &Rope, pos: usize, separators: &str) -> Option<(us
     if !is_word_char(rope.char(pos), separators) {
         return None;
     }
-    let start = crate::input::word_boundary::find_word_start(rope, pos, separators);
-    let end = crate::input::word_boundary::find_word_end(rope, pos, separators);
+    let start = bevy_instanced_text_editor::words::find_word_start(rope, pos, separators);
+    let end = bevy_instanced_text_editor::words::find_word_end(rope, pos, separators);
     if start < end {
         Some((start, end))
     } else {

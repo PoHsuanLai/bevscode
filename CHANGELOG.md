@@ -66,6 +66,52 @@ on the wrong row.
   so only with the `lsp` feature. Every other type is registered by the plugin
   that owns it rather than all by `CursorPlugin`.
 
+### Editor core on `bevy_instanced_text` 0.1.2's input
+
+`bevy_instanced_text_editor` no longer maps keys or runs its own `*Requested`
+handlers. A `TextEditor` is upstream's `TextEditable`: keys, IME and the
+pointer queue Bevy `TextEdit`s on its `TextEditQueue`. The editor applies
+them, together with its own `CodeEditQueue` (undo, redo, indent, outdent,
+delete line, page motion, host replacements), to every selection, then
+reports everything that changed in one `OnEdit` per editor per frame.
+bevscode's auto-close, auto-surround, overtype, auto-indent and smart
+backspace moved into the editor's typing rewrite (`AutoEdits`), which
+bevscode fills from `AutoEdit`.
+
+Fixed:
+
+- Typing, deleting and moving apply to every cursor, not only the primary
+  (B16).
+- Auto-surround is undoable, and tree-sitter, folds and LSP hear of it (B17).
+- Every edit in a frame reaches tree-sitter and folds, not only the last
+  (B18).
+- Edits reach only the editor they happened in (B3).
+
+Behaviour changes:
+
+- **Edits apply in `PostUpdate`** (`EditorSystems::Apply`, before upstream's
+  `TextEditSystems::ApplyEdits`), not in `Update`. `Update` systems that read
+  the text or the selection see a frame's edits on the next frame.
+- **Keys are upstream's.** Typing, Enter, Backspace/Delete, arrows, Home/End,
+  their Ctrl and Shift forms, Ctrl+A and Ctrl+C/X/V come from
+  `bevy_instanced_text`'s `TextInteractionBindings` (platform-aware: Alt for
+  word motion on macOS), are no longer in `default_input_map`, and repeat with
+  the OS key repeat rather than `KeyRepeatSettings`. A key event must carry
+  `KeyboardInput::text` to type (winit always fills it in).
+- `AutoEdit::auto_closing_delete` is honoured (it was ignored).
+- With several selections, copy and cut join them with newlines.
+- `CodeEdit::SetText` (formerly `SetTextRequested`) clears the undo history.
+- `Misc::read_only` maps onto Bevy's `TextReadWriteMode`. It gates the
+  user's edits only: host commands (`CodeEdit::SetText`, `CodeEdit::Replace`,
+  so LSP formatting and rename too) still apply.
+- Escape with several carets leaves only the primary one.
+- Word motion and word delete (Ctrl+Left/Right, Ctrl+Backspace/Delete) use
+  upstream's Unicode word boundaries, not `SelectionConfig::word_separators`,
+  which still drives double-click, word highlight and add-cursor-at-next-
+  occurrence.
+- Typing `}` on a blank line removes one indent unit (one tab with tab
+  indentation; it used to need `tab_width` tabs and remove that many).
+
 ### Migration
 
 - `CursorState::cursor_pos: usize` → `CursorState::position: CharOffset`
@@ -95,3 +141,22 @@ on the wrong row.
   `Option<(DisplayRow, SourceByte)>` (`None` when the line isn't laid out)
   instead of taking a fallback row.
 - `bevscode::input::picking_backend` → `bevscode::input::rope_search`.
+- Editor input: the editor's `*Requested` messages (`SetTextRequested`,
+  `ReplaceRangeRequested`, `MoveCursor*Requested`, `UndoRequested`, …; the
+  IDE ones in `bevscode::input::action_events` stay), `CursorMoved`,
+  `SelectionChanged`, `cursor_movement`, the typing observer and
+  `InstancedTextEditPlugin::without_typing_observer` are removed. Queue a
+  Bevy `TextEdit` on the editor's `TextEditQueue`, or a `CodeEdit` on its
+  `CodeEditQueue`:
+  `queue.push(CodeEdit::SetText(text))`, `CodeEdit::Replace { range, text }`
+  (was `ReplaceRangeRequested`), `CodeEdit::Undo`.
+  `InstancedTextEditPlugin` is a unit struct.
+- `TextEdited` (bevscode), `SnapshotPreEdit`, `pre_edit_rope`,
+  `EditApplySet` and `EditEmitSet` are removed. Observe `On<OnEdit>`: its
+  `edits: Vec<ByteEdit>` lists the frame's changes in order (with removed and
+  inserted text), and `OnEdit::text_before(&rope)` rebuilds the text before
+  them. `EditDelta` is now `ByteEdit`.
+- `RopeBuffer` is no longer a tuple struct and derefs only to `&Rope`: change
+  it through `replace`, `insert`, `remove` or `set_text`, which journal the
+  edit for `OnEdit`.
+- `bevscode::input::word_boundary` → `bevy_instanced_text_editor::words`.

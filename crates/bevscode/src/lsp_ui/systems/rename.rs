@@ -52,13 +52,13 @@ pub struct RenameResponseRow {
     lsp_document: Option<&'static LspDocument>,
     capabilities: Option<&'static LspServerCapabilities>,
     rename_state: &'static mut LspRenamePopup,
+    queue: &'static mut bevy_instanced_text_editor::CodeEditQueue,
 }
 
 pub fn on_lsp_rename(
     trigger: On<LspRenameResponse>,
     mut q: Query<RenameResponseRow, With<CodeEditor>>,
     mut workspace_edit_events: MessageWriter<WorkspaceEditRequested>,
-    mut replace_writer: MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
 ) {
     let ev = trigger.event();
     let Ok(row) = q.get_mut(ev.entity) else {
@@ -69,6 +69,7 @@ pub fn on_lsp_rename(
         lsp_document,
         capabilities,
         mut rename_state,
+        mut queue,
     } = row;
     #[cfg(debug_assertions)]
     debug!("[LSP] Rename: workspace edit received");
@@ -80,13 +81,7 @@ pub fn on_lsp_rename(
         if let Some(doc) = lsp_document {
             let local_edits = collect_edits_for_uri(edit, &doc.uri);
             if !local_edits.is_empty() {
-                apply_text_edits(
-                    ev.entity,
-                    buffer,
-                    encoding,
-                    local_edits,
-                    &mut replace_writer,
-                );
+                apply_text_edits(buffer, encoding, local_edits, &mut queue);
             }
         }
 

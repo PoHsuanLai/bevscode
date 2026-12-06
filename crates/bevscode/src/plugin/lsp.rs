@@ -57,7 +57,6 @@ impl Plugin for EditorLspPlugin {
         app.add_message::<MultipleLocations>();
         app.add_message::<WorkspaceEditRequested>();
 
-        app.add_message::<crate::types::events::TextEdited>();
         app.add_message::<crate::types::events::CompletionRequested>();
         app.add_message::<crate::types::events::HoverRequested>();
         app.add_message::<crate::types::events::RenameRequested>();
@@ -132,7 +131,6 @@ impl Plugin for EditorLspPlugin {
         app.add_systems(
             Update,
             (
-                listen_text_edit_events,
                 listen_completion_requests,
                 listen_hover_requests,
                 listen_rename_requests,
@@ -142,15 +140,14 @@ impl Plugin for EditorLspPlugin {
                 dismiss_completion_on_cursor_move,
                 drive_completion_resolve,
                 sync_completion_settings,
-                attach_snapshot_pre_edit_marker,
                 end_tabstop_session_on_cursor_leave,
             ),
         );
 
+        app.add_observer(listen_text_edit_events);
         app.add_systems(
-            Update,
-            advance_tabstop_session
-                .before(bevy_instanced_text_editor::widget::text_input::handle_insert_tab),
+            PostUpdate,
+            advance_tabstop_session.in_set(crate::input::queue_filter::QueueFilterSet),
         );
     }
 }
@@ -163,24 +160,5 @@ fn sync_completion_settings(
         if popup.words_mode != target {
             popup.words_mode = target;
         }
-    }
-}
-
-type AttachSnapshotQuery<'w, 's> = Query<
-    'w,
-    's,
-    Entity,
-    (
-        With<CodeEditor>,
-        With<bevy_lsp::LspDocument>,
-        Without<bevy_instanced_text_editor::SnapshotPreEdit>,
-    ),
->;
-
-fn attach_snapshot_pre_edit_marker(mut commands: Commands, q: AttachSnapshotQuery) {
-    for entity in q.iter() {
-        commands
-            .entity(entity)
-            .insert(bevy_instanced_text_editor::SnapshotPreEdit);
     }
 }

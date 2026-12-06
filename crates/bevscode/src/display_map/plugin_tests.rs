@@ -20,10 +20,8 @@ use crate::plugin::syntax_highlighting::SyntaxPlugin;
 use crate::settings::{
     BracketConfig, EditorTheme, EditorUi, Indentation, Performance, SyntaxColors, Wrapping,
 };
-use crate::types::events::TextEdited;
 use crate::types::{BracketMatchState, CodeEditor, CursorState, FoldState, SelectionState};
 use bevy::asset::{Assets, Handle};
-use bevy::ecs::message::Messages;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::image::Image;
 use bevy::math::{Affine2, Vec2};
@@ -36,7 +34,7 @@ use bevy_instanced_text::{
     BufferLine, DisplayLayout, InstancedText, LayoutTuning, LineStyles, MonoCellWidth,
     TextOverlays, TextUnderlays, TextWrap,
 };
-use bevy_instanced_text_editor::{EditDelta, EditPoint, RopeBuffer};
+use bevy_instanced_text_editor::{OnEdit, RopeBuffer};
 use bevy_tree_sitter::{SyntaxTree, TreeSitterGrammar, TreeSitterPlugin};
 use std::time::{Duration, Instant};
 
@@ -49,18 +47,34 @@ fn make_test_app() -> App {
     crate::test_support::add_text_plugins(&mut app);
     app.configure_sets(
         Update,
-        (
-            crate::plugin::InputSet,
-            bevy_instanced_text_editor::EditEmitSet.after(crate::plugin::InputSet),
-            crate::plugin::ApplyStateSet.after(bevy_instanced_text_editor::EditEmitSet),
-        )
-            .chain(),
+        (crate::plugin::InputSet, crate::plugin::ApplyStateSet).chain(),
     );
-    app.add_message::<TextEdited>();
     app.add_plugins(TreeSitterPlugin);
     app.add_plugins(SyntaxPlugin);
     app.add_plugins(DisplayMapPlugin);
     app
+}
+
+/// Replace the `bytes` of the buffer with `text` and report it with
+/// [`OnEdit`], the way the editor does; `expected` is the text after.
+fn replace_bytes(
+    app: &mut App,
+    entity: Entity,
+    bytes: std::ops::Range<usize>,
+    text: &str,
+    expected: &str,
+) {
+    let edits = {
+        let mut buf = app
+            .world_mut()
+            .get_mut::<InstancedText<RopeBuffer>>(entity)
+            .unwrap();
+        let chars = buf.rope().byte_to_char(bytes.start)..buf.rope().byte_to_char(bytes.end);
+        buf.replace(chars, text);
+        assert_eq!(buf.rope().to_string(), expected);
+        buf.take_journal()
+    };
+    app.world_mut().trigger(OnEdit { entity, edits });
 }
 
 /// Spawn a `CodeEditor` entity carrying every Component the syntax /
@@ -386,36 +400,7 @@ fn pipeline_consistency_after_newline_insert() {
 
     // EDIT: insert `\n` at byte 0 → `fn` moves from buffer_row=0 to row 1.
     let new_source = "\nfn main() {\n    let x = 42;\n}\n";
-    {
-        let mut buf = app
-            .world_mut()
-            .get_mut::<InstancedText<RopeBuffer>>(entity)
-            .unwrap();
-        **buf = RopeBuffer(ropey::Rope::from_str(new_source));
-    }
-    app.world_mut()
-        .resource_mut::<Messages<TextEdited>>()
-        .write(TextEdited {
-            delta: EditDelta {
-                start_byte: 0,
-                old_end_byte: 0,
-                new_end_byte: 1,
-                start_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-                old_end_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-                new_end_position: EditPoint {
-                    row: 1,
-                    column_byte: 0,
-                },
-            },
-            content_version: 2,
-            pre_edit_rope: None,
-        });
+    replace_bytes(&mut app, entity, 0..0, &new_source[0..1], new_source);
 
     // Wait for `fn` to appear on row 1 in LineStyles (async reparse).
     run_until(&mut app, entity, Duration::from_secs(5), |w, e| {
@@ -477,36 +462,7 @@ fn pipeline_consistency_after_backspace_join() {
 
     // EDIT: delete the leading `\n` (backspace-join row 1 into row 0).
     let new_source = "fn main() {\n    let x = 42;\n}\n";
-    {
-        let mut buf = app
-            .world_mut()
-            .get_mut::<InstancedText<RopeBuffer>>(entity)
-            .unwrap();
-        **buf = RopeBuffer(ropey::Rope::from_str(new_source));
-    }
-    app.world_mut()
-        .resource_mut::<Messages<TextEdited>>()
-        .write(TextEdited {
-            delta: EditDelta {
-                start_byte: 0,
-                old_end_byte: 1,
-                new_end_byte: 0,
-                start_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-                old_end_position: EditPoint {
-                    row: 1,
-                    column_byte: 0,
-                },
-                new_end_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-            },
-            content_version: 2,
-            pre_edit_rope: None,
-        });
+    replace_bytes(&mut app, entity, 0..1, "", new_source);
 
     run_until(&mut app, entity, Duration::from_secs(5), |w, e| {
         w.get::<LineStyles>(e)
@@ -548,7 +504,7 @@ fn pipeline_consistency_after_backspace_join() {
 /// Successive line-deleting backspaces across multiple frames must not leave
 /// any lines uncolored. This is the regression test for the bug where
 /// `produce_line_styles` received a bounded `Some(row_range)` from the
-/// `TextEdited` event handler even when the edit changed the line count,
+/// edit handler even when the edit changed the line count,
 /// causing a partial incremental rebuild that left shifted rows stale.
 ///
 /// Three backspace-joins, each in its own frame:
@@ -582,47 +538,13 @@ fn pipeline_consistency_after_repeated_line_deletion() {
                                    delete_row: u32,
                                    content_version: u64,
                                    expected_total_lines: usize| {
-        {
-            let mut buf = app
-                .world_mut()
-                .get_mut::<InstancedText<RopeBuffer>>(entity)
-                .unwrap();
-            **buf = RopeBuffer(ropey::Rope::from_str(to_rope));
-        }
         let newline_byte = from_rope
             .split('\n')
             .take(delete_row as usize + 1)
             .map(|s| s.len() + 1)
             .sum::<usize>()
             .saturating_sub(1);
-        let col = from_rope
-            .split('\n')
-            .nth(delete_row as usize)
-            .map(|s| s.len())
-            .unwrap_or(0) as u32;
-        app.world_mut()
-            .resource_mut::<Messages<TextEdited>>()
-            .write(TextEdited {
-                delta: EditDelta {
-                    start_byte: newline_byte,
-                    old_end_byte: newline_byte + 1,
-                    new_end_byte: newline_byte,
-                    start_position: EditPoint {
-                        row: delete_row,
-                        column_byte: col,
-                    },
-                    old_end_position: EditPoint {
-                        row: delete_row + 1,
-                        column_byte: 0,
-                    },
-                    new_end_position: EditPoint {
-                        row: delete_row,
-                        column_byte: col,
-                    },
-                },
-                content_version,
-                pre_edit_rope: None,
-            });
+        replace_bytes(app, entity, newline_byte..newline_byte + 1, "", to_rope);
 
         // One frame: edit events processed, produce_line_styles runs.
         // The async parse is unlikely to be done yet — this is the frame
@@ -855,14 +777,8 @@ fn gpu_readback_renders_colored_pixels() {
     app.add_plugins(DisplayMapPlugin);
     app.configure_sets(
         Update,
-        (
-            crate::plugin::InputSet,
-            bevy_instanced_text_editor::EditEmitSet.after(crate::plugin::InputSet),
-            crate::plugin::ApplyStateSet.after(bevy_instanced_text_editor::EditEmitSet),
-        )
-            .chain(),
+        (crate::plugin::InputSet, crate::plugin::ApplyStateSet).chain(),
     );
-    app.add_message::<TextEdited>();
 
     // `RenderPlugin` initializes the wgpu device asynchronously; wait for
     // plugins to be ready, then `finish + cleanup` installs `RenderDevice`
@@ -991,6 +907,7 @@ fn newline_before_folded_region_does_not_hide_a_visible_line() {
         .join("\n");
 
     let mut app = make_test_app();
+    app.add_observer(crate::plugin::folding::shift_fold_regions_on_edit);
     let entity = spawn_test_editor(&mut app, &source);
 
     // Seed a folded region. `produce_hidden_lines` listens on
@@ -1024,44 +941,12 @@ fn newline_before_folded_region_does_not_hide_a_visible_line() {
     // down by one. After the edit, the *original* line5 (`line5`) now lives
     // at buffer row 6. The fold should now hide rows 6..=8.
     let new_source = format!("\n{source}");
-    {
-        let mut buf = app
-            .world_mut()
-            .get_mut::<InstancedText<RopeBuffer>>(entity)
-            .unwrap();
-        **buf = RopeBuffer(ropey::Rope::from_str(&new_source));
-    }
-    // Emit the TextEdited event the production edit path would emit. This is
+    // Report the edit the way the editor does. This is
     // what downstream consumers (LSP, syntax, fold-detection) react to.
-    app.world_mut()
-        .resource_mut::<Messages<TextEdited>>()
-        .write(TextEdited {
-            delta: EditDelta {
-                start_byte: 0,
-                old_end_byte: 0,
-                new_end_byte: 1,
-                start_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-                old_end_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-                new_end_position: EditPoint {
-                    row: 1,
-                    column_byte: 0,
-                },
-            },
-            content_version: 2,
-            pre_edit_rope: None,
-        });
+    replace_bytes(&mut app, entity, 0..0, &new_source[0..1], &new_source);
 
-    // Tick so any system that wants to react to the TextEdited event runs.
+    // Tick so the layout systems react to the edit.
     app.update();
-    app.world_mut()
-        .run_system_once(crate::plugin::folding::shift_fold_regions_on_edit)
-        .unwrap();
     app.world_mut()
         .run_system_once(produce_hidden_lines)
         .unwrap();
@@ -1115,10 +1000,7 @@ fn newline_before_folded_region_full_schedule() {
     // Register only the shift system, not the full FoldingPlugin — the async
     // fold-detect task would wipe our seeded fold (plain-text buffer has no
     // foldable regions) and obscure what we're testing.
-    app.add_systems(
-        Update,
-        shift_fold_regions_on_edit.in_set(crate::plugin::ApplyStateSet),
-    );
+    app.add_observer(shift_fold_regions_on_edit);
     let entity = spawn_test_editor(&mut app, &source);
 
     {
@@ -1141,39 +1023,10 @@ fn newline_before_folded_region_full_schedule() {
         assert_eq!(got, vec![5, 6, 7], "post-seed: rows 5..=7 hidden");
     }
 
-    // Now: edit and TextEdited together, then a single tick. The shift
+    // Now: edit, then a single tick. The shift
     // system + produce_hidden_lines must both have run before we observe.
     let new_source = format!("\n{source}");
-    {
-        let mut buf = app
-            .world_mut()
-            .get_mut::<InstancedText<RopeBuffer>>(entity)
-            .unwrap();
-        **buf = RopeBuffer(ropey::Rope::from_str(&new_source));
-    }
-    app.world_mut()
-        .resource_mut::<Messages<TextEdited>>()
-        .write(TextEdited {
-            delta: EditDelta {
-                start_byte: 0,
-                old_end_byte: 0,
-                new_end_byte: 1,
-                start_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-                old_end_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-                new_end_position: EditPoint {
-                    row: 1,
-                    column_byte: 0,
-                },
-            },
-            content_version: 2,
-            pre_edit_rope: None,
-        });
+    replace_bytes(&mut app, entity, 0..0, &new_source[0..1], &new_source);
     app.update();
 
     let buffer = app
@@ -1213,6 +1066,7 @@ fn backspace_before_folded_region_keeps_same_content_hidden() {
         .join("\n");
 
     let mut app = make_test_app();
+    app.add_observer(crate::plugin::folding::shift_fold_regions_on_edit);
     let entity = spawn_test_editor(&mut app, &source);
 
     {
@@ -1231,41 +1085,9 @@ fn backspace_before_folded_region_keeps_same_content_hidden() {
 
     // EDIT: delete the leading `\n`. Pivot row = 1, shift = -1.
     let new_source = source.strip_prefix('\n').unwrap().to_string();
-    {
-        let mut buf = app
-            .world_mut()
-            .get_mut::<InstancedText<RopeBuffer>>(entity)
-            .unwrap();
-        **buf = RopeBuffer(ropey::Rope::from_str(&new_source));
-    }
-    app.world_mut()
-        .resource_mut::<Messages<TextEdited>>()
-        .write(TextEdited {
-            delta: EditDelta {
-                start_byte: 0,
-                old_end_byte: 1,
-                new_end_byte: 0,
-                start_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-                old_end_position: EditPoint {
-                    row: 1,
-                    column_byte: 0,
-                },
-                new_end_position: EditPoint {
-                    row: 0,
-                    column_byte: 0,
-                },
-            },
-            content_version: 2,
-            pre_edit_rope: None,
-        });
+    replace_bytes(&mut app, entity, 0..1, "", &new_source);
 
     app.update();
-    app.world_mut()
-        .run_system_once(crate::plugin::folding::shift_fold_regions_on_edit)
-        .unwrap();
     app.world_mut()
         .run_system_once(produce_hidden_lines)
         .unwrap();
@@ -1358,37 +1180,20 @@ fn insert_newline_above_fn_main_full_pipeline() {
             .unwrap();
         buf.rope().line_to_byte(17)
     };
-    {
-        let mut buf = app
-            .world_mut()
-            .get_mut::<InstancedText<RopeBuffer>>(entity)
-            .unwrap();
-        let row_17_char = buf.rope().byte_to_char(row_17_byte);
-        buf.0.insert(row_17_char, "\n");
-    }
-    app.world_mut()
-        .resource_mut::<Messages<TextEdited>>()
-        .write(TextEdited {
-            delta: EditDelta {
-                start_byte: row_17_byte,
-                old_end_byte: row_17_byte,
-                new_end_byte: row_17_byte + 1,
-                start_position: EditPoint {
-                    row: 17,
-                    column_byte: 0,
-                },
-                old_end_position: EditPoint {
-                    row: 17,
-                    column_byte: 0,
-                },
-                new_end_position: EditPoint {
-                    row: 18,
-                    column_byte: 0,
-                },
-            },
-            content_version: 2,
-            pre_edit_rope: None,
-        });
+    let mut expected = app
+        .world()
+        .get::<InstancedText<RopeBuffer>>(entity)
+        .unwrap()
+        .rope()
+        .clone();
+    expected.insert(expected.byte_to_char(row_17_byte), "\n");
+    replace_bytes(
+        &mut app,
+        entity,
+        row_17_byte..row_17_byte,
+        "\n",
+        &expected.to_string(),
+    );
 
     // One tick: shift_fold_regions_on_edit + produce_line_styles consume the event.
     app.update();

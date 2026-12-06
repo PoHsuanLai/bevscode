@@ -400,6 +400,42 @@ fn disable_scroll_beyond_last_line(
     }
 }
 
+type PolicyChanged = (
+    With<CodeEditor>,
+    Or<(
+        Changed<crate::settings::AutoEdit>,
+        Changed<crate::settings::Misc>,
+    )>,
+);
+
+/// Map `AutoEdit` onto the editor's typing aids and `Misc::read_only` onto
+/// Bevy's `TextReadWriteMode`, which the editor's apply loop honours.
+pub(crate) fn sync_editing_policy(
+    mut commands: Commands,
+    editors: Query<
+        (
+            Entity,
+            Ref<crate::settings::AutoEdit>,
+            Ref<crate::settings::Misc>,
+        ),
+        PolicyChanged,
+    >,
+) {
+    for (entity, auto_edit, misc) in &editors {
+        let mut e = commands.entity(entity);
+        if auto_edit.is_changed() {
+            e.insert(auto_edit.to_auto_edits());
+        }
+        if misc.is_changed() {
+            e.insert(if misc.read_only {
+                bevy::text::TextReadWriteMode::ReadOnly
+            } else {
+                bevy::text::TextReadWriteMode::Editable
+            });
+        }
+    }
+}
+
 fn sync_indent_config_on_change(
     trigger: On<bevy::ecs::lifecycle::Insert<crate::settings::Indentation>>,
     mut editors: Query<

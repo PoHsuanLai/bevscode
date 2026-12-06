@@ -1,36 +1,19 @@
-//! Per-event keyboard observer: character insertion, bracket/quote
-//! auto-close, and LSP completion triggers.
+//! (`lsp` feature) Per-event keyboard observer for what the editor itself
+//! doesn't handle:
+//! the LSP rename popup's text field, and noting typed characters so
+//! completion can react once the editor has inserted them.
+//!
+//! Typing, bracket auto-close, auto-indent and the rest are the editor's
+//! (`bevy_instanced_text_editor`'s apply loop and its `AutoEdits` rewrite).
 
-use super::actions::{
-    auto_close_allowed, get_closing_bracket, get_closing_quote, insert_closing_char,
-    should_skip_auto_close,
-};
-#[cfg(feature = "lsp")]
 use super::actions::{find_word_start, request_completion, update_completion_filter};
-use super::auto_indent::should_dedent_close_brace;
-use super::rope_search::move_cursor;
-#[cfg(feature = "lsp")]
 use crate::settings::LspConfig;
 use crate::types::*;
-
-type FocusedKeyboardEditorQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static mut SelectionState,
-        &'static mut EditHistoryState,
-        &'static mut CursorState,
-        &'static mut crate::text_view::InstancedText<RopeBuffer>,
-        &'static crate::settings::AutoEdit,
-        &'static crate::settings::Indentation,
-        &'static crate::settings::Misc,
-    ),
-    With<CodeEditor>,
->;
-use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
+use bevy::input::keyboard::Key;
+use bevy::input::keyboard::{KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
-use bevy_instanced_text_editor::{EditKind, RopeBuffer};
+use bevy_instanced_text_editor::RopeBuffer;
 
 /// True when any modifier key is held — used by the char observer to skip
 /// shortcut keystrokes (Ctrl+C, Cmd+S, etc.) that should be handled by
@@ -45,20 +28,15 @@ fn modifier_held(keyboard: &ButtonInput<KeyCode>) -> bool {
         || keyboard.pressed(KeyCode::AltRight)
 }
 
-#[cfg(feature = "lsp")]
 type KeyboardLspQuery<'w, 's> = Query<
     'w,
     's,
     (
-        Option<&'static mut bevy_lsp::LspDocument>,
+        Option<&'static bevy_lsp::LspDocument>,
         Option<&'static bevy_lsp::LspDocumentOf>,
         Option<&'static bevy_lsp::LspServerCapabilities>,
-        Option<&'static mut crate::lsp_ui::completion::LspCompletionPopup>,
         Option<&'static mut crate::lsp_ui::state::LspRenamePopup>,
-        Option<&'static mut crate::lsp_ui::state::CompletionLifecycle>,
         Option<&'static mut crate::lsp_ui::state::RenameLifecycle>,
-        Option<&'static bevy_tree_sitter::SyntaxTree>,
-        &'static LspConfig,
     ),
     With<CodeEditor>,
 >;
@@ -69,24 +47,21 @@ type KeyboardLspQuery<'w, 's> = Query<
 /// is in `InputFocus`. We never manually compare to `input_focus.get()`.
 pub fn on_focused_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
-    mut editor_query: FocusedKeyboardEditorQuery,
-    #[cfg(feature = "lsp")] mut lsp_query: KeyboardLspQuery,
-    #[cfg(feature = "lsp")] mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
-    #[cfg(feature = "lsp")] suggest_query: Query<&crate::settings::Suggest, With<CodeEditor>>,
+    misc_query: Query<&crate::settings::Misc, With<CodeEditor>>,
+    mut lsp_query: KeyboardLspQuery,
+    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
+    mut typed: ResMut<TypedChars>,
+    mut rename_keys: ResMut<RenameOwnedKeys>,
     keyboard: Res<ButtonInput<KeyCode>>,
 ) {
     let entity = trigger.event().focused_entity;
 
-    let Ok((mut sel, mut hist, mut cursor, mut buffer, auto_edit, indentation, misc)) =
-        editor_query.get_mut(entity)
-    else {
+    let Ok(misc) = misc_query.get(entity) else {
         return;
     };
     if misc.read_only {
         return;
     }
-
-    #[cfg(feature = "lsp")]
     let mut lsp_state = lsp_query.get_mut(entity).ok();
 
     let event = &trigger.event().input;
@@ -95,20 +70,18 @@ pub fn on_focused_keyboard(
     }
 
     // Rename modal eats input until dismissed.
-    #[cfg(feature = "lsp")]
     if let Some((
         ref lsp_document,
         ref document_of,
         ref capabilities,
-        _,
         Some(ref mut rename_state),
-        _,
         Some(ref mut rename_lifecycle),
-        _,
-        _,
     )) = lsp_state
     {
         if rename_state.is_visible() {
+            // The editor queued this key too; `filter_focused_queue` drops it
+            // even after the popup closes on it (Enter, Escape).
+            rename_keys.0.push(entity);
             match &event.logical_key {
                 Key::Character(text) => {
                     if let Some(new_name) = rename_state.new_name_mut() {
@@ -168,94 +141,109 @@ pub fn on_focused_keyboard(
         }
     }
 
-    // Shortcut keystrokes (Ctrl+C, Cmd+S, …) are handled by the action
-    // dispatcher; the char observer must not insert their key as text.
+    // Shortcut keystrokes (Ctrl+C, Cmd+S, …) belong to the action
+    // dispatcher; only plain typing feeds completion.
     if modifier_held(&keyboard) {
         return;
     }
-
-    #[cfg(feature = "lsp")]
-    let suggest = suggest_query.get(entity).ok();
-
+    // The editor itself inserts the text (upstream's keyboard observer
+    // queues it); completion reacts once it has landed, in
+    // `complete_after_typing`.
     match &event.logical_key {
-        Key::Character(text) => {
-            for c in text.chars() {
-                if c.is_control() {
-                    continue;
-                }
-                insert_typed_char(
-                    c,
-                    &mut InsertCharCtx {
-                        sel: &mut sel,
-                        hist: &mut hist,
-                        cursor: &mut cursor,
-                        buffer: &mut buffer,
-                        auto_edit,
-                        indentation,
-                    },
-                    #[cfg(feature = "lsp")]
-                    lsp_state.as_mut().and_then(
-                        |(
-                            lsp_document,
-                            document_of,
-                            capabilities,
-                            completion_state,
-                            _,
-                            completion_lifecycle,
-                            _,
-                            syntax_tree,
-                            lsp,
-                        )| {
-                            Some(InsertCharLspCtx {
-                                lsp,
-                                entity,
-                                document_of: document_of.as_deref(),
-                                capabilities: capabilities.as_deref()?,
-                                completion_state: completion_state.as_deref_mut()?,
-                                completion_lifecycle: completion_lifecycle.as_deref_mut()?,
-                                lsp_document: lsp_document.as_deref_mut(),
-                                syntax_tree: *syntax_tree,
-                                lsp_requests: &mut lsp_requests,
-                                suggest,
-                            })
-                        },
-                    ),
-                );
-            }
-        }
-        Key::Space => {
-            bevy_instanced_text_editor::widget::text_input::insert_char(
-                &mut sel,
-                &mut hist,
-                &mut cursor,
-                &mut buffer,
-                ' ',
-            );
-            #[cfg(feature = "lsp")]
-            if let Some((_, _, _, Some(completion_state), _, Some(completion_lifecycle), _, _, _)) =
-                &mut lsp_state
-            {
-                completion_state.dismiss();
-                completion_lifecycle.dismiss();
-            }
-        }
+        Key::Character(text) => typed.0.extend(
+            text.chars()
+                .filter(|c| !c.is_control())
+                .map(|c| (entity, c)),
+        ),
+        Key::Space => typed.0.push((entity, ' ')),
         _ => {}
     }
 }
 
-struct InsertCharCtx<'a> {
-    sel: &'a mut SelectionState,
-    hist: &'a mut EditHistoryState,
-    cursor: &'a mut CursorState,
-    buffer: &'a mut crate::text_view::InstancedText<RopeBuffer>,
-    auto_edit: &'a crate::settings::AutoEdit,
-    indentation: &'a crate::settings::Indentation,
+/// Editors whose rename popup took a key this frame: the key must not
+/// also edit the text.
+#[derive(Resource, Default)]
+pub struct RenameOwnedKeys(pub(crate) Vec<Entity>);
+
+/// Characters typed into an editor this frame, for completion to react to
+/// after the editor applied them.
+#[derive(Resource, Default)]
+pub struct TypedChars(pub(crate) Vec<(Entity, char)>);
+
+type CompleteAfterTypingQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static CursorState,
+        &'static crate::text_view::InstancedText<RopeBuffer>,
+        Option<&'static mut bevy_lsp::LspDocument>,
+        Option<&'static bevy_lsp::LspDocumentOf>,
+        Option<&'static bevy_lsp::LspServerCapabilities>,
+        Option<&'static mut crate::lsp_ui::completion::LspCompletionPopup>,
+        Option<&'static mut crate::lsp_ui::state::CompletionLifecycle>,
+        Option<&'static bevy_tree_sitter::SyntaxTree>,
+        &'static LspConfig,
+        Option<&'static crate::settings::Suggest>,
+    ),
+    With<CodeEditor>,
+>;
+
+/// Request, refilter or dismiss completion for each typed char, against the
+/// text the editor produced. Runs after the editor applied this frame's
+/// commands.
+pub fn complete_after_typing(
+    mut typed: ResMut<TypedChars>,
+    mut editors: CompleteAfterTypingQuery,
+    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
+) {
+    for (entity, c) in std::mem::take(&mut typed.0) {
+        let Ok((
+            cursor,
+            buffer,
+            mut lsp_document,
+            document_of,
+            capabilities,
+            completion_state,
+            completion_lifecycle,
+            syntax_tree,
+            lsp,
+            suggest,
+        )) = editors.get_mut(entity)
+        else {
+            continue;
+        };
+        let (Some(capabilities), Some(mut completion_state), Some(mut completion_lifecycle)) =
+            (capabilities, completion_state, completion_lifecycle)
+        else {
+            continue;
+        };
+        if c == ' ' {
+            completion_state.dismiss();
+            completion_lifecycle.dismiss();
+            continue;
+        }
+        typed_char_completion(
+            c,
+            entity,
+            cursor,
+            buffer,
+            &mut InsertCharLspCtx {
+                lsp,
+                document_of,
+                capabilities,
+                completion_state: &mut completion_state,
+                completion_lifecycle: &mut completion_lifecycle,
+                lsp_document: lsp_document.as_deref_mut(),
+                syntax_tree,
+                lsp_requests: &mut lsp_requests,
+                suggest,
+            },
+        );
+    }
 }
 
-#[cfg(feature = "lsp")]
 struct InsertCharLspCtx<'a, 'w> {
     lsp: &'a LspConfig,
-    entity: Entity,
     document_of: Option<&'a bevy_lsp::LspDocumentOf>,
     capabilities: &'a bevy_lsp::LspServerCapabilities,
     completion_state: &'a mut crate::lsp_ui::completion::LspCompletionPopup,
@@ -266,123 +254,15 @@ struct InsertCharLspCtx<'a, 'w> {
     suggest: Option<&'a crate::settings::Suggest>,
 }
 
-fn insert_typed_char(
+fn typed_char_completion(
     c: char,
-    ctx: &mut InsertCharCtx<'_>,
-    #[cfg(feature = "lsp")] mut lsp_ctx: Option<InsertCharLspCtx<'_, '_>>,
+    entity: Entity,
+    cursor: &CursorState,
+    buffer: &crate::text_view::InstancedText<RopeBuffer>,
+    ctx: &mut InsertCharLspCtx<'_, '_>,
 ) {
-    let InsertCharCtx {
-        sel,
-        hist,
-        cursor,
-        buffer,
-        auto_edit,
-        indentation,
-    } = ctx;
-    let quotes_mode = auto_edit.auto_closing_quotes;
-    let brackets_mode = auto_edit.auto_closing_brackets;
-    let overtype_mode = auto_edit.auto_closing_overtype;
-
-    let is_closing_bracket = auto_edit.pairs.iter().any(|(_, close)| *close == c);
-    let is_closing_quote = matches!(c, '"' | '\'' | '`');
-
-    if !sel.selections.primary().has_selection() {
-        if let Some(delete_count) =
-            should_dedent_close_brace(c, buffer.rope(), cursor.position.0, auto_edit, indentation)
-        {
-            let pos = cursor.position.0;
-            let outcome = hist.replace_range(
-                buffer,
-                pos - delete_count,
-                pos,
-                &c.to_string(),
-                EditKind::Other,
-                true,
-            );
-            cursor.position.0 = outcome.new_cursor_pos;
-            sel.apply_primary_cursor(cursor);
-            return;
-        }
-    }
-
-    if (is_closing_bracket || is_closing_quote) && should_skip_auto_close(cursor, buffer.rope(), c)
-    {
-        let allow_overtype = match overtype_mode {
-            crate::settings::AutoClosingAuto::Always => true,
-            crate::settings::AutoClosingAuto::Auto => {
-                bevy_instanced_text_editor::is_auto_pair_neighbor(buffer.rope(), cursor.position.0)
-            }
-            crate::settings::AutoClosingAuto::Never => false,
-        };
-        if allow_overtype {
-            move_cursor(cursor, buffer.rope(), 1);
-            return;
-        }
-    }
-
-    let has_selection = sel.selections.primary().has_selection();
-    if has_selection {
-        let surround_mode = auto_edit.auto_surround;
-        let want_brackets = matches!(
-            surround_mode,
-            crate::settings::AutoSurround::Brackets
-                | crate::settings::AutoSurround::LanguageDefined
-        );
-        let want_quotes = matches!(
-            surround_mode,
-            crate::settings::AutoSurround::Quotes | crate::settings::AutoSurround::LanguageDefined
-        );
-        let closing = if want_brackets {
-            get_closing_bracket(c, &auto_edit.pairs)
-        } else {
-            None
-        }
-        .or_else(|| {
-            if want_quotes {
-                get_closing_quote(c)
-            } else {
-                None
-            }
-        });
-        if let Some(close_char) = closing {
-            let (start, end) = sel.selections.primary().range();
-            let start = start.0.min(buffer.len_chars());
-            let end = end.0.min(buffer.len_chars());
-            buffer.insert_char(end, close_char);
-            buffer.insert_char(start, c);
-            return;
-        }
-    }
-
-    bevy_instanced_text_editor::widget::text_input::insert_char(sel, hist, cursor, buffer, c);
-
-    if auto_close_allowed(brackets_mode, buffer.rope(), cursor.position.0) {
-        if let Some(closing) = get_closing_bracket(c, &auto_edit.pairs) {
-            insert_closing_char(cursor, buffer, closing);
-        }
-    }
-    if auto_close_allowed(quotes_mode, buffer.rope(), cursor.position.0) {
-        if let Some(closing) = get_closing_quote(c) {
-            let should_close = if c == '\'' {
-                let cur_pos = cursor.position.0;
-                if cur_pos >= 2 {
-                    !buffer.char(cur_pos - 2).is_alphanumeric()
-                } else {
-                    true
-                }
-            } else {
-                true
-            };
-            if should_close {
-                insert_closing_char(cursor, buffer, closing);
-            }
-        }
-    }
-
-    #[cfg(feature = "lsp")]
-    if let Some(InsertCharLspCtx {
+    let InsertCharLspCtx {
         lsp,
-        entity,
         document_of,
         capabilities,
         completion_state,
@@ -391,10 +271,8 @@ fn insert_typed_char(
         syntax_tree,
         lsp_requests,
         suggest,
-    }) = lsp_ctx.as_mut()
+    } = ctx;
     {
-        let entity = *entity;
-
         if lsp.completion.enabled {
             let cursor_pos = cursor.position.0;
 

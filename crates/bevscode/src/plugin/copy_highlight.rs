@@ -3,9 +3,9 @@
 //! current selection as HTML using the syntax-highlighter and write that
 //! to the clipboard alongside the plain-text fallback.
 //!
-//! Runs *after* the editor crate's `handle_copy` (same `Update` schedule,
-//! same `CopyRequested` event read independently). The editor crate has
-//! already written plain text by the time this fires; this system either
+//! Runs after the editor applied its queue (a `Copy` there also sends
+//! bevscode's `CopyRequested`), so the editor has already written plain
+//! text by the time this fires; this system either
 //! leaves that text alone (setting disabled / no provider / empty
 //! selection) or replaces it with `set_html(html, alt_text)`.
 //!
@@ -13,10 +13,11 @@
 //! clipboard through `arboard` (feature `clipboard`); without it, or on the
 //! web, copies stay plain text.
 
+use crate::input::action_events::CopyRequested;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_instanced_text::InstancedText;
-use bevy_instanced_text_editor::{CopyRequested, RopeBuffer, SelectionState};
+use bevy_instanced_text_editor::{RopeBuffer, SelectionState};
 
 use crate::plugin::syntax_highlighting::EditorSyntaxState;
 use crate::settings::{EditorTheme, SelectionConfig, SyntaxColors};

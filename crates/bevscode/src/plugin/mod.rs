@@ -172,15 +172,28 @@ impl Plugin for CodeEditorPlugin {
             app.add_plugins(bevy::input_focus::InputDispatchPlugin);
         }
 
+        app.configure_sets(Update, (InputSet, ApplyStateSet).chain());
+        // The editor applies queued commands in `PostUpdate`: bevscode takes
+        // back the keys its popups own just before, and follows up on the
+        // applied text just after.
         app.configure_sets(
-            Update,
+            PostUpdate,
             (
-                InputSet,
-                bevy_instanced_text_editor::EditApplySet,
-                bevy_instanced_text_editor::EditEmitSet,
-                ApplyStateSet,
+                crate::input::queue_filter::QueueFilterSet
+                    .before(bevy_instanced_text_editor::EditorSystems::Apply),
+                crate::input::queue_filter::AfterEditSet
+                    .after(bevy_instanced_text_editor::EditorSystems::Apply)
+                    .before(bevy_instanced_text_editor::EditorSystems::Emit),
+            ),
+        );
+        app.add_systems(
+            PostUpdate,
+            (
+                crate::plugin::editor_ui::sync_editing_policy,
+                crate::input::queue_filter::filter_focused_queue,
             )
-                .chain(),
+                .chain()
+                .in_set(crate::input::queue_filter::QueueFilterSet),
         );
         app.configure_sets(
             PostUpdate,
@@ -199,6 +212,16 @@ impl Plugin for CodeEditorPlugin {
         #[cfg(feature = "lsp")]
         {
             app.init_resource::<crate::input::handlers::lsp_followup::PendingActionFollowup>();
+            app.init_resource::<crate::input::keyboard::TypedChars>();
+            app.init_resource::<crate::input::keyboard::RenameOwnedKeys>();
+            app.add_systems(
+                PostUpdate,
+                (
+                    crate::input::handlers::lsp_followup::lsp_followup,
+                    crate::input::keyboard::complete_after_typing,
+                )
+                    .in_set(crate::input::queue_filter::AfterEditSet),
+            );
             // Ensure `LspRequest` is registered even when `bevy_lsp::LspPlugin`
             // isn't installed — `CodeEditorPlugin`'s LSP-feature systems
             // write this message and Bevy 0.18 panics on unregistered
@@ -209,9 +232,9 @@ impl Plugin for CodeEditorPlugin {
             {
                 app.add_message::<bevy_lsp::LspRequest>();
             }
+            app.add_observer(crate::input::on_focused_keyboard);
         }
 
-        app.add_observer(crate::input::on_focused_keyboard);
         app.add_observer(crate::input::on_fold_gutter_press);
         app.add_observer(crate::input::on_alt_click);
         app.add_observer(crate::input::on_click_past_eol_unfold);
@@ -235,12 +258,12 @@ impl Plugin for CodeEditorPlugin {
 
         register_handler_systems(app);
 
+        // After the editor's own plain-text copy, so the rich copy wins.
         app.add_systems(
-            Update,
-            crate::plugin::copy_highlight::handle_copy_with_highlighting.in_set(InputSet),
+            PostUpdate,
+            crate::plugin::copy_highlight::handle_copy_with_highlighting
+                .in_set(crate::input::queue_filter::AfterEditSet),
         );
-
-        app.add_observer(crate::input::on_edit_invalidate_caches);
 
         app.add_systems(
             Update,
@@ -260,7 +283,7 @@ impl PluginGroup for CodeEditorPlugins {
             .add(bevy_instanced_text::GlyphAtlasPlugin)
             .add(bevy_instanced_text::InstancedTextRenderPlugin)
             .add(bevy_instanced_text::InstancedTextPlugin)
-            .add(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer())
+            .add(bevy_instanced_text_editor::InstancedTextEditPlugin)
             .add(CodeEditorPlugin)
             .add(CursorPlugin)
             .add(syntax_highlighting::SyntaxPlugin)
@@ -295,6 +318,7 @@ fn register_ide_action_events(app: &mut App) {
     }
 
     register!(
+        CopyRequested,
         GotoLineRequested,
         RequestCompletionRequested,
         GotoDefinitionRequested,
@@ -361,14 +385,6 @@ fn register_handler_systems(app: &mut App) {
             .in_set(InputSet)
             .after(ActionDispatchSet),
     );
-
-    #[cfg(feature = "lsp")]
-    app.add_systems(
-        Update,
-        crate::input::handlers::lsp_followup::lsp_followup
-            .in_set(InputSet)
-            .after(lsp::handle_request_completion),
-    );
 }
 
 /// Spawn the default `InputMap<EditorAction>` holder, unless the host already
@@ -397,7 +413,6 @@ fn register_editor_types(app: &mut App) {
         .register_type::<OpenRequested>()
         .register_type::<SaveRequested>()
         .register_type::<crate::types::SelectionHighlight>()
-        .register_type::<crate::types::events::TextEdited>()
         .register_type::<crate::input::EditorAction>();
     app.register_type::<AutoEdit>()
         .register_type::<EditorTheme>()
