@@ -479,6 +479,44 @@ editor they came from.
   and the new tracker components.
 - The char-width change and diagnostics logs are `debug!` instead of `info!`.
 
+### Settings pruned
+
+Settings nothing read are gone, so a setting that exists does something.
+
+- **Deleted components:** `Minimap`, `StickyScroll`, `Find`, `Performance`
+  (none were implemented) and `Wrapping`. Soft wrap is Bevy's `TextLayout`:
+  the editor requires `TextLayout::no_wrap()`; insert `TextLayout::default()`
+  (word-boundary breaking) to wrap to the editor's width, and set
+  `TextWrap { width, indent_px }` for a fixed width or a continuation indent
+  (in pixels).
+- **Deleted fields:**
+  - `AutoEdit`: `auto_closing_comments`, `auto_indent_on_paste`,
+    `format_on_type`, `format_on_paste`, `linked_editing`,
+    `trim_auto_whitespace`.
+  - `Misc`: `contextmenu`, `drag_and_drop`, `accessibility_support`,
+    `mouse_style` (the text area's pointer is the text cursor; other
+    cursor policy is the host's `EntityCursor`).
+  - `ScrollConfig`: everything but `reveal_horizontal_right_padding`
+    (with `ScrollbarConfig`; scrollbars are Bevy's `Scrollbar`).
+  - `SelectionConfig`: `multi_cursor_modifier`, `merge_overlapping`,
+    `column_selection`, `selection_highlight*`,
+    `occurrences_highlight_delay_ms`, `empty_selection_clipboard`,
+    `double_click_selects_block`.
+  - `Guides`: all but `indentation`.
+  - `RenderSettings`: `render_control_characters`, `color_decorators*`.
+  - `Suggest`: `quick_suggestions_delay_ms`, `snippet_suggestions`,
+    `inline_suggest` (`InlineSuggest`), `code_lens`, `show_unused`,
+    `show_deprecated`; `ParameterHints::cycle`; `Hover::{sticky, above,
+    show_long_line_warning}`.
+  - `LspConfig`: the completion and hover popup colours and sizes
+    (`CompletionConfig::{window_width, window_background,
+    selected_background, text_color, selected_text_color}`,
+    `HoverConfig::{max_width, background_color, text_color}`); popup
+    appearance is the styled layer's.
+  - `EditorUi`: `select_on_line_numbers`, `show_gutter`, `placeholder`;
+    `BracketConfig::colorization` (`BracketPairColorization`);
+    `Folding::strategy`; `CursorLine::border_alpha_multiplier`.
+
 ### Migration
 
 - `InlineDecorationsTheme` is a component, not a resource: insert it on each

@@ -7,7 +7,8 @@ use bevy::prelude::*;
 #[reflect(Component, Default)]
 #[require(
     bevy_instanced_text_editor::TextEditor,
-    // Soft wrap is off by default; `sync_layout_wrap` maps `Wrapping` onto it.
+    // Soft wrap is off by default, as code editors do; set `TextLayout`'s
+    // line breaking (and `TextWrap` for a column or indent) to wrap.
     bevy::text::TextLayout = bevy::text::TextLayout::no_wrap(),
     crate::types::brackets::BracketMatchState,
     crate::types::goto_line::GotoLineState,
@@ -18,18 +19,13 @@ use bevy::prelude::*;
     crate::settings::Indentation,
     crate::settings::BracketConfig,
     crate::settings::CursorLine,
-    crate::settings::Performance,
-    crate::settings::Wrapping,
     crate::settings::Guides,
     crate::settings::Padding,
     crate::settings::Rulers,
-    crate::settings::Minimap,
-    crate::settings::StickyScroll,
     crate::settings::RenderSettings,
     crate::settings::Folding,
     crate::settings::AutoEdit,
     crate::settings::SelectionConfig,
-    crate::settings::Find,
     crate::settings::Misc,
     crate::settings::ScrollConfig,
     crate::plugin::ui_elements::ScrolledToCursor,

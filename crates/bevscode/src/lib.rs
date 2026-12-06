@@ -220,9 +220,8 @@ pub mod prelude {
     #[cfg(feature = "lsp")]
     pub use crate::lsp_ui_tempera::{LspPopupRoot, LspUiTemperaPlugin, LspUiViewSet};
     pub use crate::settings::{
-        AutoEdit, BracketConfig, CursorLine, EditorUi, Find, Folding, Guides, Indentation, Minimap,
-        Misc, Padding, Performance, RenderSettings, Rulers, ScrollConfig, SelectionConfig,
-        StickyScroll, SyntaxColors, Wrapping,
+        AutoEdit, BracketConfig, CursorLine, EditorUi, Folding, Guides, Indentation, Misc, Padding,
+        RenderSettings, Rulers, ScrollConfig, SelectionConfig, SyntaxColors,
     };
     #[cfg(feature = "lsp")]
     pub use crate::settings::{DiagnosticColors, LspConfig, Suggest};

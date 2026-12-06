@@ -503,11 +503,7 @@ fn sync_entity_cursor(mut editors: CursorEditorQuery, keyboard: Option<Res<Butto
         } else if misc.links && hovered_link.0.is_some() && ctrl_held {
             SystemCursorIcon::Pointer
         } else {
-            match misc.mouse_style {
-                crate::settings::MouseStyle::Text => SystemCursorIcon::Text,
-                crate::settings::MouseStyle::Default => SystemCursorIcon::Default,
-                crate::settings::MouseStyle::Copy => SystemCursorIcon::Copy,
-            }
+            SystemCursorIcon::Text
         };
         let next = bevy::picking::cursor::EntityCursor::System(target);
         if *cursor != next {

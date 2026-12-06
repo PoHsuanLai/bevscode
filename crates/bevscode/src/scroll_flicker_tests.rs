@@ -25,8 +25,7 @@ use crate::plugin::scroll_animator::ScrollAnimator;
 
 use crate::plugin::{ApplyStateSet, InputSet};
 use crate::settings::{
-    BracketConfig, CursorLine, EditorTheme, EditorUi, GutterConfig, Indentation, Performance,
-    SyntaxColors, Wrapping,
+    BracketConfig, CursorLine, EditorTheme, EditorUi, GutterConfig, Indentation, SyntaxColors,
 };
 use crate::types::{
     BracketMatchRects, BracketMatchState, CaretRects, CodeEditor, CursorLineRects, CursorState,
@@ -80,8 +79,6 @@ fn spawn_editor(app: &mut App, text: &str) -> Entity {
         SyntaxColors::default(),
         EditorUi::default(),
         Indentation::default(),
-        Wrapping::default(),
-        Performance::default(),
         GutterConfig::default(),
         CursorLine::default(),
     );

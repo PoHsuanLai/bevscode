@@ -22,13 +22,10 @@ pub struct EditorUi {
     /// Width of the line-decorations strip (VCS bars, severity bars).
     /// `0.0` disables the column.
     pub line_decorations_width: f32,
-    pub select_on_line_numbers: bool,
-    pub show_gutter: bool,
     pub show_separator: bool,
     pub gutter_padding_left: f32,
     pub gutter_padding_right: f32,
     pub code_margin_left: f32,
-    pub placeholder: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
@@ -106,13 +103,10 @@ impl Default for EditorUi {
             glyph_margin: true,
             glyph_margin_width: 16.0,
             line_decorations_width: 10.0,
-            select_on_line_numbers: true,
-            show_gutter: true,
             show_separator: true,
             gutter_padding_left: 0.0,
             gutter_padding_right: 0.0,
             code_margin_left: 0.0,
-            placeholder: None,
         }
     }
 }
@@ -167,7 +161,6 @@ impl Default for Indentation {
 pub struct BracketConfig {
     pub match_brackets: MatchBrackets,
     pub style: BracketHighlightStyle,
-    pub colorization: BracketPairColorization,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
@@ -188,28 +181,11 @@ pub enum BracketHighlightStyle {
     Both,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Reflect)]
-#[reflect(Debug)]
-pub struct BracketPairColorization {
-    pub enabled: bool,
-    pub independent_color_pool_per_type: bool,
-}
-
-impl Default for BracketPairColorization {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            independent_color_pool_per_type: false,
-        }
-    }
-}
-
 impl Default for BracketConfig {
     fn default() -> Self {
         Self {
             match_brackets: MatchBrackets::Always,
             style: BracketHighlightStyle::Background,
-            colorization: BracketPairColorization::default(),
         }
     }
 }

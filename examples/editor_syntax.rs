@@ -55,7 +55,6 @@ fn spawn_editor(mut commands: Commands) {
     };
     use bevscode::settings::{
         CursorLine, RenderLineHighlight, RenderSettings, RenderWhitespace, RulerOption,
-        WordWrapMode, Wrapping,
     };
 
     commands.spawn((
@@ -83,10 +82,8 @@ fn spawn_editor(mut commands: Commands) {
             render_whitespace: RenderWhitespace::All,
             ..Default::default()
         },
-        Wrapping {
-            word_wrap: WordWrapMode::On,
-            ..Default::default()
-        },
+        // Soft wrap to the editor's width.
+        TextLayout::default(),
         GlyphMarkers(vec![
             GlyphMarker {
                 line: 5,

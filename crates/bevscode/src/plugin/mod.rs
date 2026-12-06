@@ -241,22 +241,17 @@ fn register_editor_types(app: &mut App) {
         .register_type::<crate::types::SelectionHighlight>();
     app.register_type::<AutoEdit>()
         .register_type::<EditorTheme>()
-        .register_type::<Find>()
         .register_type::<Folding>()
         .register_type::<Guides>()
         .register_type::<Indentation>()
-        .register_type::<Minimap>()
         .register_type::<Misc>()
         .register_type::<Padding>()
-        .register_type::<Performance>()
         .register_type::<RenderLineHighlight>()
         .register_type::<RenderSettings>()
         .register_type::<RenderWhitespace>()
         .register_type::<Rulers>()
         .register_type::<SelectionConfig>()
-        .register_type::<StickyScroll>()
-        .register_type::<SyntaxColors>()
-        .register_type::<Wrapping>();
+        .register_type::<SyntaxColors>();
 }
 
 /// Panic from a plugin's `finish` when `P`, which it needs, isn't in the

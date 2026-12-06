@@ -5,7 +5,7 @@
 //! wraps into a `DisplayLayout`. This module's [`DisplayMapPlugin`] inserts
 //! the engine's `HiddenLines` / `LineStyles` / `TextWrap` Components on each
 //! `CodeEditor` entity and refreshes them from `FoldState`, the per-entity
-//! `EditorSyntaxState`, `Wrapping`, etc. via producer systems in
+//! `EditorSyntaxState`, etc. via producer systems in
 //! [`plugin::LayoutSyncSet`]. Everything that needs to know where a line
 //! was drawn reads the `DisplayLayout`, not `FoldState`.
 //! The engine's `produce_layouts` reads those Components on each layout pass.
