@@ -34,7 +34,7 @@ fn main() {
                 }),
         )
         .add_plugins(InstancedTextPlugins)
-        .add_plugins(InstancedTextEditPlugin::default())
+        .add_plugins(InstancedTextEditPlugin)
         .add_systems(Startup, setup)
         .run();
 }

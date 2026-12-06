@@ -1,0 +1,256 @@
+//! The apply loop in a headless app: commands queued the way upstream's
+//! keyboard observer and a host queue them.
+
+use bevy::prelude::*;
+use bevy::text::TextEdit;
+use bevy_instanced_text::{
+    InstancedText, SelectionState, TextEditQueue, TextEditable, TextEditingPlugin,
+};
+use bevy_instanced_text_editor::{
+    AutoClose, AutoEdits, CodeEdit, CodeEditQueue, InstancedTextEditPlugin, OnEdit, RopeBuffer,
+    TextEditor,
+};
+
+#[derive(Resource, Default)]
+struct Edits(Vec<OnEdit>);
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_plugins(bevy::input::InputPlugin);
+    app.add_plugins(bevy::asset::AssetPlugin::default());
+    app.add_plugins(bevy::image::ImagePlugin::default());
+    app.add_plugins((
+        bevy::text::TextPlugin,
+        bevy_instanced_text::GlyphAtlasPlugin,
+        bevy::input_focus::InputFocusPlugin,
+    ));
+    app.add_message::<bevy::window::WindowEvent>();
+    app.add_plugins(InstancedTextEditPlugin);
+    app.init_resource::<Edits>();
+    app.add_observer(|t: On<OnEdit>, mut edits: ResMut<Edits>| edits.0.push(t.event().clone()));
+    app
+}
+
+fn spawn(app: &mut App, text: &str, carets: &[usize]) -> Entity {
+    let entity = app
+        .world_mut()
+        .spawn((
+            TextEditor,
+            InstancedText::<RopeBuffer>::new(RopeBuffer::new(text)),
+        ))
+        .id();
+    let mut sel = app.world_mut().get_mut::<SelectionState>(entity).unwrap();
+    sel.selections.set_cursor(carets[0]);
+    for &c in &carets[1..] {
+        sel.selections.add_cursor(c);
+    }
+    entity
+}
+
+fn queue(app: &mut App, entity: Entity, edits: &[TextEdit]) {
+    let mut q = app.world_mut().get_mut::<TextEditQueue>(entity).unwrap();
+    for e in edits {
+        q.queue_edit(e.clone());
+    }
+}
+
+fn code(app: &mut App, entity: Entity, edit: CodeEdit) {
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(entity)
+        .unwrap()
+        .push(edit);
+}
+
+fn text(app: &App, entity: Entity) -> String {
+    app.world()
+        .get::<InstancedText<RopeBuffer>>(entity)
+        .unwrap()
+        .rope()
+        .to_string()
+}
+
+fn heads(app: &App, entity: Entity) -> Vec<usize> {
+    app.world()
+        .get::<SelectionState>(entity)
+        .unwrap()
+        .selections
+        .iter()
+        .map(|s| s.head_offset().0)
+        .collect()
+}
+
+#[test]
+fn every_caret_types_deletes_and_moves() {
+    let mut app = app();
+    let e = spawn(&mut app, "ab\ncd\nef\n", &[1, 4, 7]);
+    queue(&mut app, e, &[TextEdit::Insert("X".into())]);
+    app.update();
+    assert_eq!(text(&app, e), "aXb\ncXd\neXf\n");
+    assert_eq!(heads(&app, e), vec![2, 6, 10]);
+
+    queue(&mut app, e, &[TextEdit::Backspace, TextEdit::Right(false)]);
+    app.update();
+    assert_eq!(text(&app, e), "ab\ncd\nef\n");
+    assert_eq!(heads(&app, e), vec![2, 5, 8]);
+}
+
+#[test]
+fn one_on_edit_per_frame_lists_every_change_in_replay_order() {
+    let mut app = app();
+    let e = spawn(&mut app, "ab\ncd\n", &[1, 4]);
+    queue(
+        &mut app,
+        e,
+        &[TextEdit::Insert("X".into()), TextEdit::Insert("Y".into())],
+    );
+    app.update();
+    let edits = &app.world().resource::<Edits>().0;
+    assert_eq!(edits.len(), 1, "one OnEdit for the frame");
+    let starts: Vec<usize> = edits[0].edits.iter().map(|e| e.start_byte).collect();
+    // Last caret first, each in the text the previous edit left.
+    assert_eq!(starts, vec![4, 1, 6, 2]);
+    let after = app
+        .world()
+        .get::<InstancedText<RopeBuffer>>(e)
+        .unwrap()
+        .rope()
+        .clone();
+    assert_eq!(edits[0].text_before(&after).to_string(), "ab\ncd\n");
+}
+
+#[test]
+fn a_multi_caret_command_undoes_as_one_step() {
+    let mut app = app();
+    let e = spawn(&mut app, "ab\ncd\n", &[1, 4]);
+    queue(&mut app, e, &[TextEdit::Insert("X".into())]);
+    app.update();
+    code(&mut app, e, CodeEdit::Undo);
+    app.update();
+    assert_eq!(text(&app, e), "ab\ncd\n");
+    code(&mut app, e, CodeEdit::Redo);
+    app.update();
+    assert_eq!(text(&app, e), "aXb\ncXd\n");
+}
+
+#[test]
+fn auto_close_and_surround_are_undoable() {
+    let mut app = app();
+    let e = spawn(&mut app, "foo\n", &[0]);
+    app.world_mut().entity_mut(e).insert(AutoEdits {
+        close_brackets: AutoClose::Always,
+        surround_brackets: true,
+        ..default()
+    });
+    app.world_mut()
+        .get_mut::<SelectionState>(e)
+        .unwrap()
+        .selections
+        .set_selection(3, 0);
+    queue(&mut app, e, &[TextEdit::Insert("(".into())]);
+    app.update();
+    assert_eq!(text(&app, e), "(foo)\n");
+    code(&mut app, e, CodeEdit::Undo);
+    app.update();
+    assert_eq!(text(&app, e), "foo\n");
+}
+
+#[test]
+fn read_only_mode_moves_but_does_not_edit() {
+    let mut app = app();
+    let e = spawn(&mut app, "ab\n", &[0]);
+    app.world_mut()
+        .entity_mut(e)
+        .insert(bevy::text::TextReadWriteMode::ReadOnly);
+    queue(
+        &mut app,
+        e,
+        &[TextEdit::Insert("X".into()), TextEdit::Right(false)],
+    );
+    code(&mut app, e, CodeEdit::Tab);
+    app.update();
+    assert_eq!(text(&app, e), "ab\n");
+    assert_eq!(heads(&app, e), vec![1]);
+}
+
+#[test]
+fn tab_indents_a_multi_line_selection_and_outdent_reverts_it() {
+    let mut app = app();
+    let e = spawn(&mut app, "a\nb\n", &[0]);
+    app.world_mut()
+        .get_mut::<SelectionState>(e)
+        .unwrap()
+        .selections
+        .set_selection(3, 0);
+    code(&mut app, e, CodeEdit::Tab);
+    app.update();
+    assert_eq!(text(&app, e), "    a\n    b\n");
+    code(&mut app, e, CodeEdit::Outdent);
+    app.update();
+    assert_eq!(text(&app, e), "a\nb\n");
+}
+
+#[test]
+fn host_replace_shifts_carets_after_it() {
+    let mut app = app();
+    let e = spawn(&mut app, "one two\n", &[7]);
+    code(
+        &mut app,
+        e,
+        CodeEdit::Replace {
+            range: 0..3,
+            text: "three".into(),
+        },
+    );
+    app.update();
+    assert_eq!(text(&app, e), "three two\n");
+    assert_eq!(heads(&app, e), vec![9]);
+}
+
+/// With one caret the loop must do what upstream's own queue does.
+#[test]
+fn single_caret_matches_upstream_apply_text_edit_queue() {
+    let edits = [
+        TextEdit::Insert("hello".into()),
+        TextEdit::WordLeft(false),
+        TextEdit::Insert("_".into()),
+        TextEdit::Right(true),
+        TextEdit::Delete,
+        TextEdit::TextEnd(false),
+        TextEdit::BackspaceWord,
+        TextEdit::Insert(" end".into()),
+        TextEdit::HardLineStart(true),
+        TextEdit::Backspace,
+    ];
+    let mut ours = app();
+    let e = spawn(&mut ours, "start\n", &[5]);
+    for edit in &edits {
+        queue(&mut ours, e, std::slice::from_ref(edit));
+        ours.update();
+    }
+
+    let mut upstream = App::new();
+    upstream.add_plugins(MinimalPlugins);
+    upstream.add_plugins(TextEditingPlugin::<RopeBuffer>::editable());
+    let u = upstream
+        .world_mut()
+        .spawn((
+            InstancedText::<RopeBuffer>::new(RopeBuffer::new("start\n")),
+            TextEditable::default(),
+        ))
+        .id();
+    upstream
+        .world_mut()
+        .get_mut::<SelectionState>(u)
+        .unwrap()
+        .selections
+        .set_cursor(5);
+    for edit in &edits {
+        queue(&mut upstream, u, std::slice::from_ref(edit));
+        upstream.update();
+    }
+
+    assert_ne!(text(&ours, e), "start\n", "the edits were applied");
+    assert_eq!(text(&ours, e), text(&upstream, u));
+    assert_eq!(heads(&ours, e), heads(&upstream, u));
+}

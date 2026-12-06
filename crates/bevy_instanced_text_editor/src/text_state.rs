@@ -1,28 +1,20 @@
-//! Editor-only state components: edit history, indentation, the [`TextEditor`]
-//! marker, and the per-edit byte snapshot.
+//! Editor-only state components: edit history, indentation, the
+//! [`TextEditor`] marker and the [`OnEdit`] event.
 
 use bevy::prelude::*;
 use ropey::Rope;
 
 use crate::history::EditHistory;
+use crate::text::{ByteEdit, RopeBuffer};
 use bevy_instanced_text::AnchorSet;
 
-/// Opt-in marker: clone the rope before each edit for LSP incremental sync.
-/// Ropey clones are O(log n) due to structural sharing.
-#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
-#[reflect(Component, Default, Debug)]
-pub struct SnapshotPreEdit;
-
+/// Undo history plus anchors that follow every edit.
 #[derive(Component)]
 pub struct EditHistoryState {
     pub history: EditHistory,
     pub anchors: AnchorSet,
-    #[doc(hidden)]
-    pub pending_byte_edit: Option<EditDelta>,
-    #[doc(hidden)]
-    pub snapshot_pre_edits: bool,
-    #[doc(hidden)]
-    pub pre_edit_rope: Option<Rope>,
+    /// Journal entries already applied to `anchors`.
+    anchored: usize,
 }
 
 impl Default for EditHistoryState {
@@ -30,10 +22,26 @@ impl Default for EditHistoryState {
         Self {
             history: EditHistory::default(),
             anchors: AnchorSet::new(),
-            pending_byte_edit: None,
-            snapshot_pre_edits: false,
-            pre_edit_rope: None,
+            anchored: 0,
         }
+    }
+}
+
+impl EditHistoryState {
+    /// Shift the anchors by every journaled edit they haven't seen yet, so an
+    /// anchor created now is placed in the current text and not shifted
+    /// again later.
+    pub fn sync_anchors(&mut self, buffer: &RopeBuffer) {
+        let journal = buffer.journal();
+        for edit in journal.get(self.anchored..).unwrap_or_default() {
+            self.anchors.record_edit(edit.char_delta());
+        }
+        self.anchored = journal.len();
+    }
+
+    /// The journal was drained: start counting from its new beginning.
+    pub(crate) fn journal_drained(&mut self) {
+        self.anchored = 0;
     }
 }
 
@@ -50,31 +58,29 @@ pub fn is_auto_pair_neighbor(rope: &Rope, pos: usize) -> bool {
     )
 }
 
-/// Emitted per edit. `pre_edit_rope` is `Some` only with [`SnapshotPreEdit`].
-#[derive(Message, EntityEvent, Clone, Debug, Reflect)]
+/// Triggered on an editor once per frame in which its text changed, with
+/// every change in order (see [`ByteEdit`] for how to replay them).
+///
+/// Covers all edits, whatever made them: typing, undo, paste, the host's own
+/// [`CodeEdit::Replace`](crate::CodeEdit::Replace), or a direct
+/// [`RopeBuffer`](crate::RopeBuffer) mutation.
+#[derive(EntityEvent, Clone, Debug, Reflect)]
 #[reflect(Clone, Debug)]
 pub struct OnEdit {
     pub entity: Entity,
-    pub byte_edit: Option<EditDelta>,
-    #[reflect(ignore)]
-    pub pre_edit_rope: Option<Rope>,
+    pub edits: Vec<ByteEdit>,
 }
 
-/// 0-indexed `(row, byte_column)`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
-pub struct EditPoint {
-    pub row: u32,
-    pub column_byte: u32,
-}
-
-#[derive(Clone, Copy, Debug, Reflect)]
-pub struct EditDelta {
-    pub start_byte: usize,
-    pub old_end_byte: usize,
-    pub new_end_byte: usize,
-    pub start_position: EditPoint,
-    pub old_end_position: EditPoint,
-    pub new_end_position: EditPoint,
+impl OnEdit {
+    /// The text as it was before the first of [`edits`](Self::edits), given
+    /// the text after the last one.
+    pub fn text_before(&self, after: &Rope) -> Rope {
+        let mut rope = after.clone();
+        for e in self.edits.iter().rev() {
+            e.revert(&mut rope);
+        }
+        rope
+    }
 }
 
 #[derive(Component, Clone, Copy, Debug, Reflect)]
@@ -103,15 +109,24 @@ impl Default for IndentConfig {
     }
 }
 
-/// Spawning just `TextEditor` is enough for a fully-rendered editor;
-/// `#[require]` cascades all supporting state.
+/// A rope-backed editable text area.
+///
+/// Spawning `TextEditor` with an `InstancedText<RopeBuffer>` is enough: the
+/// keyboard, IME, pointer selection and caret scrolling come from
+/// `bevy_instanced_text`'s [`TextEditable`](bevy_instanced_text::TextEditable),
+/// and this crate applies the queued commands to every selection, keeps undo
+/// history and triggers [`OnEdit`]. Escape is left to the app
+/// ([`KeepFocusOnEscape`](bevy_instanced_text::KeepFocusOnEscape)).
 #[derive(Component, Default, Reflect)]
 #[reflect(Component, Default)]
 #[require(
     bevy_instanced_text::InstancedText<crate::text::RopeBuffer>,
-    bevy_instanced_text::SelectableText,
-    bevy_instanced_text::CursorState,
+    bevy_instanced_text::TextEditable,
+    bevy_instanced_text::KeepFocusOnEscape,
+    crate::commands::CodeEditQueue,
+    crate::commands::PendingPaste,
     EditHistoryState,
     IndentConfig,
+    crate::rewrite::AutoEdits,
 )]
 pub struct TextEditor;

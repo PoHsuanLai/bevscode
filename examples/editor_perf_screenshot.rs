@@ -79,7 +79,7 @@ fn setup_editor(
     editor_query: Query<Entity, With<CodeEditor>>,
     asset_server: Res<AssetServer>,
     mut input_focus: ResMut<bevy::input_focus::InputFocus>,
-    mut set_text_writer: MessageWriter<SetTextRequested>,
+    mut edit_queues: Query<&mut CodeEditQueue>,
 ) {
     let Ok(entity) = editor_query.single() else {
         return;
@@ -101,10 +101,9 @@ fn setup_editor(
         ),
     };
 
-    set_text_writer.write(SetTextRequested {
-        entity,
-        text: content,
-    });
+    if let Ok(mut queue) = edit_queues.get_mut(entity) {
+        queue.push(CodeEdit::SetText(content));
+    }
 
     commands.entity(entity).insert(TreeSitterGrammar::new(
         bevy_tree_sitter::arborium::lang_c::language().into(),

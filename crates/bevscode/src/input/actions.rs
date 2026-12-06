@@ -1,11 +1,11 @@
-//! Editor-specific helpers used by the focused-keyboard observer and LSP
-//! handlers — bracket auto-close predicates and LSP completion glue.
+//! LSP completion glue shared by the keyboard follow-up and the popup
+//! interceptors.
 
-use crate::text_view::InstancedText;
+#[cfg(feature = "lsp")]
 use crate::types::*;
 #[cfg(feature = "lsp")]
 use bevy::prelude::{Entity, MessageWriter};
-use bevy_instanced_text_editor::RopeBuffer;
+#[cfg(feature = "lsp")]
 use ropey::Rope;
 
 #[cfg(feature = "lsp")]
@@ -18,73 +18,21 @@ use bevy_lsp::{
     PositionEncoding,
 };
 
-pub fn insert_closing_char(cursor: &CursorState, buffer: &mut InstancedText<RopeBuffer>, c: char) {
-    let cursor_pos = cursor.position.0.min(buffer.len_chars());
-    buffer.insert_char(cursor_pos, c);
-}
-
-pub fn get_closing_bracket(open: char, pairs: &[(char, char)]) -> Option<char> {
-    pairs.iter().find(|(o, _)| *o == open).map(|(_, c)| *c)
-}
-
-pub fn get_closing_quote(c: char) -> Option<char> {
-    match c {
-        '"' | '\'' | '`' => Some(c),
-        _ => None,
-    }
-}
-
-/// Skip auto-close when the cursor already has the closing char in front of
-/// it — typing the close key just steps over it.
-pub fn should_skip_auto_close(cursor: &CursorState, rope: &Rope, closing: char) -> bool {
-    let cursor_pos = cursor.position.0;
-    if cursor_pos >= rope.len_chars() {
-        return false;
-    }
-    rope.char(cursor_pos) == closing
-}
-
-/// True when an `AutoClosingPairs` policy permits inserting the closing
-/// character at the cursor's current position.
-pub fn auto_close_allowed(
-    mode: crate::settings::AutoClosingPairs,
-    rope: &Rope,
-    cursor_pos: usize,
-) -> bool {
-    use crate::settings::AutoClosingPairs;
-    match mode {
-        AutoClosingPairs::Never => false,
-        AutoClosingPairs::Always | AutoClosingPairs::LanguageDefined => true,
-        AutoClosingPairs::BeforeWhitespace => {
-            if cursor_pos >= rope.len_chars() {
-                return true;
-            }
-            let next = rope.char(cursor_pos);
-            next.is_whitespace()
-        }
-    }
-}
-
 #[cfg(feature = "lsp")]
 pub fn apply_completion(
-    entity: Entity,
     cursor_pos: usize,
     completion_state: &mut LspCompletionPopup,
     completion_lifecycle: &mut crate::lsp_ui::state::CompletionLifecycle,
-    writer: &mut MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
+    queue: &mut bevy_instanced_text_editor::CodeEditQueue,
 ) {
     let filtered = completion_state.filtered_items();
     if let Some(item) = filtered.get(completion_state.selected_index) {
         let start = completion_state.start_char_index;
         let end = cursor_pos;
         if start <= end {
-            writer.write(bevy_instanced_text_editor::ReplaceRangeRequested {
-                entity,
-                start,
-                end,
+            queue.push(bevy_instanced_text_editor::CodeEdit::Replace {
+                range: start..end,
                 text: item.insert_text().to_string(),
-                kind: bevy_instanced_text_editor::EditKind::Other,
-                record_history: true,
             });
         }
     }

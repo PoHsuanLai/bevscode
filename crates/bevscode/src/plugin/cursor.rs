@@ -1,6 +1,5 @@
 //! Cursor rendering and animation.
 
-use crate::input::word_boundary::is_word_char;
 use crate::settings::{
     CursorLine, CursorSettings, EditorBufferView, EditorLayoutView, EditorTheme, SelectionConfig,
 };
@@ -8,6 +7,7 @@ use crate::text_view::{locate_in_layout, RowRect, RowVertical};
 use crate::types::*;
 use bevy::prelude::*;
 use bevy_instanced_text::RowSpanX;
+use bevy_instanced_text_editor::words::is_word_char;
 
 type PushCursorOverlaysQuery<'w, 's> = Query<
     'w,

@@ -1,8 +1,9 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
+use bevy::text::TextEdit;
 use bevy_instanced_text_editor::{
-    ClearSelectionRequested, EditHistoryState, InsertTabRequested, RopeBuffer, SelectionCollection,
-    SelectionState,
+    CodeEdit, CodeEditQueue, EditHistoryState, RopeBuffer, SelectionCollection, SelectionState,
+    TextEditQueue,
 };
 
 use crate::text_view::InstancedText;
@@ -19,6 +20,8 @@ type AdvanceTabstopQuery<'w, 's> = Query<
         &'static mut CursorState,
         &'static InstancedText<RopeBuffer>,
         &'static mut TabstopSession,
+        &'static mut TextEditQueue,
+        &'static mut CodeEditQueue,
     ),
     With<CodeEditor>,
 >;
@@ -53,51 +56,39 @@ pub(super) fn focus_tabstop(
     };
 }
 
-/// Advance the tabstop session on `Tab` / `Shift+Tab`, and end it on
-/// `Escape`. Runs **before** `bevy_instanced_text_editor::handlers::edit::handle_insert_tab`
-/// so we drain `InsertTabRequested` events when a session is active —
-/// the underlying handler then sees no events and inserts no tabs.
+/// Advance the tabstop session on `Tab`, and end it on `Escape`.
 ///
-/// `Escape` is intercepted via `ClearSelectionRequested` since that's
-/// the action the dispatcher emits for Esc.
-pub fn advance_tabstop_session(
-    mut tab_events: MessageReader<InsertTabRequested>,
-    mut clear_events: MessageReader<ClearSelectionRequested>,
-    mut query: AdvanceTabstopQuery,
-    input_focus: Res<InputFocus>,
-) {
-    let focused = input_focus.get();
-    let editor = focused.and_then(|e| query.get_mut(e).ok());
-    let Some((mut sel, hist, mut cursor, buffer, mut session)) = editor else {
-        let _ = tab_events.read().count();
-        let _ = clear_events.read().count();
+/// Runs before the editor applies its queue: with a session active, a queued
+/// [`CodeEdit::Tab`] is taken off the queue and moves to the next stop
+/// instead of indenting, and a queued `CollapseSelection` (Escape) ends the
+/// session.
+pub fn advance_tabstop_session(mut query: AdvanceTabstopQuery, input_focus: Res<InputFocus>) {
+    let Some(focused) = input_focus.get() else {
         return;
     };
-
+    let Ok((mut sel, hist, mut cursor, buffer, mut session, text_queue, mut code_queue)) =
+        query.get_mut(focused)
+    else {
+        return;
+    };
     if !session.is_active() {
-        // Session dormant — let the events flow through to the normal
-        // handlers untouched.
-        let _ = tab_events.read().count();
-        let _ = clear_events.read().count();
         return;
     }
 
-    // Esc ends the session.
-    if clear_events.read().next().is_some() {
+    if text_queue
+        .pending()
+        .iter()
+        .any(|e| matches!(e, TextEdit::CollapseSelection))
+    {
         session.end();
-        // Drain remaining tab events so they don't trigger the underlying
-        // tab handler this frame on a dead session.
-        let _ = tab_events.read().count();
         return;
     }
 
-    let tab_pressed = tab_events.read().next().is_some();
+    let tab_pressed = code_queue.pending().contains(&CodeEdit::Tab);
     if !tab_pressed {
         return;
     }
-
-    // Drain any remaining Tab events — we consume the whole burst.
-    let _ = tab_events.read().count();
+    code_queue.retain(|e| *e != CodeEdit::Tab);
 
     let next = session.current + 1;
     if next >= session.stops.len() {

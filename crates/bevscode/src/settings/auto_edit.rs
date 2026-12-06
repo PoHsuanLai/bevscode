@@ -81,3 +81,43 @@ impl Default for AutoEdit {
         }
     }
 }
+
+impl AutoEdit {
+    /// The editor-core typing aids these settings stand for.
+    pub fn to_auto_edits(&self) -> bevy_instanced_text_editor::AutoEdits {
+        use bevy_instanced_text_editor::{AutoClose, AutoEdits, AutoIndentMode, PairAction};
+        let close = |mode: AutoClosingPairs| match mode {
+            AutoClosingPairs::Always | AutoClosingPairs::LanguageDefined => AutoClose::Always,
+            AutoClosingPairs::BeforeWhitespace => AutoClose::BeforeWhitespace,
+            AutoClosingPairs::Never => AutoClose::Never,
+        };
+        let pair_action = |mode: AutoClosingAuto| match mode {
+            AutoClosingAuto::Always => PairAction::Always,
+            AutoClosingAuto::Auto => PairAction::BetweenPair,
+            AutoClosingAuto::Never => PairAction::Never,
+        };
+        AutoEdits {
+            pairs: self.pairs.clone(),
+            quotes: vec!['"', '\'', '`'],
+            close_brackets: close(self.auto_closing_brackets),
+            close_quotes: close(self.auto_closing_quotes),
+            overtype: pair_action(self.auto_closing_overtype),
+            delete_pairs: pair_action(self.auto_closing_delete),
+            surround_brackets: matches!(
+                self.auto_surround,
+                AutoSurround::Brackets | AutoSurround::LanguageDefined
+            ),
+            surround_quotes: matches!(
+                self.auto_surround,
+                AutoSurround::Quotes | AutoSurround::LanguageDefined
+            ),
+            indent: match self.auto_indent {
+                AutoIndent::None => AutoIndentMode::None,
+                AutoIndent::Keep => AutoIndentMode::Keep,
+                AutoIndent::Brackets | AutoIndent::Advanced | AutoIndent::Full => {
+                    AutoIndentMode::Brackets
+                }
+            },
+        }
+    }
+}

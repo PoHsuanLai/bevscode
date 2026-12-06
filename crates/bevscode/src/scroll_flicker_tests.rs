@@ -55,20 +55,11 @@ fn make_test_app() -> App {
     app.add_plugins(bevy::asset::AssetPlugin::default());
     app.add_plugins(bevy::input::InputPlugin);
     crate::test_support::add_text_plugins(&mut app);
-    app.add_message::<crate::types::events::TextEdited>();
     // Window events are read by `bevy_picking::input::mouse_pick_events` (a
     // system in `bevy_picking`). Headless tests don't get `WindowPlugin`, so
     // register the message manually.
     app.add_message::<bevy::window::WindowEvent>();
-    app.configure_sets(
-        Update,
-        (
-            InputSet,
-            bevy_instanced_text_editor::EditEmitSet.after(InputSet),
-            ApplyStateSet.after(bevy_instanced_text_editor::EditEmitSet),
-        )
-            .chain(),
-    );
+    app.configure_sets(Update, (InputSet, ApplyStateSet).chain());
     app
 }
 
@@ -246,7 +237,7 @@ fn full_code_editor_plugin_does_not_move_scroll_target_on_idle_frames() {
     // `InstancedTextPlugin`.
     app.add_plugins(bevy::input_focus::InputFocusPlugin);
     app.add_plugins(bevy::input_focus::InputDispatchPlugin);
-    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());
+    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     add_input_manager(&mut app);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
     app.add_plugins(crate::plugin::CursorPlugin);
@@ -288,7 +279,7 @@ fn pointer_scroll_event_accumulates_into_target() {
     app.add_plugins(bevy_instanced_text::InstancedTextPlugin);
     app.add_plugins(bevy::input_focus::InputFocusPlugin);
     app.add_plugins(bevy::input_focus::InputDispatchPlugin);
-    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());
+    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     add_input_manager(&mut app);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
 
@@ -344,7 +335,7 @@ fn animator_drives_current_to_target_within_duration() {
     app.add_plugins(bevy_instanced_text::InstancedTextPlugin);
     app.add_plugins(bevy::input_focus::InputFocusPlugin);
     app.add_plugins(bevy::input_focus::InputDispatchPlugin);
-    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin::without_typing_observer());
+    app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     add_input_manager(&mut app);
     app.add_plugins(crate::plugin::CodeEditorPlugin);
     app.add_plugins(crate::plugin::EditorUiPlugin);

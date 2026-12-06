@@ -2,48 +2,6 @@
 
 use bevy::prelude::*;
 
-/// Notifies plugins (syntax highlighting, LSP, etc.) about text changes for
-/// incremental updates. Positions are captured at edit-time so consumers
-/// don't need the pre-edit rope for tree-sitter style byte-keyed edits.
-///
-/// `pre_edit_rope` is `Some` when the editor entity has the
-/// [`bevy_instanced_text_editor::SnapshotPreEdit`] marker (LSP attaches it). LSP
-/// incremental sync needs the pre-edit rope to convert byte offsets
-/// into LSP positions in the server's negotiated encoding.
-#[derive(Message, Clone, Debug, Reflect)]
-#[reflect(Clone, Debug)]
-pub struct TextEdited {
-    pub delta: bevy_instanced_text_editor::EditDelta,
-    pub content_version: u64,
-    #[reflect(ignore)]
-    pub pre_edit_rope: Option<ropey::Rope>,
-}
-
-impl TextEdited {
-    pub fn new(delta: bevy_instanced_text_editor::EditDelta, content_version: u64) -> Self {
-        Self {
-            delta,
-            content_version,
-            pre_edit_rope: None,
-        }
-    }
-
-    pub fn with_pre_edit_rope(mut self, rope: Option<ropey::Rope>) -> Self {
-        self.pre_edit_rope = rope;
-        self
-    }
-
-    pub fn start_byte(&self) -> usize {
-        self.delta.start_byte
-    }
-    pub fn old_end_byte(&self) -> usize {
-        self.delta.old_end_byte
-    }
-    pub fn new_end_byte(&self) -> usize {
-        self.delta.new_end_byte
-    }
-}
-
 /// Fired when user presses Ctrl+Space or types a trigger character.
 #[derive(Message, Clone, Debug, Reflect)]
 #[reflect(Clone, Debug)]

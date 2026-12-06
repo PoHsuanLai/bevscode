@@ -1,9 +1,9 @@
-//! Word-boundary helpers parametrized by `SelectionConfig::word_separators`.
+//! Word boundaries with a configurable separator set (Monaco's
+//! `wordSeparators`), for double-click selection, word highlight and
+//! "add cursor at next occurrence".
 //!
-//! Centralizes the "is this char part of a word" predicate plus
-//! `find_word_start`/`find_word_end` so cursor word-left/right, double-click
-//! selection, word-highlight, and `DeleteWord*` all derive their boundary
-//! from the same source.
+//! Caret word motion and word deletion are upstream's `TextEdit::WordLeft`
+//! and friends.
 
 use ropey::Rope;
 

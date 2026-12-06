@@ -1,6 +1,6 @@
 //! Helpers for tracking buffer-line indices across edits.
 
-use crate::text_state::EditDelta;
+use crate::text::ByteEdit;
 
 /// What happened to a single buffer line across one edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,7 +10,7 @@ pub enum LineShift {
     Deleted,
 }
 
-pub fn shift_line(row: u32, delta: &EditDelta) -> LineShift {
+pub fn shift_line(row: u32, delta: &ByteEdit) -> LineShift {
     let start_row = delta.start_position.row;
     let old_end_row = delta.old_end_position.row;
     let new_end_row = delta.new_end_position.row;
@@ -42,13 +42,18 @@ pub fn shift_line(row: u32, delta: &EditDelta) -> LineShift {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text_state::EditPoint;
+    use crate::text::EditPoint;
 
-    fn delta(start: u32, old_end: u32, new_end: u32) -> EditDelta {
-        EditDelta {
+    fn delta(start: u32, old_end: u32, new_end: u32) -> ByteEdit {
+        ByteEdit {
             start_byte: 0,
             old_end_byte: 0,
             new_end_byte: 0,
+            start_char: 0,
+            old_end_char: 0,
+            new_end_char: 0,
+            removed: String::new(),
+            inserted: String::new(),
             start_position: EditPoint {
                 row: start,
                 column_byte: 0,

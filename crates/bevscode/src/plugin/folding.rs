@@ -328,27 +328,23 @@ pub(crate) fn node_to_fold_region(
     })
 }
 
-/// Apply each `TextEdited` event's row delta to `FoldState.regions` so the
+/// Apply each edit's row delta to the edited editor's `FoldState.regions` so the
 /// regions track buffer-line indices through edits. Without this, an edit
 /// that inserts or removes newlines leaves region indices pointing at lines
 /// that have shifted, and any folded region hides the wrong rows until the
 /// async fold-detect pass lands a fresh region list.
 pub(crate) fn shift_fold_regions_on_edit(
-    mut events: bevy::ecs::message::MessageReader<crate::types::events::TextEdited>,
+    trigger: On<bevy_instanced_text_editor::OnEdit>,
     mut editors: Query<&mut FoldState, With<CodeEditor>>,
 ) {
-    let deltas: Vec<bevy_instanced_text_editor::EditDelta> =
-        events.read().map(|e| e.delta).collect();
-    if deltas.is_empty() {
-        return;
-    }
-    for mut fold_state in editors.iter_mut() {
+    let deltas = &trigger.event().edits;
+    if let Ok(mut fold_state) = editors.get_mut(trigger.event().entity) {
         if fold_state.regions.is_empty() {
-            continue;
+            return;
         }
         let mut touched = false;
         let mut drop_indices: Vec<usize> = Vec::new();
-        for delta in &deltas {
+        for delta in deltas {
             let start_row = delta.start_position.row as usize;
             for (i, region) in fold_state
                 .bypass_change_detection()
@@ -420,13 +416,11 @@ impl Plugin for FoldingPlugin {
         _app.register_type::<crate::types::fold::FoldKind>()
             .register_type::<crate::types::fold::FoldRegion>();
 
+        _app.add_observer(shift_fold_regions_on_edit);
         _app.add_systems(
             Update,
             (
-                shift_fold_regions_on_edit.in_set(super::ApplyStateSet),
-                spawn_fold_detect_tasks
-                    .after(shift_fold_regions_on_edit)
-                    .in_set(super::ApplyStateSet),
+                spawn_fold_detect_tasks.in_set(super::ApplyStateSet),
                 apply_fold_detect_tasks
                     .after(spawn_fold_detect_tasks)
                     .in_set(super::ApplyStateSet),

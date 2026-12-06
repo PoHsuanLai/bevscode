@@ -24,7 +24,7 @@ bevy_tasks = "0.20"
 bevy_camera = "0.20"
 
 # Text rendering, layout, editing model and input (render / widgets features).
-bevy_instanced_text = { version = "0.1.1", default-features = false }
+bevy_instanced_text = { version = "0.1.2", default-features = false }
 
 # Shared third-party crates with 2+ callers.
 ropey = "1.6"

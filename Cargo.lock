@@ -1998,9 +1998,9 @@ dependencies = [
 
 [[package]]
 name = "bevy_instanced_text"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "770d3a80267103346a8d76eab36e8107658ef7cee2273c3a95de1564062fe206"
+checksum = "899eee368720369a35749041739e0c8c612116c7653080aa3bd0f7ccc66a3a99"
 dependencies = [
  "bevy",
  "bevy_instanced_text_core",
@@ -2010,9 +2010,9 @@ dependencies = [
 
 [[package]]
 name = "bevy_instanced_text_core"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b76c1af1db14161382c754ec5d96a781c8256f7f4398ba6b4e7feaa5433c908"
+checksum = "cba17b187dc23cddc9bca7fa6cc799d916a00ecbbc87aa4cbaf1201f287017c3"
 dependencies = [
  "bevy",
  "bitflags 2.13.0",
@@ -2035,9 +2035,9 @@ dependencies = [
 
 [[package]]
 name = "bevy_instanced_text_render"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6746634ae3172bccd05bc641bd34893c295c531cbfa333edb184017ab137557a"
+checksum = "6d3c581c2fae07734a3f32a6b8fb002d377fadc8ea7ccacf0e251637dfe836cf"
 dependencies = [
  "bevy",
  "bevy_instanced_text_core",
@@ -2046,9 +2046,9 @@ dependencies = [
 
 [[package]]
 name = "bevy_instanced_text_widgets"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd7b8a9b3a5410617561b952f3b525195280e8cc6de1c140b5aafd291689d121"
+checksum = "9d9d2f72b74ef93e219598c6e97367e44d2de8f85cba50cb8e9f838fa1c48788"
 dependencies = [
  "accesskit 0.24.1",
  "bevy",

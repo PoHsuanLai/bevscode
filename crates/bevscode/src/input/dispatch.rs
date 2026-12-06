@@ -4,12 +4,12 @@
 //! picks the just-pressed-or-repeating action, and hands it on. It exists only
 //! under the `leafwing` feature.
 //!
-//! [`execute_editor_action`] is everything after that decision — gating,
-//! interception, and emitting the `*Requested` message — and is always
-//! available. A host with its own input pipeline calls it directly.
+//! [`execute_editor_action`] is everything after that decision — gating and
+//! interception — and then either queues the editing command on the focused
+//! editor ([`editing_command`]) or emits the IDE action's message. It is
+//! always available; a host with its own input pipeline calls it directly.
 
 use super::action_events::*;
-use super::auto_indent::compute_newline_indent;
 #[cfg(feature = "lsp")]
 use super::handlers::lsp_followup::PendingActionFollowup;
 use super::keybindings::EditorAction;
@@ -18,14 +18,14 @@ use super::keybindings::EditorAction;
 use crate::plugin::EditorInputManager;
 #[cfg(feature = "leafwing")]
 use crate::settings::KeyRepeatSettings;
-use crate::settings::{AutoEdit, AutoIndent, Indentation};
 use crate::types::*;
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::InputFocus;
 #[cfg(feature = "leafwing")]
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use bevy_instanced_text_editor::RopeBuffer;
+use bevy::text::TextEdit;
+use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue, RopeBuffer, TextEditQueue};
 #[cfg(feature = "leafwing")]
 use leafwing_input_manager::prelude::*;
 
@@ -88,46 +88,6 @@ const ALL_ACTIONS: [EditorAction; 49] = [
 
 #[derive(SystemParam)]
 pub struct ActionEventWriters<'w> {
-    delete_backward: MessageWriter<'w, DeleteBackwardRequested>,
-    delete_forward: MessageWriter<'w, DeleteForwardRequested>,
-    delete_word_backward: MessageWriter<'w, DeleteWordBackwardRequested>,
-    delete_word_forward: MessageWriter<'w, DeleteWordForwardRequested>,
-    delete_line: MessageWriter<'w, DeleteLineRequested>,
-
-    insert_newline: MessageWriter<'w, InsertNewlineRequested>,
-    insert_tab: MessageWriter<'w, InsertTabRequested>,
-
-    move_cursor_left: MessageWriter<'w, MoveCursorLeftRequested>,
-    move_cursor_right: MessageWriter<'w, MoveCursorRightRequested>,
-    move_cursor_up: MessageWriter<'w, MoveCursorUpRequested>,
-    move_cursor_down: MessageWriter<'w, MoveCursorDownRequested>,
-    move_cursor_word_left: MessageWriter<'w, MoveCursorWordLeftRequested>,
-    move_cursor_word_right: MessageWriter<'w, MoveCursorWordRightRequested>,
-    move_cursor_line_start: MessageWriter<'w, MoveCursorLineStartRequested>,
-    move_cursor_line_end: MessageWriter<'w, MoveCursorLineEndRequested>,
-    move_cursor_document_start: MessageWriter<'w, MoveCursorDocumentStartRequested>,
-    move_cursor_document_end: MessageWriter<'w, MoveCursorDocumentEndRequested>,
-    move_cursor_page_up: MessageWriter<'w, MoveCursorPageUpRequested>,
-    move_cursor_page_down: MessageWriter<'w, MoveCursorPageDownRequested>,
-
-    select_left: MessageWriter<'w, SelectLeftRequested>,
-    select_right: MessageWriter<'w, SelectRightRequested>,
-    select_up: MessageWriter<'w, SelectUpRequested>,
-    select_down: MessageWriter<'w, SelectDownRequested>,
-    select_word_left: MessageWriter<'w, SelectWordLeftRequested>,
-    select_word_right: MessageWriter<'w, SelectWordRightRequested>,
-    select_line_start: MessageWriter<'w, SelectLineStartRequested>,
-    select_line_end: MessageWriter<'w, SelectLineEndRequested>,
-    select_all: MessageWriter<'w, SelectAllRequested>,
-    clear_selection: MessageWriter<'w, ClearSelectionRequested>,
-
-    copy: MessageWriter<'w, CopyRequested>,
-    cut: MessageWriter<'w, CutRequested>,
-    paste: MessageWriter<'w, PasteRequested>,
-
-    undo: MessageWriter<'w, UndoRequested>,
-    redo: MessageWriter<'w, RedoRequested>,
-
     goto_line: MessageWriter<'w, GotoLineRequested>,
 
     request_completion: MessageWriter<'w, RequestCompletionRequested>,
@@ -147,122 +107,14 @@ pub struct ActionEventWriters<'w> {
 
     save: MessageWriter<'w, SaveRequested>,
     open: MessageWriter<'w, OpenRequested>,
-
-    replace_range: MessageWriter<'w, bevy_instanced_text_editor::ReplaceRangeRequested>,
 }
 
 impl<'w> ActionEventWriters<'w> {
     /// Emit the event corresponding to `action`.
+    /// Emit the message for an IDE `action`. Editing actions are queued on
+    /// the editor instead (see [`editing_command`]).
     fn emit(&mut self, action: EditorAction) {
         match action {
-            EditorAction::DeleteBackward => {
-                self.delete_backward.write(DeleteBackwardRequested);
-            }
-            EditorAction::DeleteForward => {
-                self.delete_forward.write(DeleteForwardRequested);
-            }
-            EditorAction::DeleteWordBackward => {
-                self.delete_word_backward.write(DeleteWordBackwardRequested);
-            }
-            EditorAction::DeleteWordForward => {
-                self.delete_word_forward.write(DeleteWordForwardRequested);
-            }
-            EditorAction::DeleteLine => {
-                self.delete_line.write(DeleteLineRequested);
-            }
-            EditorAction::InsertNewline => {
-                self.insert_newline.write(InsertNewlineRequested);
-            }
-            EditorAction::InsertTab => {
-                self.insert_tab.write(InsertTabRequested);
-            }
-            EditorAction::MoveCursorLeft => {
-                self.move_cursor_left.write(MoveCursorLeftRequested);
-            }
-            EditorAction::MoveCursorRight => {
-                self.move_cursor_right.write(MoveCursorRightRequested);
-            }
-            EditorAction::MoveCursorUp => {
-                self.move_cursor_up.write(MoveCursorUpRequested);
-            }
-            EditorAction::MoveCursorDown => {
-                self.move_cursor_down.write(MoveCursorDownRequested);
-            }
-            EditorAction::MoveCursorWordLeft => {
-                self.move_cursor_word_left
-                    .write(MoveCursorWordLeftRequested);
-            }
-            EditorAction::MoveCursorWordRight => {
-                self.move_cursor_word_right
-                    .write(MoveCursorWordRightRequested);
-            }
-            EditorAction::MoveCursorLineStart => {
-                self.move_cursor_line_start
-                    .write(MoveCursorLineStartRequested);
-            }
-            EditorAction::MoveCursorLineEnd => {
-                self.move_cursor_line_end.write(MoveCursorLineEndRequested);
-            }
-            EditorAction::MoveCursorDocumentStart => {
-                self.move_cursor_document_start
-                    .write(MoveCursorDocumentStartRequested);
-            }
-            EditorAction::MoveCursorDocumentEnd => {
-                self.move_cursor_document_end
-                    .write(MoveCursorDocumentEndRequested);
-            }
-            EditorAction::MoveCursorPageUp => {
-                self.move_cursor_page_up.write(MoveCursorPageUpRequested);
-            }
-            EditorAction::MoveCursorPageDown => {
-                self.move_cursor_page_down
-                    .write(MoveCursorPageDownRequested);
-            }
-            EditorAction::SelectLeft => {
-                self.select_left.write(SelectLeftRequested);
-            }
-            EditorAction::SelectRight => {
-                self.select_right.write(SelectRightRequested);
-            }
-            EditorAction::SelectUp => {
-                self.select_up.write(SelectUpRequested);
-            }
-            EditorAction::SelectDown => {
-                self.select_down.write(SelectDownRequested);
-            }
-            EditorAction::SelectWordLeft => {
-                self.select_word_left.write(SelectWordLeftRequested);
-            }
-            EditorAction::SelectWordRight => {
-                self.select_word_right.write(SelectWordRightRequested);
-            }
-            EditorAction::SelectLineStart => {
-                self.select_line_start.write(SelectLineStartRequested);
-            }
-            EditorAction::SelectLineEnd => {
-                self.select_line_end.write(SelectLineEndRequested);
-            }
-            EditorAction::SelectAll => {
-                self.select_all.write(SelectAllRequested);
-            }
-            EditorAction::ClearSelection => {
-                self.clear_selection.write(ClearSelectionRequested);
-            }
-            EditorAction::Copy => {
-                self.copy.write(CopyRequested);
-            }
-            EditorAction::Cut => {
-                self.cut.write(CutRequested);
-            }
-            EditorAction::Paste => {
-                self.paste.write(PasteRequested);
-            }
-            EditorAction::Undo => {
-                self.undo.write(UndoRequested);
-            }
-            EditorAction::Redo => {
-                self.redo.write(RedoRequested);
-            }
             EditorAction::GotoLine => {
                 self.goto_line.write(GotoLineRequested);
             }
@@ -309,9 +161,60 @@ impl<'w> ActionEventWriters<'w> {
             }
             // Save and Open are emitted directly by the dispatcher because
             // they need editor-state context (the buffer content for Save).
-            EditorAction::Save | EditorAction::Open => {}
+            _ => {}
         }
     }
+}
+
+/// A command for the editor's queues.
+#[derive(Clone, Debug, PartialEq)]
+pub enum QueuedCommand {
+    Text(TextEdit),
+    Code(CodeEdit),
+}
+
+/// The editor command an editing `action` stands for, or `None` for the IDE
+/// actions (which are messages, see [`ActionEventWriters`]).
+pub fn editing_command(action: EditorAction) -> Option<QueuedCommand> {
+    use EditorAction as A;
+    use QueuedCommand::{Code, Text};
+    Some(match action {
+        A::DeleteBackward => Text(TextEdit::Backspace),
+        A::DeleteForward => Text(TextEdit::Delete),
+        A::DeleteWordBackward => Text(TextEdit::BackspaceWord),
+        A::DeleteWordForward => Text(TextEdit::DeleteWord),
+        A::DeleteLine => Code(CodeEdit::DeleteLine),
+        A::InsertNewline => Text(TextEdit::Insert("\n".into())),
+        A::InsertTab => Code(CodeEdit::Tab),
+        A::MoveCursorLeft => Text(TextEdit::Left(false)),
+        A::MoveCursorRight => Text(TextEdit::Right(false)),
+        A::MoveCursorUp => Text(TextEdit::Up(false)),
+        A::MoveCursorDown => Text(TextEdit::Down(false)),
+        A::MoveCursorWordLeft => Text(TextEdit::WordLeft(false)),
+        A::MoveCursorWordRight => Text(TextEdit::WordRight(false)),
+        A::MoveCursorLineStart => Text(TextEdit::LineStart(false)),
+        A::MoveCursorLineEnd => Text(TextEdit::LineEnd(false)),
+        A::MoveCursorDocumentStart => Text(TextEdit::TextStart(false)),
+        A::MoveCursorDocumentEnd => Text(TextEdit::TextEnd(false)),
+        A::MoveCursorPageUp => Code(CodeEdit::PageUp(false)),
+        A::MoveCursorPageDown => Code(CodeEdit::PageDown(false)),
+        A::SelectLeft => Text(TextEdit::Left(true)),
+        A::SelectRight => Text(TextEdit::Right(true)),
+        A::SelectUp => Text(TextEdit::Up(true)),
+        A::SelectDown => Text(TextEdit::Down(true)),
+        A::SelectWordLeft => Text(TextEdit::WordLeft(true)),
+        A::SelectWordRight => Text(TextEdit::WordRight(true)),
+        A::SelectLineStart => Text(TextEdit::LineStart(true)),
+        A::SelectLineEnd => Text(TextEdit::LineEnd(true)),
+        A::SelectAll => Text(TextEdit::SelectAll),
+        A::ClearSelection => Text(TextEdit::CollapseSelection),
+        A::Copy => Text(TextEdit::Copy),
+        A::Cut => Text(TextEdit::Cut),
+        A::Paste => Text(TextEdit::Paste),
+        A::Undo => Code(CodeEdit::Undo),
+        A::Redo => Code(CodeEdit::Redo),
+        _ => return None,
+    })
 }
 
 /// The LSP-side query [`execute_editor_action`] takes.
@@ -342,16 +245,8 @@ pub type DispatchLspQuery<'w, 's> = Query<
 pub struct DispatchParams<'w, 's> {
     input_focus: Res<'w, InputFocus>,
     misc_query: Query<'w, 's, &'static mut crate::settings::Misc, With<CodeEditor>>,
-    auto_indent_query: Query<
-        'w,
-        's,
-        (
-            &'static AutoEdit,
-            &'static Indentation,
-            &'static SelectionState,
-        ),
-        With<CodeEditor>,
-    >,
+    queues:
+        Query<'w, 's, (&'static mut TextEditQueue, &'static mut CodeEditQueue), With<CodeEditor>>,
     writers: ActionEventWriters<'w>,
 }
 
@@ -469,8 +364,8 @@ pub fn dispatch_action_events(
 /// point for a host that owns its own input pipeline: decide an `EditorAction`
 /// however you like, then call this. It handles, in order — LSP rename-popup
 /// suppression, read-only gating, tab-focus mode, completion-popup and goto-line
-/// interception, the save/open special cases, auto-indent on newline — and
-/// finally emits the matching `*Requested` message.
+/// interception and the save/open special cases — and finally queues the
+/// editing command on the focused editor or emits the IDE action's message.
 ///
 /// Available with the `leafwing` feature off; nothing in its signature names a
 /// leafwing type.
@@ -545,16 +440,21 @@ pub fn execute_editor_action(
     {
         let popup_cfg =
             crate::lsp_ui::interceptors::CompletionPopupConfig::new(lsp_settings, suggest);
-        if crate::lsp_ui::interceptors::completion_popup_intercept(
-            action,
-            focused,
-            &mut completion_state,
-            &mut completion_lifecycle,
-            &mut editor_query,
-            &popup_cfg,
-            &mut params.writers.replace_range,
-        ) {
-            return;
+        let cursor_pos = editor_query
+            .get(focused)
+            .map(|(cursor, _, _)| cursor.position.0)
+            .unwrap_or_default();
+        if let Ok((_, mut code_queue)) = params.queues.get_mut(focused) {
+            if crate::lsp_ui::interceptors::completion_popup_intercept(
+                action,
+                cursor_pos,
+                &mut completion_state,
+                &mut completion_lifecycle,
+                &popup_cfg,
+                &mut code_queue,
+            ) {
+                return;
+            }
         }
     }
 
@@ -588,64 +488,14 @@ pub fn execute_editor_action(
         };
     }
 
-    if matches!(action, EditorAction::InsertNewline) {
-        if let Ok((cursor, buffer, _)) = editor_query.get(focused) {
-            if let Ok((auto_edit, indentation, selection)) = params.auto_indent_query.get(focused) {
-                if emit_newline_with_indent(
-                    &NewlineIndentCtx {
-                        entity: focused,
-                        cursor_pos: cursor.position.0,
-                        rope: buffer.rope(),
-                        buffer_len_chars: buffer.len_chars(),
-                        auto_edit,
-                        indentation,
-                        selection,
-                    },
-                    &mut params.writers.replace_range,
-                ) {
-                    return;
-                }
-            }
+    let Some(command) = editing_command(action) else {
+        params.writers.emit(action);
+        return;
+    };
+    if let Ok((mut text_queue, mut code_queue)) = params.queues.get_mut(focused) {
+        match command {
+            QueuedCommand::Text(edit) => text_queue.queue_edit(edit),
+            QueuedCommand::Code(edit) => code_queue.push(edit),
         }
     }
-
-    params.writers.emit(action);
-}
-
-struct NewlineIndentCtx<'a> {
-    entity: Entity,
-    cursor_pos: usize,
-    rope: &'a ropey::Rope,
-    buffer_len_chars: usize,
-    auto_edit: &'a AutoEdit,
-    indentation: &'a Indentation,
-    selection: &'a SelectionState,
-}
-
-fn emit_newline_with_indent(
-    ctx: &NewlineIndentCtx<'_>,
-    replace_range: &mut MessageWriter<bevy_instanced_text_editor::ReplaceRangeRequested>,
-) -> bool {
-    if matches!(ctx.auto_edit.auto_indent, AutoIndent::None) {
-        return false;
-    }
-    let primary = ctx.selection.selections.primary();
-    let (start, end) = if primary.has_selection() {
-        let (start, end) = primary.range();
-        (start.0, end.0)
-    } else {
-        (ctx.cursor_pos, ctx.cursor_pos)
-    };
-    let anchor = start.min(ctx.buffer_len_chars);
-    let indent =
-        compute_newline_indent(ctx.rope, anchor, ctx.auto_edit.auto_indent, ctx.indentation);
-    replace_range.write(bevy_instanced_text_editor::ReplaceRangeRequested {
-        entity: ctx.entity,
-        start,
-        end,
-        text: format!("\n{indent}"),
-        kind: bevy_instanced_text_editor::EditKind::Newline,
-        record_history: true,
-    });
-    true
 }

@@ -79,7 +79,7 @@ fn setup_editor(
     mut commands: Commands,
     editor_query: Query<Entity, With<CodeEditor>>,
     asset_server: Res<AssetServer>,
-    mut set_text_writer: MessageWriter<SetTextRequested>,
+    mut edit_queues: Query<&mut CodeEditQueue>,
     mut lsp_requests: MessageWriter<LspRequest>,
 ) {
     let Ok(editor_entity) = editor_query.single() else {
@@ -95,10 +95,9 @@ fn setup_editor(
     let rust_code =
         std::fs::read_to_string(&example_file_path).expect("Failed to read example file");
 
-    set_text_writer.write(SetTextRequested {
-        entity: editor_entity,
-        text: rust_code.clone(),
-    });
+    if let Ok(mut queue) = edit_queues.get_mut(editor_entity) {
+        queue.push(CodeEdit::SetText(rust_code.clone()));
+    }
 
     commands
         .entity(editor_entity)
