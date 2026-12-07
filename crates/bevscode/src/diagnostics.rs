@@ -8,8 +8,10 @@
 //! nothing here knows about LSP.
 //!
 //! Ranges are char offsets into the editor's buffer at the time they were
-//! set; a provider replaces them after an edit (the LSP adapter clears its
-//! own as soon as the text changes, until the server publishes again).
+//! set; edits move them with the text they're on
+//! ([`crate::char_offsets`]) until the provider replaces them (the LSP
+//! adapter clears its own as soon as the text changes, until the server
+//! publishes again).
 
 use std::ops::Range;
 
@@ -106,6 +108,7 @@ impl Plugin for DiagnosticsPlugin {
             .register_type::<Diagnostic>()
             .register_type::<Diagnostics>()
             .register_type::<DiagnosticColors>()
+            .add_observer(crate::char_offsets::shift_models_on_edit)
             .add_systems(
                 PostUpdate,
                 crate::plugin::diagnostic_underlines::update_diagnostic_underlines

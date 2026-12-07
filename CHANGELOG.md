@@ -768,6 +768,12 @@ the way span decorations are.
 - Both draw without the `lsp` feature. `CodeEditor` requires the four
   components; `InlineAnnotationsPlugin` and `RangeHighlightsPlugin` are in
   `CodeEditorPlugins`.
+- Edits move the offsets in `Diagnostics`, `InlineAnnotations` and
+  `RangeHighlights` with the text they're on (`bevscode::char_offsets`),
+  so a provider's marks stay put between its updates; the LSP adapter
+  refreshes annotations and highlights only when the server answers.
+- Range highlights are drawn on every row a wrapped line takes, not just
+  its first.
 
 ### Migration
 

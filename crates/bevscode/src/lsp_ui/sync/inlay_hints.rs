@@ -16,7 +16,7 @@ type InlayHintSyncQuery<'w, 's> = Query<
     (
         Ref<'static, LspInlayHints>,
         Ref<'static, InstancedText<RopeBuffer>>,
-        Ref<'static, LspServerCapabilities>,
+        Option<Ref<'static, LspServerCapabilities>>,
         Option<Ref<'static, Suggest>>,
         &'static mut InlineAnnotations,
     ),
@@ -24,15 +24,19 @@ type InlayHintSyncQuery<'w, 's> = Query<
 >;
 
 /// Fill each editor's [`InlineAnnotations`] from its server's inlay hints
-/// (labels cut to `Suggest::inlay_hints.maximum_length`).
+/// (labels cut to `Suggest::inlay_hints.maximum_length`) when the server
+/// sends new ones; between answers, edits move them
+/// ([`crate::char_offsets`]). Cleared while the editor has no server.
 pub fn sync_inlay_hints(mut editors: InlayHintSyncQuery) {
     for (hint_state, buffer, caps, suggest, mut annotations) in &mut editors {
+        let Some(caps) = caps else {
+            if !annotations.is_empty() {
+                annotations.clear();
+            }
+            continue;
+        };
         let suggest_changed = suggest.as_ref().is_some_and(|s| s.is_changed());
-        if !hint_state.is_changed()
-            && !buffer.is_changed()
-            && !caps.is_changed()
-            && !suggest_changed
-        {
+        if !hint_state.is_changed() && !caps.is_changed() && !suggest_changed {
             continue;
         }
         let max_len = suggest.map_or(0, |s| s.inlay_hints.maximum_length as usize);

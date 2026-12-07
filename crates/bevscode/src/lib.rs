@@ -157,6 +157,7 @@
 //! keymap and no leafwing dependency; save and open are the app's.
 
 pub mod annotations;
+pub mod char_offsets;
 pub mod diagnostics;
 pub mod display_map;
 pub mod gutter;

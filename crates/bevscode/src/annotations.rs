@@ -5,8 +5,8 @@
 //!
 //! Any provider fills an editor's [`InlineAnnotations`]: the LSP adapter
 //! from a server's inlay hints, an AI assistant, or a host. Offsets are
-//! char offsets into the buffer when they were set; a provider replaces
-//! them after an edit.
+//! char offsets into the buffer; edits move them with the text they're on
+//! ([`crate::char_offsets`]) until the provider replaces them.
 
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
@@ -109,8 +109,8 @@ pub(crate) fn annotations_to_virtual_text(mut editors: AnnotatedEditors) {
                 }
             })
             .collect();
-        // A stable order, so an unchanged set compares equal.
-        text.sort_by(|a, b| (a.line, a.byte, &a.span.text).cmp(&(b.line, b.byte, &b.span.text)));
+        // In text order; several at one place keep the provider's order.
+        text.sort_by_key(|v| (v.line, v.byte));
         set_layer_virtual_text(&mut decorations, DecorationLayer::InlayHints, text);
     }
 }

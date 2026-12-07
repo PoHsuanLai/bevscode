@@ -15,17 +15,24 @@ type HighlightSyncQuery<'w, 's> = Query<
     (
         Ref<'static, LspDocumentHighlights>,
         Ref<'static, InstancedText<RopeBuffer>>,
-        Ref<'static, LspServerCapabilities>,
+        Option<Ref<'static, LspServerCapabilities>>,
         &'static mut RangeHighlights,
     ),
     With<CodeEditor>,
 >;
 
 /// Fill each editor's [`RangeHighlights`] from its server's document
-/// highlights.
+/// highlights when the server sends new ones; between answers, edits move
+/// them ([`crate::char_offsets`]). Cleared while the editor has no server.
 pub fn sync_document_highlights(mut editors: HighlightSyncQuery) {
     for (highlight_state, buffer, caps, mut highlights) in &mut editors {
-        if !highlight_state.is_changed() && !buffer.is_changed() && !caps.is_changed() {
+        let Some(caps) = caps else {
+            if !highlights.is_empty() {
+                highlights.clear();
+            }
+            continue;
+        };
+        if !highlight_state.is_changed() && !caps.is_changed() {
             continue;
         }
         let rope = buffer.rope();

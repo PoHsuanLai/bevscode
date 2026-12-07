@@ -4,8 +4,9 @@
 //!
 //! Any provider fills an editor's [`RangeHighlights`]: the LSP adapter from
 //! a server's document highlights, a tree-sitter same-identifier pass, a
-//! search, or a host. Ranges are char offsets into the buffer when they
-//! were set; a provider replaces them after an edit.
+//! search, or a host. Ranges are char offsets into the buffer; edits move
+//! them with the text they're on ([`crate::char_offsets`]) until the
+//! provider replaces them.
 
 use std::ops::Range;
 
@@ -109,52 +110,34 @@ type HighlightEditors<'w, 's> = Query<
     'w,
     's,
     (
-        &'static InstancedText<RopeBuffer>,
-        &'static RangeHighlights,
-        &'static RangeHighlightColors,
-        &'static DisplayLayout,
+        Ref<'static, InstancedText<RopeBuffer>>,
+        Ref<'static, RangeHighlights>,
+        Ref<'static, RangeHighlightColors>,
+        Ref<'static, DisplayLayout>,
         &'static mut RowDecorations,
     ),
     With<CodeEditor>,
 >;
 
 /// Draw each editor's highlights as bands under the text (its
-/// `DocumentHighlights` row layer). Runs after layout.
+/// `DocumentHighlights` row layer), on every display row a highlighted line
+/// wraps onto. Runs after layout, when the highlights, colours, text or
+/// layout changed.
 pub(crate) fn draw_range_highlights(mut editors: HighlightEditors) {
     for (buffer, highlights, colors, layout, mut rows) in &mut editors {
+        if !highlights.is_changed()
+            && !colors.is_changed()
+            && !buffer.is_changed()
+            && !layout.is_changed()
+        {
+            continue;
+        }
         let rope = buffer.rope();
         let mut next = Vec::new();
         for highlight in highlights.iter() {
             let color = colors.color(highlight.kind);
             for part in line_parts(rope, &highlight.range) {
-                let Some((display_row, start)) =
-                    layout.buffer_to_display(part.line, SourceByte(part.start))
-                else {
-                    continue;
-                };
-                let Some(start_x) = layout.x_at_byte(display_row, start) else {
-                    continue;
-                };
-                let end_x = match part.end {
-                    None => layout
-                        .find_line(display_row)
-                        .and_then(|l| layout.x_at_byte(display_row, SourceByte(l.text.len()))),
-                    Some(end) => layout.x_after_source_range(
-                        display_row,
-                        start,
-                        SourceByte(end.saturating_sub(part.start) + start.0),
-                    ),
-                };
-                let Some(end_x) = end_x.filter(|&x| x > start_x) else {
-                    continue;
-                };
-                next.push(RowRect {
-                    display_row,
-                    horizontal: (start_x..end_x).into(),
-                    vertical: RowVertical::GlyphBand,
-                    color,
-                    corners: CornerRadii::ZERO,
-                });
+                push_line_bands(&mut next, &layout, &part, color);
             }
         }
         set_row_layer(
@@ -163,6 +146,56 @@ pub(crate) fn draw_range_highlights(mut editors: HighlightEditors) {
             RowLayer::DocumentHighlights,
             next,
         );
+    }
+}
+
+/// One band per laid-out display row of `part.line` that the part covers.
+fn push_line_bands(out: &mut Vec<RowRect>, layout: &DisplayLayout, part: &LinePart, color: Color) {
+    let first = layout
+        .lines
+        .partition_point(|row| row.buffer_row.0 < part.line);
+    for row in layout.lines[first..]
+        .iter()
+        .take_while(|row| row.buffer_row.0 == part.line)
+    {
+        // This row's source bytes, in line coordinates.
+        let virtual_len: usize = row
+            .virtual_byte_ranges
+            .iter()
+            .map(|r| r.end.0 - r.start.0)
+            .sum();
+        let source_len = row
+            .text
+            .trim_end_matches(['\n', '\r'])
+            .len()
+            .saturating_sub(virtual_len);
+        let row_start = row.buffer_byte_offset.0;
+        let row_end = row_start + source_len;
+        let from = part.start.max(row_start);
+        let to = part.end.map_or(row_end, |end| end.min(row_end));
+        if from >= to {
+            continue;
+        }
+        let local_from = SourceByte(from - row_start);
+        let local_to = SourceByte(to - row_start);
+        let Some(start_x) = layout.x_at_byte(row.display_row, local_from) else {
+            continue;
+        };
+        let end_x = if to == row_end {
+            layout.x_at_byte(row.display_row, local_to)
+        } else {
+            layout.x_after_source_range(row.display_row, local_from, local_to)
+        };
+        let Some(end_x) = end_x.filter(|&x| x > start_x) else {
+            continue;
+        };
+        out.push(RowRect {
+            display_row: row.display_row,
+            horizontal: (start_x..end_x).into(),
+            vertical: RowVertical::GlyphBand,
+            color,
+            corners: CornerRadii::ZERO,
+        });
     }
 }
 
