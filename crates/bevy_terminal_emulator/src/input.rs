@@ -1,7 +1,7 @@
 //! Keyboard → wezterm key encoding via `FocusedInput<KeyboardInput>` observer.
 //!
-//! The actual `key_down` call lives in `handle_key_input` so synthetic and
-//! physical keystrokes share one code path.
+//! The actual `key_down` call lives in the `clipboard::on_key_input`
+//! observer, so synthetic and physical keystrokes share one code path.
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::ButtonState;

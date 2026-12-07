@@ -169,15 +169,13 @@ pub(crate) fn open_pending_sessions(
             Err(err) => {
                 let error = err.to_string();
                 error!("bevy_terminal: PTY spawn failed for {entity:?}: {error}");
-                commands.trigger(TerminalSpawnFailed {
-                    entity,
+                // Not despawned: the entity is the host's. Marked, so it
+                // isn't retried every frame; marked first, so an observer of
+                // the failure sees the marker and can remove it to retry.
+                commands.entity(entity).insert(TerminalSessionFailed {
                     error: error.clone(),
                 });
-                // Not despawned: the entity is the host's. Marked, so it
-                // isn't retried every frame.
-                commands
-                    .entity(entity)
-                    .insert(TerminalSessionFailed { error });
+                commands.trigger(TerminalSpawnFailed { entity, error });
             }
         }
     }
@@ -396,7 +394,8 @@ mod tests {
             .id()
     }
 
-    fn messages<E: bevy::ecs::event::EntityEvent + Clone>(app: &mut App) -> Vec<E> {
+    /// The `E`s triggered since last asked.
+    fn seen<E: bevy::ecs::event::EntityEvent + Clone>(app: &mut App) -> Vec<E> {
         Seen::<E>::take(app)
     }
 
@@ -410,13 +409,13 @@ mod tests {
             .unwrap();
         assert!(app.world().get_entity(entity).is_ok(), "not despawned");
         assert!(app.world().get::<TerminalSessionFailed>(entity).is_some());
-        assert_eq!(messages::<TerminalSpawnFailed>(&mut app).len(), 1);
+        assert_eq!(seen::<TerminalSpawnFailed>(&mut app).len(), 1);
 
         app.world_mut()
             .run_system_once(open_pending_sessions)
             .unwrap();
         assert!(
-            messages::<TerminalSpawnFailed>(&mut app).is_empty(),
+            seen::<TerminalSpawnFailed>(&mut app).is_empty(),
             "not retried every frame"
         );
     }
@@ -436,7 +435,7 @@ mod tests {
             .unwrap();
         app.world_mut().flush();
         assert!(app.world().get::<TerminalSession>(entity).is_none());
-        assert!(messages::<TerminalReady>(&mut app).is_empty());
+        assert!(seen::<TerminalReady>(&mut app).is_empty());
         assert!(app.world().get::<PtyHandle>(entity).is_none());
     }
 
@@ -539,6 +538,31 @@ mod tests {
         assert_eq!((pty.pixel_width, pty.pixel_height), (u16::MAX, 9600));
     }
 
+    /// Review of #64: the failure was triggered before the marker was
+    /// queued, so an observer removing the marker to retry was undone.
+    #[test]
+    fn an_observer_of_a_failed_spawn_can_retry() {
+        let mut app = app();
+        app.add_observer(
+            |ev: On<TerminalSpawnFailed>,
+             marked: Query<(), With<TerminalSessionFailed>>,
+             mut commands: Commands| {
+                assert!(marked.contains(ev.entity), "marked when observed");
+                commands.entity(ev.entity).remove::<TerminalSessionFailed>();
+            },
+        );
+        let entity = terminal(&mut app, "/nonexistent/shell", &[]);
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        app.world_mut().flush();
+        assert_eq!(seen::<TerminalSpawnFailed>(&mut app).len(), 1);
+        assert!(
+            app.world().get::<TerminalSessionFailed>(entity).is_none(),
+            "the observer's removal stuck"
+        );
+    }
+
     /// B5: `TerminalExited` was never written.
     #[test]
     fn the_shell_exiting_writes_terminal_exited_with_its_code() {
@@ -571,7 +595,7 @@ mod tests {
                 while session.output.try_recv().is_ok() {}
             }
             app.world_mut().run_system_once(emit_exits).unwrap();
-            let exits = messages::<TerminalExited>(&mut app);
+            let exits = seen::<TerminalExited>(&mut app);
             if !exits.is_empty() || Instant::now() > deadline {
                 break exits;
             }
@@ -581,7 +605,7 @@ mod tests {
         assert_eq!(exits[0].entity, entity);
         // And only once.
         app.world_mut().run_system_once(emit_exits).unwrap();
-        assert!(messages::<TerminalExited>(&mut app).is_empty());
+        assert!(seen::<TerminalExited>(&mut app).is_empty());
         exits[0].exit_code
     }
 }
