@@ -960,7 +960,75 @@ fn a_link_click_bubbles_from_the_span_to_the_view() {
         .unwrap();
     world.trigger(LinkClicked {
         entity: span,
+        span,
         href: "https://a.example".into(),
     });
     assert_eq!(app.world().resource::<Opened>().0, ["https://a.example"]);
+}
+
+/// A picking click on `entity`, as Bevy's UI backend delivers it: on the
+/// span under the pointer, bubbling up.
+#[cfg(feature = "picking")]
+fn click(app: &mut App, entity: Entity, button: bevy::picking::pointer::PointerButton) {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::{Pointer, PointerClick};
+    use bevy::picking::pointer::{Location, PointerId};
+    let location = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    app.world_mut().trigger(PointerClick {
+        entity,
+        pointer: Pointer::new(PointerId::Mouse, location),
+        button,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        duration: Duration::ZERO,
+        count: 1,
+    });
+    app.world_mut().flush();
+}
+
+#[cfg(feature = "picking")]
+#[test]
+fn a_primary_click_on_a_link_span_fires_link_clicked_once() {
+    use bevy::picking::pointer::PointerButton;
+    use bevy_markdown::{LinkClicked, LinkTarget};
+    #[derive(Resource, Default)]
+    struct Clicked(Vec<(Entity, Entity, String)>);
+    let mut app = host_app();
+    app.init_resource::<Clicked>();
+    let view = spawn_document(&mut app, "Text [a](https://a.example) text", DARK_TEXT);
+    app.world_mut()
+        .entity_mut(view)
+        .observe(|c: On<LinkClicked>, mut clicked: ResMut<Clicked>| {
+            clicked.0.push((c.entity, c.span, c.href.clone()));
+        });
+    app.update();
+    let world = app.world_mut();
+    let span = world
+        .query_filtered::<Entity, With<LinkTarget>>()
+        .single(world)
+        .unwrap();
+    let plain = world
+        .query::<(Entity, &TextSpan)>()
+        .iter(world)
+        .find(|(_, t)| t.0.starts_with("Text"))
+        .unwrap()
+        .0;
+
+    click(&mut app, plain, PointerButton::Primary);
+    click(&mut app, span, PointerButton::Secondary);
+    assert!(app.world().resource::<Clicked>().0.is_empty());
+
+    click(&mut app, span, PointerButton::Primary);
+    // Once, though the click bubbles through the span's ancestors; at the
+    // view, `entity` is the view and `span` the link.
+    assert_eq!(
+        app.world().resource::<Clicked>().0,
+        [(view, span, "https://a.example".to_string())]
+    );
 }

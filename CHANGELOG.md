@@ -958,15 +958,16 @@ the way span decorations are.
 
 - `MarkdownLink` is now `LinkTarget`, on each link span (and linked
   `ImageBlock`). With the new default `picking` feature, clicking a link
-  fires `LinkClicked { entity, href }`, an `EntityEvent` that bubbles from
-  the span to the view; the crate opens nothing. Bevy's UI picking hits
-  whole `Text` nodes, so the click is mapped to its span through the text
-  layout's run geometry.
+  fires `LinkClicked { entity, span, href }`, an `EntityEvent` that bubbles
+  from the span to the view (`span` stays the clicked span); the crate
+  opens nothing. Bevy's UI picking already targets the span under the
+  pointer, so the observer just reads its `LinkTarget`.
 - Links are `Underline`d. GFM strikethrough is parsed and drawn with
-  `Strikethrough`.
+  `Strikethrough`; as on GitHub, a tight single-tilde pair (`~x~`) strikes
+  too (`~5s` with a space after does not).
 - Bold and italic runs set `TextFont::weight` / `style`, so a font family
-  or variable font picks its faces; `MarkdownFonts` face handles still win
-  when set.
+  or variable font picks its faces; a `MarkdownFonts` face handle, when
+  set, is used as is.
 
 ### Migration
 

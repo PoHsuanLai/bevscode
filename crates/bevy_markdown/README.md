@@ -137,7 +137,7 @@ commands.spawn((
 
 ## Links
 
-Each link's text spans are underlined and carry a `LinkTarget(href)`. With the `picking` feature, clicking one fires `LinkClicked`, which bubbles from the span up to the view. The crate opens nothing; observe the event and decide:
+Each link's text spans are underlined and carry a `LinkTarget(href)`. With the `picking` feature, clicking one fires `LinkClicked`, which bubbles from the span up to the view (`clicked.span` is the clicked span wherever you observe it). The crate opens nothing; observe the event and decide:
 
 ```rust
 commands.spawn(MarkdownSource::from(doc)).observe(|clicked: On<LinkClicked>| {
