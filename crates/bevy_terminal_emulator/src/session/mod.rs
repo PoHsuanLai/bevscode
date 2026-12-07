@@ -5,7 +5,6 @@ use std::io::Read;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use parking_lot::Mutex;
@@ -20,11 +19,18 @@ use crate::text::{
 };
 use crate::viewport::{cells_from_viewport, MIN_COLS, MIN_ROWS};
 
-pub(crate) struct ReaderHandle {
-    pub join: JoinHandle<()>,
-    /// Waits on the child: it, not the PTY closing, says the shell exited
-    /// (a background job can hold the PTY open after the shell is gone).
-    pub waiter: JoinHandle<()>,
+/// The native PTY behind a terminal: the child, its threads and the PTY
+/// master. Dropping it (the terminal despawned, or its view removed) kills
+/// the child and joins nothing, so a child that ignores the hang-up can't
+/// stall the frame (B7).
+#[derive(Component)]
+pub(crate) struct PtyHandle {
+    /// Reads the PTY into the session's output. Never joined: a background
+    /// job of the shell can hold the PTY open after the shell is gone.
+    pub _reader: JoinHandle<()>,
+    /// Waits on the child: it, not the PTY closing, says the shell exited.
+    /// Never joined either: the child may ignore the hang-up.
+    pub _waiter: JoinHandle<()>,
     /// The child's exit code, sent once when it exits.
     pub exited: crossbeam_channel::Receiver<Option<u32>>,
     /// Whether [`TerminalExited`](crate::messages::TerminalExited) was
@@ -34,9 +40,16 @@ pub(crate) struct ReaderHandle {
     pub pty_master: Mutex<Box<dyn MasterPty + Send>>,
 }
 
-#[derive(Resource, Default)]
-pub struct TerminalEventLoopRegistry {
-    pub(crate) handles: HashMap<Entity, ReaderHandle>,
+impl Drop for PtyHandle {
+    fn drop(&mut self) {
+        if let Err(e) = self.killer.kill() {
+            if e.kind() != std::io::ErrorKind::InvalidInput
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                warn!("bevy_terminal: killing the shell failed: {e}");
+            }
+        }
+    }
 }
 
 /// On a terminal whose PTY or shell failed to start, with the error. The
@@ -66,11 +79,9 @@ type PendingFilter = (
     Without<TerminalSessionFailed>,
 );
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_pending_sessions(
     pending: Query<PendingSessionRow, PendingFilter>,
     mut commands: Commands,
-    mut registry: ResMut<TerminalEventLoopRegistry>,
     mut ready_w: MessageWriter<TerminalReady>,
     mut failed_w: MessageWriter<TerminalSpawnFailed>,
     rem_size: Option<Res<bevy::text::RemSize>>,
@@ -100,15 +111,15 @@ pub(crate) fn open_pending_sessions(
             computed.inverse_scale_factor(),
         );
         let scrollback_lines = scrollback.cloned().unwrap_or_default().max_lines;
-        let cmd = build_command(config);
+        let opened =
+            build_command(config).and_then(|cmd| build_session(size, scrollback_lines, cmd));
 
-        match build_session(size, scrollback_lines, cmd) {
-            Ok((screen, session, reader_handle)) => {
+        match opened {
+            Ok((screen, session, pty)) => {
                 if let Some(si) = integration {
                     si.0.inject(&session.input);
                 }
-                registry.handles.insert(entity, reader_handle);
-                commands.entity(entity).insert((screen, session));
+                commands.entity(entity).insert((screen, session, pty));
                 ready_w.write(TerminalReady { entity, cols, rows });
             }
             Err(err) => {
@@ -131,29 +142,23 @@ pub(crate) fn open_pending_sessions(
 /// Write [`TerminalExited`](crate::messages::TerminalExited) for each shell
 /// that exited, once.
 pub(crate) fn emit_exits(
-    mut registry: ResMut<TerminalEventLoopRegistry>,
+    mut ptys: Query<(Entity, &mut PtyHandle)>,
     mut exited_w: MessageWriter<crate::messages::TerminalExited>,
 ) {
-    for (&entity, handle) in registry.handles.iter_mut() {
-        if handle.exit_reported {
+    for (entity, mut pty) in &mut ptys {
+        if pty.exit_reported {
             continue;
         }
-        if let Ok(exit_code) = handle.exited.try_recv() {
-            handle.exit_reported = true;
+        if let Ok(exit_code) = pty.exited.try_recv() {
+            pty.exit_reported = true;
             exited_w.write(crate::messages::TerminalExited { entity, exit_code });
         }
     }
 }
 
-pub fn sync_pty_size(
-    q: Query<(Entity, &TerminalScreen), Changed<TerminalScreen>>,
-    registry: Res<TerminalEventLoopRegistry>,
-) {
-    for (entity, screen) in &q {
-        let Some(handle) = registry.handles.get(&entity) else {
-            continue;
-        };
-        let _ = handle.pty_master.lock().resize(pty_size(&screen.size));
+pub(crate) fn sync_pty_size(q: Query<(&TerminalScreen, &PtyHandle), Changed<TerminalScreen>>) {
+    for (screen, pty) in &q {
+        let _ = pty.pty_master.lock().resize(pty_size(&screen.size));
     }
 }
 
@@ -161,7 +166,7 @@ fn build_session(
     size: backend::TerminalSize,
     scrollback_lines: usize,
     cmd: CommandBuilder,
-) -> std::io::Result<(TerminalScreen, TerminalSession, ReaderHandle)> {
+) -> std::io::Result<(TerminalScreen, TerminalSession, PtyHandle)> {
     let pty_system = native_pty_system();
     let pty_pair = pty_system.openpty(pty_size(&size)).map_err(io_error)?;
 
@@ -208,9 +213,9 @@ fn build_session(
     Ok((
         screen,
         TerminalSession { input, output: rx },
-        ReaderHandle {
-            join,
-            waiter,
+        PtyHandle {
+            _reader: join,
+            _waiter: waiter,
             exited,
             exit_reported: false,
             killer,
@@ -233,57 +238,39 @@ fn io_error<E: std::fmt::Display>(e: E) -> std::io::Error {
     std::io::Error::other(e.to_string())
 }
 
-fn build_command(config: Option<&TerminalConfig>) -> CommandBuilder {
-    let shell = config
-        .and_then(|c| c.shell.clone())
-        .unwrap_or_else(default_shell);
-    let mut cmd = CommandBuilder::new(shell);
-
-    if let Some(c) = config {
-        cmd.args(&c.args);
-        for (k, v) in &c.env {
-            cmd.env(k, v);
-        }
-    }
-
-    let cwd = config
-        .and_then(|c| c.cwd.clone())
-        .or_else(|| std::env::var("HOME").ok());
-    if let Some(cwd) = cwd {
-        cmd.cwd(cwd);
-    }
-    cmd
-}
-
-fn default_shell() -> String {
-    if cfg!(windows) {
-        "powershell.exe".into()
-    } else {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
-    }
-}
-
-pub fn on_terminal_removed(
-    trigger: On<Remove<TerminalView>>,
-    mut registry: ResMut<TerminalEventLoopRegistry>,
-) {
-    let entity = trigger.entity;
-    let Some(mut handle) = registry.handles.remove(&entity) else {
-        return;
+/// The command from the host's [`TerminalConfig`]. There is no default
+/// shell (design D9): a terminal without one fails to open, saying so. A
+/// missing `cwd` is the app's own working directory, as with
+/// `std::process::Command` (portable-pty would pick `$HOME`).
+fn build_command(config: Option<&TerminalConfig>) -> std::io::Result<CommandBuilder> {
+    let Some((config, shell)) = config.and_then(|c| Some((c, c.shell.clone()?))) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "no shell: set `TerminalConfig::shell` on the terminal",
+        ));
     };
-    if let Err(e) = handle.killer.kill() {
-        if e.kind() != std::io::ErrorKind::InvalidInput && e.kind() != std::io::ErrorKind::NotFound
-        {
-            warn!("bevy_terminal: kill failed for {entity:?}: {e}");
+    let mut cmd = CommandBuilder::new(shell);
+    cmd.args(&config.args);
+    for (k, v) in &config.env {
+        cmd.env(k, v);
+    }
+    match &config.cwd {
+        Some(cwd) => cmd.cwd(cwd),
+        None => {
+            if let Ok(cwd) = std::env::current_dir() {
+                cmd.cwd(cwd);
+            }
         }
     }
-    if let Err(panic) = handle.waiter.join() {
-        warn!("bevy_terminal: child waiter thread panicked for {entity:?}: {panic:?}");
+    Ok(cmd)
+}
+
+/// Removing the view closes its PTY (dropping [`PtyHandle`] kills the
+/// child). Despawning drops it anyway.
+pub(crate) fn on_terminal_removed(trigger: On<Remove<TerminalView>>, mut commands: Commands) {
+    if let Ok(mut entity) = commands.get_entity(trigger.entity) {
+        entity.try_remove::<PtyHandle>();
     }
-    // Not joined: a background job of the shell can hold the PTY open, and
-    // the reader ends only when the PTY closes or its next read finds the
-    // channel gone. Joining would stall the frame until then.
-    drop(handle.join);
 }
 
 pub struct TerminalPtyPlugin;
@@ -298,38 +285,33 @@ impl Plugin for TerminalPtyPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        app.init_resource::<TerminalEventLoopRegistry>()
-            .add_systems(
-                Update,
-                (
-                    open_pending_sessions,
-                    sync_pty_size.after(open_pending_sessions),
-                )
-                    .in_set(TerminalApplyStateSet),
+        app.add_systems(
+            Update,
+            (
+                open_pending_sessions,
+                sync_pty_size.after(open_pending_sessions),
             )
-            .register_type::<TerminalSessionFailed>()
-            .add_systems(
-                Update,
-                (handle_send_signal, emit_exits).in_set(TerminalApplyStateSet),
-            )
-            .add_observer(on_terminal_removed);
+                .in_set(TerminalApplyStateSet),
+        )
+        .register_type::<TerminalSessionFailed>()
+        .add_systems(
+            Update,
+            (handle_send_signal, emit_exits).in_set(TerminalApplyStateSet),
+        )
+        .add_observer(on_terminal_removed);
     }
 }
 
 #[cfg(unix)]
-pub fn handle_send_signal(
+pub(crate) fn handle_send_signal(
     mut events: MessageReader<crate::messages::TerminalSendSignal>,
-    q: Query<Entity, With<TerminalSession>>,
-    registry: Res<TerminalEventLoopRegistry>,
+    ptys: Query<&PtyHandle>,
 ) {
     for ev in events.read() {
-        if q.get(ev.entity).is_err() {
-            continue;
-        }
-        let Some(handle) = registry.handles.get(&ev.entity) else {
+        let Ok(pty) = ptys.get(ev.entity) else {
             continue;
         };
-        let pgid = handle.pty_master.lock().process_group_leader();
+        let pgid = pty.pty_master.lock().process_group_leader();
         if let Some(pgid) = pgid {
             unsafe {
                 libc::killpg(pgid as libc::pid_t, ev.signal);
@@ -339,7 +321,7 @@ pub fn handle_send_signal(
 }
 
 #[cfg(not(unix))]
-pub fn handle_send_signal(mut events: MessageReader<crate::messages::TerminalSendSignal>) {
+pub(crate) fn handle_send_signal(mut events: MessageReader<crate::messages::TerminalSendSignal>) {
     for _ in events.read() {}
 }
 
@@ -353,7 +335,6 @@ mod tests {
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .init_resource::<TerminalEventLoopRegistry>()
             .add_message::<TerminalReady>()
             .add_message::<TerminalSpawnFailed>()
             .add_message::<TerminalExited>();
@@ -422,11 +403,53 @@ mod tests {
         app.world_mut().flush();
         assert!(app.world().get::<TerminalSession>(entity).is_none());
         assert!(messages::<TerminalReady>(&mut app).is_empty());
-        assert!(app
-            .world()
-            .resource::<TerminalEventLoopRegistry>()
-            .handles
-            .is_empty());
+        assert!(app.world().get::<PtyHandle>(entity).is_none());
+    }
+
+    /// B7: despawning a terminal joined the child's waiter on the main
+    /// thread, so a shell that ignores the hang-up stalled the frame until
+    /// it exited.
+    #[test]
+    fn despawning_a_terminal_whose_shell_ignores_the_hang_up_does_not_block() {
+        let mut app = app();
+        app.add_observer(on_terminal_removed);
+        let entity = terminal(&mut app, "/bin/sh", &["-c", "trap '' HUP; sleep 10"]);
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        app.world_mut().flush();
+        assert!(app.world().get::<PtyHandle>(entity).is_some());
+        // Let the shell set its trap.
+        std::thread::sleep(Duration::from_millis(200));
+        let start = Instant::now();
+        app.world_mut().despawn(entity);
+        app.world_mut().flush();
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "despawn blocked for {:?}",
+            start.elapsed()
+        );
+    }
+
+    /// D9: there is no default shell; a terminal without one says so.
+    #[test]
+    fn a_terminal_without_a_shell_fails_saying_so() {
+        let mut app = app();
+        let entity = terminal(&mut app, "/bin/sh", &[]);
+        app.world_mut()
+            .entity_mut(entity)
+            .remove::<TerminalConfig>();
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        app.world_mut().flush();
+        let failed = app.world().get::<TerminalSessionFailed>(entity).unwrap();
+        assert!(
+            failed.error.contains("TerminalConfig::shell"),
+            "{}",
+            failed.error
+        );
+        assert!(app.world().get::<PtyHandle>(entity).is_none());
     }
 
     /// Review of #62: physical pixel sizes past u16 wrapped to a small

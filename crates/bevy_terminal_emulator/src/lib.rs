@@ -13,7 +13,11 @@
 //!     .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<String>::default())
 //!     .add_plugins(TerminalPlugins)   // renderer + PTY backend
 //!     .add_systems(Startup, |mut commands: Commands| {
-//!         commands.spawn(TerminalView);
+//!         // The shell is the app's to choose; there is no default.
+//!         commands.spawn((
+//!             TerminalView,
+//!             TerminalConfig { shell: Some("/bin/bash".into()), ..default() },
+//!         ));
 //!     })
 //!     .run();
 //! ```

@@ -1158,6 +1158,25 @@ the way span decorations are.
   through a host session reaches the view, and a `TerminalScreen` is
   tested alone.
 
+### The PTY is a component; no default shell
+
+- The native PTY behind a terminal (child, reader and waiter threads, PTY
+  master) is a private `PtyHandle` component on the terminal instead of an
+  entry in the `TerminalEventLoopRegistry` resource, which is gone.
+  Despawning the terminal, or removing its `TerminalView`, drops it.
+- **Fixed:** despawning a terminal no longer waits for its shell to exit.
+  The hang-up portable-pty sends is only `SIGHUP`, and the waiter thread
+  was joined on the main thread, so a shell that ignores it (or a child
+  that traps it) stalled the frame until it exited. (B7)
+- No default shell (design D9): `TerminalConfig::shell` is the app's
+  choice. Without one the PTY doesn't open, and the terminal gets
+  `TerminalSpawnFailed` and `TerminalSessionFailed` saying to set it. An
+  unset `cwd` is the app's working directory (it was `$HOME`).
+- Per-terminal caches are components instead of systems' `Local` maps.
+  **Fixed:** `TerminalScrollFollowChanged` could be written again for an
+  unchanged value (the old map forgot terminals that didn't change that
+  frame).
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1383,3 +1402,6 @@ the way span decorations are.
   are physical and `dpi` is 72 × the scale factor (it was the truncated
   scale factor). To show the terminal's I-beam, add Bevy's
   `CursorIconPlugin` (Feathers adds it).
+- Set `TerminalConfig::shell` on every PTY terminal; there is no default
+  (`$SHELL` / `powershell.exe` before). An unset `cwd` is now the app's
+  working directory, not `$HOME`. `TerminalEventLoopRegistry` is gone.

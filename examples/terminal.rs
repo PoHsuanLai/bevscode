@@ -60,6 +60,7 @@ fn spawn_terminal(mut commands: Commands, asset_server: Res<AssetServer>, window
 
     commands.spawn((
         TerminalView,
+        user_shell(),
         TextFont::from_font_size(14.0).with_font(regular),
         MonoFontFaces::default().with_bold(bold),
         // Val::Px so Bevy UI layout can resolve size without a UI camera.
@@ -150,4 +151,17 @@ fn update_perf_overlay(
         .and_then(|d| d.smoothed())
         .unwrap_or(0.0);
     text.0 = format!("fps {fps:>5.1}   frame {frame_ms:>5.2} ms");
+}
+
+/// The shell is the app's choice; the terminal ships no default.
+fn user_shell() -> TerminalConfig {
+    let shell = if cfg!(windows) {
+        "powershell.exe".to_string()
+    } else {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+    };
+    TerminalConfig {
+        shell: Some(shell),
+        ..default()
+    }
 }
