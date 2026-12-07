@@ -1046,13 +1046,17 @@ the way span decorations are.
 - Each card (`PopupCard`) is a child of a `TextAnchor` on the editor,
   placed by Bevy's `Popover`, unclipped (`OverrideClip`) and above other
   UI (`GlobalZIndex`). It is rebuilt only when what it shows changes; a
-  hover card doesn't rebuild as the pointer moves over the same word.
+  hover card doesn't rebuild as the pointer moves over the same word, and
+  a list's selection moves without rebuilding its rows. A card taller
+  than 320 px scrolls with the wheel.
 - Rows (`PopupRow { index }`) trigger `ApplyCompletion` /
   `ApplyCodeAction` on a primary click. Presses, moves and scrolls on a
   card don't reach the editor. The pointer on a hover card keeps it open
-  (it sets the adapter's `HoverLifecycle::pointer_in_popup`).
+  (entering and leaving it set the adapter's
+  `HoverLifecycle::pointer_in_popup`).
 - Signature help shows the active parameter in `TEXT_MAIN` and the rest in
-  `TEXT_DIM`. Parameters given as label offsets are read as UTF-16.
+  `TEXT_DIM`. Parameters given by name are found in order after the
+  opening parenthesis; those given as label offsets are read as UTF-16.
 - `BevscodePlugin` with `lsp` inserts `LspPopupsPresented` and asserts
   Bevy's `PopoverPlugin` at startup. New set `BevscodeSystems::Popups`
   (`PostUpdate`, after the editor's `AfterEditSet`, before the theme sync

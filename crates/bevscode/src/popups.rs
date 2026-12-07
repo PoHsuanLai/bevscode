@@ -16,7 +16,10 @@ use bevy::feathers::palette;
 use bevy::feathers::tokens::{
     LISTROW_BG_SELECTED, MENU_BG, MENU_BORDER, TEXT_DIM, TEXT_INPUT_BG, TEXT_INPUT_TEXT, TEXT_MAIN,
 };
-use bevy::picking::events::{PointerClick, PointerMove, PointerOut, PointerOver, PointerPress};
+use bevy::input::mouse::MouseScrollUnit;
+use bevy::picking::events::{
+    PointerClick, PointerEnter, PointerLeave, PointerMove, PointerPress, PointerScroll,
+};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::OverrideClip;
@@ -76,6 +79,18 @@ pub(crate) trait PopupView: Component {
 
     /// Observers on the card itself.
     fn observe_card(_card: &mut EntityCommands, _editor: Entity) {}
+
+    /// Update the card under `anchor` from `old` to `new` in place, if
+    /// that's all that changed (a list's selection), returning whether it
+    /// did. Otherwise the card is rebuilt.
+    fn update_in_place(
+        _old: &Self::Content,
+        _new: &Self::Content,
+        _anchor: Entity,
+        _commands: &mut Commands,
+    ) -> bool {
+        false
+    }
 }
 
 /// On the [`TextAnchor`] of popup `M`: what its card shows.
@@ -136,8 +151,10 @@ pub(crate) fn sync_popup<M: PopupView>(
                 };
                 text_anchor.set_if_neq(TextAnchor { offset });
                 if shown.content != content {
-                    commands.entity(anchor).despawn_related::<Children>();
-                    spawn_card::<M>(&mut commands, anchor, editor, &content);
+                    if !M::update_in_place(&shown.content, &content, anchor, &mut commands) {
+                        commands.entity(anchor).despawn_related::<Children>();
+                        spawn_card::<M>(&mut commands, anchor, editor, &content);
+                    }
                     shown.content = content;
                 }
             }
@@ -165,7 +182,8 @@ fn spawn_card<M: PopupView>(
             border_radius: BorderRadius::all(px(4)),
             max_width: px(480),
             max_height: px(320),
-            overflow: Overflow::clip(),
+            // Long hovers scroll; the wheel over a card is the card's.
+            overflow: Overflow::scroll_y(),
             ..default()
         },
         ThemedBackground {
@@ -186,12 +204,36 @@ fn spawn_card<M: PopupView>(
         ChildOf(anchor),
     ));
     // Presses, moves and scrolls on the card are not the editor's (they
-    // would move the caret, ask for a hover behind the card, or scroll).
+    // would move the caret, ask for a hover behind the card, or scroll it).
     card.observe(|mut press: On<PointerPress>| press.propagate(false))
         .observe(|mut moved: On<PointerMove>| moved.propagate(false))
-        .observe(|mut scroll: On<bevy::picking::events::PointerScroll>| scroll.propagate(false));
+        .observe(scroll_card);
     M::observe_card(&mut card, editor);
     card.with_children(|card| M::spawn(content, editor, card));
+}
+
+/// Pixels per wheel line, as Bevy's scroll examples use.
+const LINE_HEIGHT: f32 = 21.0;
+
+/// The wheel over a card scrolls it, within its content.
+fn scroll_card(
+    mut scroll: On<PointerScroll>,
+    mut cards: Query<(&mut ScrollPosition, &ComputedNode)>,
+) {
+    scroll.propagate(false);
+    let Ok((mut position, computed)) = cards.get_mut(scroll.entity) else {
+        return;
+    };
+    let lines = match scroll.unit {
+        MouseScrollUnit::Line => LINE_HEIGHT,
+        MouseScrollUnit::Pixel => 1.0,
+    };
+    let inv = computed.inverse_scale_factor();
+    let max = ((computed.content_size().y - computed.size().y) * inv).max(0.0);
+    let y = (position.y - scroll.y * lines).clamp(0.0, max);
+    if position.y != y {
+        position.y = y;
+    }
 }
 
 fn placements(sides: [PopoverSide; 2]) -> Vec<PopoverPlacement> {
@@ -233,6 +275,53 @@ pub(crate) struct ListContent {
     first: usize,
 }
 
+fn selected_row() -> ThemedBackground {
+    ThemedBackground {
+        token: LISTROW_BG_SELECTED,
+        fallback: palette::GRAY_3,
+    }
+}
+
+/// Move a list's selection without rebuilding its rows, when only the
+/// selection changed.
+fn reselect_list(
+    old: &ListContent,
+    new: &ListContent,
+    anchor: Entity,
+    commands: &mut Commands,
+) -> bool {
+    if old.rows != new.rows || old.first != new.first {
+        return false;
+    }
+    let active = new.active.map(|a| new.first + a);
+    commands.queue(move |world: &mut World| {
+        let mut rows = world.query::<(Entity, &PopupRow, &ChildOf)>();
+        let cards: Vec<Entity> = world
+            .get::<Children>(anchor)
+            .map(|c| c.iter().collect())
+            .unwrap_or_default();
+        let rows: Vec<(Entity, bool)> = rows
+            .iter(world)
+            .filter(|(_, _, child_of)| cards.contains(&child_of.parent()))
+            .map(|(row, r, _)| (row, Some(r.index) == active))
+            .collect();
+        for (row, selected) in rows {
+            let mut row = world.entity_mut(row);
+            match (selected, row.contains::<ThemedBackground>()) {
+                (true, false) => {
+                    row.insert(selected_row());
+                }
+                (false, true) => {
+                    row.remove::<ThemedBackground>()
+                        .insert(BackgroundColor(Color::NONE));
+                }
+                _ => {}
+            }
+        }
+    });
+    true
+}
+
 fn spawn_list(
     content: &ListContent,
     editor: Entity,
@@ -253,10 +342,7 @@ fn spawn_list(
             },
         ));
         if content.active == Some(i) {
-            row.insert(ThemedBackground {
-                token: LISTROW_BG_SELECTED,
-                fallback: palette::GRAY_3,
-            });
+            row.insert(selected_row());
         }
         row.observe(move |click: On<PointerClick>, mut commands: Commands| {
             if click.button == PointerButton::Primary {
@@ -306,6 +392,15 @@ impl PopupView for CompletionMenu {
             commands.trigger(ApplyCompletion { entity, item_index });
         });
     }
+
+    fn update_in_place(
+        old: &ListContent,
+        new: &ListContent,
+        anchor: Entity,
+        commands: &mut Commands,
+    ) -> bool {
+        reselect_list(old, new, anchor, commands)
+    }
 }
 
 impl PopupView for LspCodeActionsPopup {
@@ -350,6 +445,15 @@ impl PopupView for LspCodeActionsPopup {
             commands.trigger(ApplyCodeAction { entity, index });
         });
     }
+
+    fn update_in_place(
+        old: &ListContent,
+        new: &ListContent,
+        anchor: Entity,
+        commands: &mut Commands,
+    ) -> bool {
+        reselect_list(old, new, anchor, commands)
+    }
 }
 
 impl PopupView for LspHoverPopup {
@@ -381,17 +485,19 @@ impl PopupView for LspHoverPopup {
     }
 
     /// The pointer on the card keeps it open: the adapter's hiding delay
-    /// leaves it be while `pointer_in_popup` is set.
+    /// leaves it be while `pointer_in_popup` is set. Enter and leave, not
+    /// over and out: those bubble from every node in the card, so moving
+    /// from a row onto the card's padding would read as leaving it.
     fn observe_card(card: &mut EntityCommands, editor: Entity) {
         card.observe(
-            move |_: On<PointerOver>, mut lifecycles: Query<&mut HoverLifecycle>| {
+            move |_: On<PointerEnter>, mut lifecycles: Query<&mut HoverLifecycle>| {
                 if let Ok(mut lifecycle) = lifecycles.get_mut(editor) {
                     lifecycle.pointer_in_popup = true;
                 }
             },
         )
         .observe(
-            move |_: On<PointerOut>, mut lifecycles: Query<&mut HoverLifecycle>| {
+            move |_: On<PointerLeave>, mut lifecycles: Query<&mut HoverLifecycle>| {
                 if let Ok(mut lifecycle) = lifecycles.get_mut(editor) {
                     lifecycle.pointer_in_popup = false;
                 }
@@ -412,12 +518,24 @@ fn active_parameter(signature: &SignatureInformation, fallback: usize) -> Option
     let index = signature
         .active_parameter
         .map_or(fallback, |active| active as usize);
-    let parameter = signature.parameters.as_ref()?.get(index)?;
+    let parameters = signature.parameters.as_ref()?;
+    let parameter = parameters.get(index)?;
     let label = &signature.label;
     match &parameter.label {
-        ParameterLabel::Simple(name) => {
-            let start = label.find(name.as_str())?;
-            Some(start..start + name.len())
+        // Found in order after the opening parenthesis, so a short name
+        // doesn't match the function's name or an earlier parameter.
+        ParameterLabel::Simple(_) => {
+            let mut from = label.find('(').map_or(0, |open| open + 1);
+            let mut found = None;
+            for parameter in &parameters[..=index] {
+                let ParameterLabel::Simple(name) = &parameter.label else {
+                    continue;
+                };
+                let start = from + label[from..].find(name.as_str())?;
+                from = start + name.len();
+                found = Some(start..from);
+            }
+            found
         }
         // UTF-16 offsets, the protocol's default encoding.
         ParameterLabel::LabelOffsets([start, end]) => {
@@ -558,6 +676,17 @@ mod tests {
         let by_offsets = signature("fn é(a: i32)", ParameterLabel::LabelOffsets([5, 11]));
         assert_eq!(active_parameter(&by_offsets, 0), Some(6..12));
         assert_eq!(active_parameter(&by_name, 1), None, "no such parameter");
+        // Not the "a" in "max", nor the first parameter's "a".
+        let mut max = signature(
+            "fn max(a: i32, a2: i32)",
+            ParameterLabel::Simple("a".into()),
+        );
+        max.parameters.as_mut().unwrap().push(ParameterInformation {
+            label: ParameterLabel::Simple("a".into()),
+            documentation: None,
+        });
+        assert_eq!(active_parameter(&max, 0), Some(7..8));
+        assert_eq!(active_parameter(&max, 1), Some(15..16));
         let past_end = signature("f()", ParameterLabel::LabelOffsets([2, 9]));
         assert_eq!(active_parameter(&past_end, 0), None);
     }

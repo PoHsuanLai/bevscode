@@ -6,7 +6,9 @@ use bevscode::popups::{PopupCard, PopupRow};
 use bevscode::{ThemedBackground, ThemedMarkdown, ThemedText};
 use bevy::feathers::tokens::{LISTROW_BG_SELECTED, TEXT_DIM, TEXT_MAIN};
 use bevy::picking::backend::HitData;
-use bevy::picking::events::{Pointer, PointerClick, PointerOut, PointerOver, PointerPress};
+use bevy::picking::events::{
+    Pointer, PointerClick, PointerEnter, PointerLeave, PointerOut, PointerPress, PointerScroll,
+};
 use bevy::picking::pointer::{Location, PointerButton, PointerId};
 use bevy::prelude::*;
 use bevy::ui_widgets::popover::Popover;
@@ -323,26 +325,95 @@ fn the_pointer_on_a_hover_card_keeps_it_open() {
         .insert((popup, HoverLifecycle::default()));
     app.update();
     let (_, card) = the_card(&mut app, editor);
+    let text = app.world().get::<Children>(card).unwrap()[0];
     let in_popup = |app: &App| {
         app.world()
             .get::<HoverLifecycle>(editor)
             .unwrap()
             .pointer_in_popup
     };
-    app.world_mut().trigger(PointerOver {
+    app.world_mut().trigger(PointerEnter {
         entity: card,
         pointer: pointer(),
         hit: hit(),
+        is_in_bounds: true,
     });
     app.world_mut().flush();
     assert!(in_popup(&app));
+    // Moving from the text onto the card's padding: out of the text, which
+    // bubbles to the card, but still on the card.
     app.world_mut().trigger(PointerOut {
-        entity: card,
+        entity: text,
         pointer: pointer(),
         hit: hit(),
     });
     app.world_mut().flush();
+    assert!(in_popup(&app), "still on the card");
+    app.world_mut().trigger(PointerLeave {
+        entity: card,
+        pointer: pointer(),
+        hit: hit(),
+        was_in_bounds: true,
+    });
+    app.world_mut().flush();
     assert!(!in_popup(&app));
+}
+
+#[test]
+fn a_new_selection_restyles_the_rows_without_rebuilding_them() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(code_actions(&["A", "B"], 0));
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    let before = rows(&app, card);
+    app.world_mut()
+        .get_mut::<LspCodeActionsPopup>(editor)
+        .unwrap()
+        .selected_index = 1;
+    app.update();
+    let (_, same_card) = the_card(&mut app, editor);
+    assert_eq!(same_card, card, "the same card");
+    let after = rows(&app, card);
+    assert_eq!(after, before, "the same rows");
+    assert!(!is_selected(&app, after[0].0));
+    assert!(is_selected(&app, after[1].0));
+    assert_eq!(
+        app.world().get::<BackgroundColor>(after[0].0).unwrap().0,
+        Color::NONE,
+        "the old selection's colour is cleared"
+    );
+}
+
+#[test]
+fn the_wheel_over_a_card_stays_off_the_editor() {
+    #[derive(Resource, Default)]
+    struct EditorScrolls(usize);
+    let mut app = app();
+    app.init_resource::<EditorScrolls>();
+    let editor = editor(&mut app);
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(code_actions(&["A"], 0))
+        .observe(|_: On<PointerScroll>, mut seen: ResMut<EditorScrolls>| seen.0 += 1);
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    let row = rows(&app, card)[0].0;
+    app.world_mut().trigger(PointerScroll {
+        entity: row,
+        pointer: pointer(),
+        unit: bevy::input::mouse::MouseScrollUnit::Line,
+        x: 0.0,
+        y: -3.0,
+        hit: hit(),
+        phase: bevy::input::touch::TouchPhase::Moved,
+    });
+    app.world_mut().flush();
+    assert_eq!(app.world().resource::<EditorScrolls>().0, 0);
+    // Content that fits doesn't scroll.
+    assert_eq!(app.world().get::<ScrollPosition>(card).unwrap().y, 0.0);
 }
 
 #[test]

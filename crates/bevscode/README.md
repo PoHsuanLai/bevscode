@@ -54,7 +54,8 @@ App::new()
   each popup's state on the editor and decides when it opens, closes and
   which row is selected. A view draws that state as a card under a
   `TextAnchor` on the editor, placed by Bevy's `Popover` next to the
-  character it is about, and rebuilt only when what it shows changes. A
+  character it is about, and rebuilt only when what it shows changes (a
+  list's selection moves in place; a card taller than 320 px scrolls). A
   click on a row triggers the adapter's `ApplyCompletion` /
   `ApplyCodeAction`. Cards use Feathers' menu tokens (`MENU_BG`,
   `MENU_BORDER`, `LISTROW_BG_SELECTED`, `TEXT_MAIN`, `TEXT_DIM`) with

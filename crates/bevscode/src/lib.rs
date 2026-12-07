@@ -64,10 +64,11 @@ pub enum BevscodeSystems {
 }
 
 /// Syncs theme tokens into [`ThemedEditor`], [`ThemedMarkdown`],
-/// [`ThemedBackground`], [`ThemedText`] and [`ThemedBorder`] entities from Feathers' [`UiTheme`] (inserting an
-/// empty one if the app has none yet, so a theme inserted later, from a
-/// `Startup` system say, still applies), and draws the editor gutter's
-/// icons and fold chevrons (when the app has image assets).
+/// [`ThemedBackground`], [`ThemedText`] and [`ThemedBorder`] entities from
+/// Feathers' [`UiTheme`] (inserting an empty one if the app has none yet,
+/// so a theme inserted later, from a `Startup` system say, still applies),
+/// and draws the editor gutter's icons and fold chevrons (when the app has
+/// image assets).
 ///
 /// With the `lsp` feature it also draws the language-server adapter's
 /// popups, and inserts the adapter's `LspPopupsPresented` so they take keys.
@@ -139,10 +140,10 @@ impl Plugin for BevscodePlugin {
         }
     }
 
-    fn finish(&self, _app: &mut App) {
-        #[cfg(feature = "lsp")]
+    #[cfg(feature = "lsp")]
+    fn finish(&self, app: &mut App) {
         assert!(
-            _app.is_plugin_added::<bevy::ui_widgets::popover::PopoverPlugin>(),
+            app.is_plugin_added::<bevy::ui_widgets::popover::PopoverPlugin>(),
             "BevscodePlugin's popup views (the `lsp` feature) need \
              `bevy::ui_widgets::popover::PopoverPlugin`: add it, or \
              `bevy::ui_widgets::UiWidgetsPlugins`, to the app. bevscode adds no \
