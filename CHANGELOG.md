@@ -788,7 +788,8 @@ the way span decorations are.
   `Misc::links` is on and clears only what it found when turned off; the
   hovered-link underline and the hover/ctrl-click observers read whatever
   is there, so a host or a `documentLink` provider can fill it with the
-  scanner off.
+  scanner off; edits move a provider's links, and turning the scanner
+  off leaves links that are no longer the ones it found.
 
 ### Migration
 

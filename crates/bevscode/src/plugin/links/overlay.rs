@@ -30,7 +30,7 @@ pub(crate) struct LinkOverlayRow {
     entity: Entity,
     misc: &'static Misc,
     link_ranges: &'static mut LinkRanges,
-    scanned: Has<ScannedUrls>,
+    scanned: Option<&'static ScannedUrls>,
     inputs: LinkScanInputs,
 }
 
@@ -64,10 +64,10 @@ impl LinkScanInputsItem<'_, '_> {
     }
 }
 
-/// On an editor whose [`LinkRanges`] the scanner wrote, so turning the
-/// scanner off clears its ranges but never another provider's.
+/// On an editor whose [`LinkRanges`] the scanner wrote, with what it wrote:
+/// turning the scanner off clears the ranges only while they're still its.
 #[derive(Component)]
-pub(crate) struct ScannedUrls;
+pub(crate) struct ScannedUrls(Vec<LinkRange>);
 
 pub(crate) fn scan_visible_urls(
     mut editor_query: Query<LinkOverlayRow, With<CodeEditor>>,
@@ -82,14 +82,13 @@ pub(crate) fn scan_visible_urls(
         if !row.misc.links {
             // Turned off: drop what the scanner found, and leave the ranges
             // to whoever else fills them.
-            if row.scanned {
-                row.link_ranges.0.clear();
+            if let Some(scanned) = row.scanned {
+                if range_lists_equal(&row.link_ranges.0, &scanned.0) {
+                    row.link_ranges.0.clear();
+                }
                 commands.entity(row.entity).remove::<ScannedUrls>();
             }
             continue;
-        }
-        if !row.scanned {
-            commands.entity(row.entity).insert(ScannedUrls);
         }
 
         let m = row.rv.metrics();
@@ -125,7 +124,13 @@ pub(crate) fn scan_visible_urls(
             }
         }
         if !range_lists_equal(&row.link_ranges.0, &new_ranges) {
-            row.link_ranges.0 = new_ranges;
+            row.link_ranges.0 = new_ranges.clone();
+        }
+        if row
+            .scanned
+            .is_none_or(|s| !range_lists_equal(&s.0, &new_ranges))
+        {
+            commands.entity(row.entity).insert(ScannedUrls(new_ranges));
         }
     }
 }
@@ -241,6 +246,36 @@ mod tests {
         app.world_mut().get_mut::<Misc>(editor).unwrap().links = false;
         app.world_mut().run_system_once(scan_visible_urls).unwrap();
         assert!(app.world().get::<LinkRanges>(editor).unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn links_a_host_replaced_survive_turning_the_scanner_off() {
+        let mut app = App::new();
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                crate::text_view::InstancedText::<bevy_instanced_text_editor::RopeBuffer>::new(
+                    bevy_instanced_text_editor::RopeBuffer::new("see https://example.com\n"),
+                ),
+                bevy::ui::ComputedNode {
+                    size: Vec2::new(400.0, 400.0),
+                    inverse_scale_factor: 1.0,
+                    ..default()
+                },
+            ))
+            .id();
+        app.world_mut().run_system_once(scan_visible_urls).unwrap();
+        let host = vec![LinkRange {
+            buffer_line: 0,
+            start_char: 0,
+            end_char: 3,
+            url: "docs://see".into(),
+        }];
+        app.world_mut().get_mut::<LinkRanges>(editor).unwrap().0 = host;
+        app.world_mut().get_mut::<Misc>(editor).unwrap().links = false;
+        app.world_mut().run_system_once(scan_visible_urls).unwrap();
+        assert_eq!(app.world().get::<LinkRanges>(editor).unwrap().0.len(), 1);
     }
 
     #[test]

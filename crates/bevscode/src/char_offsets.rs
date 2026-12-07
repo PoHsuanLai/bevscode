@@ -3,7 +3,8 @@
 //! [`crate::annotations::InlineAnnotations`] and
 //! [`crate::highlights::RangeHighlights`] move with the text an edit
 //! leaves in place, so they stay on it until their provider replaces them;
-//! so do the byte ranges of [`bevy_tree_sitter::HighlightSpans`].
+//! so do the byte ranges of [`bevy_tree_sitter::HighlightSpans`] and a
+//! provider's [`crate::plugin::LinkRanges`].
 
 use std::ops::Range;
 
@@ -52,13 +53,40 @@ type ModelsQuery<'a> = (
     Option<&'a mut InlineAnnotations>,
     Option<&'a mut RangeHighlights>,
     Option<&'a mut bevy_tree_sitter::HighlightSpans>,
+    Option<&'a mut crate::plugin::LinkRanges>,
+    Has<crate::plugin::links::ScannedUrls>,
+    &'a crate::text_view::InstancedText<bevy_instanced_text_editor::RopeBuffer>,
 );
 
 /// Move every model's offsets through an editor's edits.
 pub(crate) fn shift_models_on_edit(edit: On<OnEdit>, mut editors: Query<ModelsQuery>) {
-    let Ok((diagnostics, annotations, highlights, spans)) = editors.get_mut(edit.entity) else {
+    let Ok((diagnostics, annotations, highlights, spans, links, scanned, buffer)) =
+        editors.get_mut(edit.entity)
+    else {
         return;
     };
+    // Links the URL scanner found are rescanned; a provider's move here.
+    if let Some(mut links) = links.filter(|l| !scanned && !l.0.is_empty()) {
+        let after = buffer.rope();
+        let before = edit.text_before(after);
+        for link in links.0.iter_mut() {
+            if link.buffer_line >= before.len_lines() {
+                continue;
+            }
+            let line_start = before.line_to_char(link.buffer_line);
+            let mut range = line_start + link.start_char..line_start + link.end_char;
+            for e in &edit.edits {
+                range = shift_range(&range, e);
+            }
+            let start = range.start.min(after.len_chars());
+            let line = after.char_to_line(start);
+            let line_start = after.line_to_char(line);
+            link.buffer_line = line;
+            link.start_char = start - line_start;
+            link.end_char = range.end.min(after.len_chars()).max(start) - line_start;
+        }
+        links.0.retain(|l| l.end_char > l.start_char);
+    }
     let edits = &edit.edits;
     if let Some(mut diagnostics) = diagnostics.filter(|d| !d.is_empty()) {
         for d in diagnostics.iter_mut() {
@@ -75,6 +103,9 @@ pub(crate) fn shift_models_on_edit(edit: On<OnEdit>, mut editors: Query<ModelsQu
         }
     }
     if let Some(mut spans) = spans.filter(|s| !s.0.is_empty()) {
+        // Not a provider change: the edit's own (incremental) restyle reads
+        // the moved spans, so don't force a full one.
+        let spans = spans.bypass_change_detection();
         for span in spans.0.iter_mut() {
             for e in edits {
                 span.byte_range = shift_byte_range(&span.byte_range, e);
@@ -141,5 +172,42 @@ mod tests {
         assert_eq!(shift_range(&(4..7), &edit(3, 8, 0)), 3..3);
         assert_eq!(shift_byte_range(&(4..7), &edit(0, 0, 2)), 6..9);
         assert_eq!(shift_byte_range(&(4..7), &edit(7, 7, 2)), 4..7);
+    }
+
+    #[test]
+    fn a_providers_links_move_with_an_edit_before_them() {
+        use crate::plugin::{LinkRange, LinkRanges};
+        let mut app = App::new();
+        app.add_observer(shift_models_on_edit);
+        // After typing `ZZ` at the start of line 1 (char 3).
+        let editor = app
+            .world_mut()
+            .spawn((
+                crate::text_view::InstancedText::<bevy_instanced_text_editor::RopeBuffer>::new(
+                    bevy_instanced_text_editor::RopeBuffer::new("ab\nZZxy docs\n"),
+                ),
+                LinkRanges(vec![LinkRange {
+                    buffer_line: 1,
+                    start_char: 3,
+                    end_char: 7,
+                    url: "docs://x".into(),
+                }]),
+            ))
+            .id();
+        let mut typed = edit(3, 3, 2);
+        typed.inserted = "ZZ".into();
+        app.world_mut().trigger(OnEdit {
+            entity: editor,
+            edits: vec![typed],
+        });
+        let links = app.world().get::<LinkRanges>(editor).unwrap();
+        assert_eq!(
+            (
+                links.0[0].buffer_line,
+                links.0[0].start_char,
+                links.0[0].end_char
+            ),
+            (1, 5, 9)
+        );
     }
 }

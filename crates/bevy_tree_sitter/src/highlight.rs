@@ -44,16 +44,39 @@ impl HighlightSpans {
     }
 }
 
+/// `ranges` (sorted by start, possibly nested, like tree-sitter's captures)
+/// made non-overlapping the way a renderer walking them in order reads
+/// them: an earlier (outer) range keeps its text; a later one keeps only
+/// what's past it.
+fn outer_first(ranges: &[HighlightRange]) -> Vec<HighlightRange> {
+    let mut out: Vec<HighlightRange> = Vec::with_capacity(ranges.len());
+    let mut covered = 0;
+    for h in ranges {
+        let start = h.byte_range.start.max(covered);
+        if start < h.byte_range.end {
+            out.push(HighlightRange {
+                byte_range: start..h.byte_range.end,
+                capture_name: h.capture_name.clone(),
+            });
+            covered = h.byte_range.end;
+        }
+    }
+    out
+}
+
 /// `top` laid over `base`: where a `top` range covers text, its capture
-/// wins; `base` keeps the rest. Both sorted by start and not overlapping;
-/// so is the result.
+/// wins; `base` keeps the rest. Both sorted by start; `base` may nest
+/// (tree-sitter's captures do: an outer capture keeps its text, as when
+/// they're drawn alone), `top` doesn't. The result is sorted and not
+/// overlapping.
 pub fn overlay_highlights(base: &[HighlightRange], top: &[HighlightRange]) -> Vec<HighlightRange> {
     if top.is_empty() {
         return base.to_vec();
     }
+    let base = outer_first(base);
     let mut out = Vec::with_capacity(base.len() + top.len());
     let mut t = 0;
-    for b in base {
+    for b in &base {
         let mut start = b.byte_range.start;
         // Skip the top ranges that end before this base range.
         while t < top.len() && top[t].byte_range.end <= start {
@@ -182,6 +205,16 @@ mod overlay_tests {
                 h(9..13, "variable"),
                 h(13..15, "keyword"),
             ]
+        );
+    }
+
+    #[test]
+    fn a_nested_base_reads_outer_first() {
+        let base = [h(0..10, "string"), h(2..4, "escape")];
+        let top = [h(8..12, "variable")];
+        assert_eq!(
+            overlay_highlights(&base, &top),
+            [h(0..8, "string"), h(8..12, "variable")]
         );
     }
 

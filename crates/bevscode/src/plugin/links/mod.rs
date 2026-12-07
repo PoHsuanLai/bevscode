@@ -15,7 +15,7 @@ mod input;
 mod overlay;
 
 pub use input::{on_ctrl_click_open_url, on_pointer_move_for_link_hover, OpenLinkRequested};
-pub(crate) use overlay::{scan_visible_urls, underline_hovered_link};
+pub(crate) use overlay::{scan_visible_urls, underline_hovered_link, ScannedUrls};
 
 use bevy::prelude::*;
 

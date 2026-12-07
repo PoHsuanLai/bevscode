@@ -238,6 +238,7 @@ pub(crate) fn produce_line_styles(
     syntax_tree_changed: SyntaxTreeChangedQuery,
     mut stale_styles: Query<&mut StaleLineStyles, With<CodeEditor>>,
     mut syntax_colors_removed: RemovedComponents<SyntaxColors>,
+    mut spans_removed: RemovedComponents<bevy_tree_sitter::HighlightSpans>,
 ) {
     let _span = bevy::prelude::info_span!("produce_line_styles").entered();
     for (entity, syntax_tree) in syntax_tree_changed.iter() {
@@ -250,6 +251,7 @@ pub(crate) fn produce_line_styles(
     let full_rebuild: HashSet<Entity> = full_rebuild_changed
         .iter()
         .chain(syntax_colors_removed.read())
+        .chain(spans_removed.read())
         .collect();
     let content_only: HashSet<Entity> = content_changed.iter().collect();
     let syntax_changed: HashSet<Entity> = syntax_tree_changed.iter().map(|(e, _)| e).collect();
