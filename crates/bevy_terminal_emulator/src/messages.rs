@@ -1,21 +1,16 @@
 //! Terminal message types (outbound events and inbound commands).
 
 use bevy::prelude::*;
-use std::process::ExitStatus;
 
 use crate::backend::{KeyCode as TerminalKeyCode, KeyModifiers as TerminalKeyModifiers};
 
+/// The shell (the PTY's child process) exited.
 #[derive(Message, Clone, Debug, Reflect)]
-#[reflect(Debug)]
 pub struct TerminalExited {
     pub entity: Entity,
-    /// `None` when the OS didn't deliver a status (e.g. detached PTY).
-    #[reflect(ignore)]
-    pub status: Option<ExitStatusReflect>,
+    /// Its exit code, or `None` when the OS didn't deliver one.
+    pub exit_code: Option<u32>,
 }
-
-#[derive(Clone, Debug)]
-pub struct ExitStatusReflect(pub ExitStatus);
 
 /// OSC 0/1/2 title change.
 #[derive(Message, Clone, Debug, Reflect)]

@@ -6,7 +6,7 @@ members = [
     "crates/bevy_lsp",
     "crates/bevy_lsp_macros",
     "crates/bevscode",
-    "crates/bevsterm",
+    "crates/bevy_terminal_emulator",
     "crates/bevy_instanced_text_editor",
     "crates/bevy_markdown",
     "crates/bevy_tree_sitter",
@@ -21,7 +21,7 @@ default-members = [
     "crates/bevy_lsp",
     "crates/bevy_lsp_macros",
     "crates/bevscode",
-    "crates/bevsterm",
+    "crates/bevy_terminal_emulator",
     "crates/bevy_instanced_text_editor",
     "crates/bevy_markdown",
     "crates/bevy_tree_sitter",
@@ -48,11 +48,10 @@ ropey = "1.6"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # 0.22 targets Bevy 0.20.
-leafwing-input-manager = "0.22"
 lsp-types = "0.95"
 
 # Wezterm trio — must stay on the same git rev. Pinned commit, isolated to
-# bevsterm::backend; bumping this is a coordinated change.
+# bevy_terminal_emulator::backend; bumping this is a coordinated change.
 wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "577474d89ee61aef4a48145cdec82a638d874751" }
 wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "577474d89ee61aef4a48145cdec82a638d874751" }
 termwiz = { git = "https://github.com/wezterm/wezterm", rev = "577474d89ee61aef4a48145cdec82a638d874751" }

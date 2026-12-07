@@ -22,6 +22,8 @@ use crate::viewport::{cells_from_viewport, MIN_COLS, MIN_ROWS};
 
 pub(crate) struct ReaderHandle {
     pub join: JoinHandle<()>,
+    /// The child's exit code, sent once when it exits.
+    pub exited: crossbeam_channel::Receiver<Option<u32>>,
     pub killer: Box<dyn ChildKiller + Send + Sync>,
     pub pty_master: Mutex<Box<dyn MasterPty + Send>>,
 }
@@ -29,6 +31,14 @@ pub(crate) struct ReaderHandle {
 #[derive(Resource, Default)]
 pub struct TerminalEventLoopRegistry {
     pub(crate) handles: HashMap<Entity, ReaderHandle>,
+}
+
+/// On a terminal whose PTY or shell failed to start, with the error. The
+/// terminal entity stays (it is the host's); remove this to try again.
+#[derive(Component, Clone, Debug, Reflect)]
+#[reflect(Component, Debug)]
+pub struct TerminalSessionFailed {
+    pub error: String,
 }
 
 #[derive(bevy::ecs::query::QueryData)]
@@ -41,9 +51,16 @@ pub(crate) struct PendingSessionRow {
     integration: Option<&'static ShellIntegrationComponent>,
 }
 
+/// Terminals still waiting for a session that hasn't failed.
+type PendingFilter = (
+    With<BevyTerminal>,
+    Without<TerminalSession>,
+    Without<TerminalSessionFailed>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_pending_sessions(
-    pending: Query<PendingSessionRow, (With<BevyTerminal>, Without<TerminalSession>)>,
+    pending: Query<PendingSessionRow, PendingFilter>,
     windows: Query<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
     mut commands: Commands,
     mut registry: ResMut<TerminalEventLoopRegistry>,
@@ -90,9 +107,28 @@ pub(crate) fn open_pending_sessions(
             Err(err) => {
                 let error = err.to_string();
                 error!("bevy_terminal: PTY spawn failed for {entity:?}: {error}");
-                failed_w.write(TerminalSpawnFailed { entity, error });
-                commands.entity(entity).despawn();
+                failed_w.write(TerminalSpawnFailed {
+                    entity,
+                    error: error.clone(),
+                });
+                // Not despawned: the entity is the host's. Marked, so it
+                // isn't retried every frame.
+                commands
+                    .entity(entity)
+                    .insert(TerminalSessionFailed { error });
             }
+        }
+    }
+}
+
+/// Write [`TerminalExited`] for each shell that exited.
+pub fn emit_exits(
+    registry: Res<TerminalEventLoopRegistry>,
+    mut exited_w: MessageWriter<crate::messages::TerminalExited>,
+) {
+    for (&entity, handle) in &registry.handles {
+        if let Ok(exit_code) = handle.exited.try_recv() {
+            exited_w.write(crate::messages::TerminalExited { entity, exit_code });
         }
     }
 }
@@ -154,21 +190,26 @@ fn build_session(
     let (terminal, alerts_rx, pty_input) = backend::make_terminal(size, config, writer);
     let terminal = Arc::new(Mutex::new(terminal));
 
-    let child = pty_pair.slave.spawn_command(cmd).map_err(io_error)?;
+    let mut child = pty_pair.slave.spawn_command(cmd).map_err(io_error)?;
     let killer = child.clone_killer();
 
     let mut reader = pty_pair.master.try_clone_reader().map_err(io_error)?;
 
     let (tx, rx) = crossbeam_channel::unbounded::<Vec<u8>>();
+    let (exit_tx, exited) = crossbeam_channel::bounded::<Option<u32>>(1);
     let join = std::thread::Builder::new()
         .name("bevy_terminal_pty_reader".into())
         .spawn(move || {
             let mut buf = vec![0u8; 4096];
+            // Whether the PTY closed (the child is gone or going), rather
+            // than the terminal being dropped.
+            let mut closed = true;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         if tx.send(buf[..n].to_vec()).is_err() {
+                            closed = false;
                             break;
                         }
                     }
@@ -176,7 +217,10 @@ fn build_session(
                     Err(_) => break,
                 }
             }
-            drop(child);
+            if closed {
+                let code = child.wait().ok().map(|status| status.exit_code());
+                let _ = exit_tx.send(code);
+            }
         })?;
 
     Ok((
@@ -191,6 +235,7 @@ fn build_session(
         },
         ReaderHandle {
             join,
+            exited,
             killer,
             pty_master: Mutex::new(pty_pair.master),
         },
@@ -253,11 +298,15 @@ pub fn on_terminal_removed(
 pub struct TerminalPtyPlugin;
 
 impl Plugin for TerminalPtyPlugin {
-    fn build(&self, app: &mut App) {
-        assert!(
-            app.is_plugin_added::<crate::plugin::TerminalPlugin>(),
-            "TerminalPtyPlugin requires TerminalPlugin to be added first"
+    fn finish(&self, app: &mut App) {
+        crate::plugin::require_plugin::<crate::plugin::TerminalPlugin>(
+            app,
+            "TerminalPtyPlugin",
+            "`TerminalPlugin` (or `TerminalPlugins`)",
         );
+    }
+
+    fn build(&self, app: &mut App) {
         app.init_resource::<TerminalEventLoopRegistry>()
             .add_systems(
                 Update,
@@ -267,7 +316,11 @@ impl Plugin for TerminalPtyPlugin {
                 )
                     .in_set(TerminalApplyStateSet),
             )
-            .add_systems(Update, handle_send_signal.in_set(TerminalApplyStateSet))
+            .register_type::<TerminalSessionFailed>()
+            .add_systems(
+                Update,
+                (handle_send_signal, emit_exits).in_set(TerminalApplyStateSet),
+            )
             .add_observer(on_terminal_removed);
     }
 }
@@ -297,4 +350,97 @@ pub fn handle_send_signal(
 #[cfg(not(unix))]
 pub fn handle_send_signal(mut events: MessageReader<crate::messages::TerminalSendSignal>) {
     for _ in events.read() {}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::messages::{TerminalExited, TerminalSpawnFailed};
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::{Duration, Instant};
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<TerminalEventLoopRegistry>()
+            .add_message::<TerminalReady>()
+            .add_message::<TerminalSpawnFailed>()
+            .add_message::<TerminalExited>();
+        app
+    }
+
+    fn terminal(app: &mut App, shell: &str, args: &[&str]) -> Entity {
+        app.world_mut()
+            .spawn((
+                BevyTerminal,
+                ComputedNode {
+                    size: Vec2::new(800.0, 600.0),
+                    inverse_scale_factor: 1.0,
+                    ..default()
+                },
+                TerminalConfig {
+                    shell: Some(shell.into()),
+                    args: args.iter().map(|a| (*a).into()).collect(),
+                    ..default()
+                },
+            ))
+            .id()
+    }
+
+    fn messages<M: Message + Clone>(app: &mut App) -> Vec<M> {
+        app.world_mut()
+            .resource_mut::<Messages<M>>()
+            .drain()
+            .collect()
+    }
+
+    /// B6: a failed spawn used to despawn the host's entity.
+    #[test]
+    fn a_failed_spawn_keeps_the_entity_and_is_not_retried() {
+        let mut app = app();
+        let entity = terminal(&mut app, "/nonexistent/shell", &[]);
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        assert!(app.world().get_entity(entity).is_ok(), "not despawned");
+        assert!(app.world().get::<TerminalSessionFailed>(entity).is_some());
+        assert_eq!(messages::<TerminalSpawnFailed>(&mut app).len(), 1);
+
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        assert!(
+            messages::<TerminalSpawnFailed>(&mut app).is_empty(),
+            "not retried every frame"
+        );
+    }
+
+    /// B5: `TerminalExited` was never written.
+    #[test]
+    fn the_shell_exiting_writes_terminal_exited_with_its_code() {
+        let mut app = app();
+        let entity = terminal(&mut app, "/bin/sh", &["-c", "exit 3"]);
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        app.world_mut().flush();
+        assert!(app.world().get::<TerminalSession>(entity).is_some());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let exits = loop {
+            // The reader thread blocks until the PTY closes; keep the
+            // channel drained so it can reach the end.
+            if let Some(channel) = app.world().get::<TerminalEventChannel>(entity) {
+                while channel.rx.try_recv().is_ok() {}
+            }
+            app.world_mut().run_system_once(emit_exits).unwrap();
+            let exits = messages::<TerminalExited>(&mut app);
+            if !exits.is_empty() || Instant::now() > deadline {
+                break exits;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(exits.len(), 1, "one exit");
+        assert_eq!(exits[0].entity, entity);
+        assert_eq!(exits[0].exit_code, Some(3));
+    }
 }

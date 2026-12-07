@@ -1,7 +1,7 @@
-# bevsterm
+# bevy_terminal_emulator
 
 > **Not yet published to crates.io.**
-> `bevsterm` depends on `wezterm-term` and `wezterm-surface`, which are only available as git
+> `bevy_terminal_emulator` depends on `wezterm-term` and `wezterm-surface`, which are only available as git
 > dependencies (not published to crates.io). crates.io does not allow git deps, so this crate
 > cannot be published until the wezterm project publishes those crates.
 > Tracked upstream at [wezterm/wezterm#6663](https://github.com/wezterm/wezterm/issues/6663).
@@ -9,18 +9,26 @@
 
 Embeddable PTY-backed terminal for Bevy. Spawn `BevyTerminal` into any app and it runs as a normal ECS entity.
 
-**Scope:** `bevsterm` is a widget, not a standalone terminal emulator application. Shell session management, tabs, and window chrome are left to the host application.
+**Scope:** `bevy_terminal_emulator` is a widget, not a standalone terminal emulator application. Shell session management, tabs, and window chrome are left to the host application.
 
 ## Quick start
 
 ```rust
 use bevy::prelude::*;
-use bevsterm::prelude::*;
-use bevy_instanced_text::InstancedTextPlugins;
+use bevy_instanced_text::{widgets::InstancedTextWidgetsPlugin, InstancedTextPlugins};
+use bevy_terminal_emulator::prelude::*;
 
 fn main() {
     App::new()
-        .add_plugins((DefaultPlugins, InstancedTextPlugins, BevyTerminalPlugin))
+        .add_plugins((
+            DefaultPlugins,
+            // What the terminal needs; it adds no other crate's plugins, and
+            // names a missing one when the app starts.
+            InstancedTextPlugins,
+            InstancedTextWidgetsPlugin::<String>::default(),
+            // The terminal, and the native PTY backend (`pty` feature).
+            TerminalPlugins,
+        ))
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(BevyTerminal);
         })
@@ -52,7 +60,10 @@ fn tab_bar(terminals: Query<(&TerminalShellInfo, &TerminalGridSnapshot), With<Be
 
 ## Messages
 
-- **Outbound:** `TerminalReady`, `TerminalExited`, `TerminalTitleChanged`, `TerminalBellRang`, `TerminalCwdChanged`, `TerminalBlockFinished`.
+A PTY or shell that fails to start writes `TerminalSpawnFailed` and leaves
+`TerminalSessionFailed { error }` on the entity; remove it to try again.
+
+- **Outbound:** `TerminalReady`, `TerminalSpawnFailed`, `TerminalExited` (with the exit code), `TerminalTitleChanged`, `TerminalBell`, `TerminalCwdChanged`, `TerminalBlockFinished`.
 - **Inbound:** `TerminalWriteBytes`, `TerminalRunCommand`, `TerminalResize`, `TerminalScrollTo`, `TerminalClear`, `TerminalCopySelection`, `TerminalPaste`.
 
 ## License

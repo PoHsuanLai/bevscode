@@ -22,25 +22,51 @@ pub struct TerminalSnapshotSet;
 
 /// Terminal renderer plugin (no PTY). Add [`crate::TerminalPtyPlugin`] for
 /// native PTY, or supply your own session for WASM / custom IO.
+///
+/// It adds no other crate's plugins. The app adds Bevy's `InputFocusPlugin`
+/// and `InputDispatchPlugin` (both in `DefaultPlugins`),
+/// `bevy_instanced_text`'s `InstancedTextPlugins`, and
+/// `InstancedTextWidgetsPlugin::<String>` (pointer selection, wheel scroll,
+/// copy, focus and a11y on the read-only grid). A missing one is named when
+/// the app starts.
 #[derive(Default)]
 pub struct TerminalPlugin;
 
-impl Plugin for TerminalPlugin {
-    fn build(&self, app: &mut App) {
-        // Bevy 0.19 split the `InputFocus` resource init out of
-        // `InputDispatchPlugin` into `InputFocusPlugin`; ensure both exist.
-        if !app.is_plugin_added::<bevy::input_focus::InputFocusPlugin>() {
-            app.add_plugins(bevy::input_focus::InputFocusPlugin);
-        }
-        if !app.is_plugin_added::<bevy::input_focus::InputDispatchPlugin>() {
-            app.add_plugins(bevy::input_focus::InputDispatchPlugin);
-        }
-        // Pointer selection, wheel scroll, copy, focus and a11y. Read-only:
-        // keystrokes go to the PTY, not into the text.
-        if !app.is_plugin_added::<InstancedTextWidgetsPlugin<String>>() {
-            app.add_plugins(InstancedTextWidgetsPlugin::<String>::default());
-        }
+/// Panic naming `P` if the app hasn't added it.
+pub(crate) fn require_plugin<P: Plugin>(app: &App, needed_by: &str, add: &str) {
+    assert!(
+        app.is_plugin_added::<P>(),
+        "{needed_by} needs `{}`: add {add} to the app. bevy_terminal_emulator adds no other \
+         crate's plugins.",
+        std::any::type_name::<P>(),
+    );
+}
 
+impl Plugin for TerminalPlugin {
+    fn finish(&self, app: &mut App) {
+        require_plugin::<bevy::input_focus::InputFocusPlugin>(
+            app,
+            "TerminalPlugin",
+            "`bevy::input_focus::InputFocusPlugin` (in `DefaultPlugins`)",
+        );
+        require_plugin::<bevy::input_focus::InputDispatchPlugin>(
+            app,
+            "TerminalPlugin",
+            "`bevy::input_focus::InputDispatchPlugin` (in `DefaultPlugins`)",
+        );
+        require_plugin::<bevy_instanced_text::InstancedTextPlugin>(
+            app,
+            "TerminalPlugin",
+            "`bevy_instanced_text::InstancedTextPlugins`",
+        );
+        require_plugin::<InstancedTextWidgetsPlugin<String>>(
+            app,
+            "TerminalPlugin",
+            "`bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<String>::default()`",
+        );
+    }
+
+    fn build(&self, app: &mut App) {
         app.register_type::<BevyTerminal>()
             .register_type::<TerminalConfig>()
             .register_type::<TerminalGridSnapshot>()
@@ -94,12 +120,6 @@ impl Plugin for TerminalPlugin {
             .add_message::<TerminalSendSignal>()
             .add_message::<TerminalFocus>()
             .add_message::<TerminalClear>();
-
-        app.register_type::<bevy_instanced_text::CursorSettings>();
-        app.register_type::<bevy_instanced_text::CursorStyle>();
-        app.register_type::<bevy_instanced_text::TextColor>();
-        app.register_type::<bevy_instanced_text::TextCursorColor>();
-        app.register_type::<bevy_instanced_text::TextSelectionColor>();
 
         app.configure_sets(
             Update,
@@ -169,20 +189,44 @@ impl Plugin for TerminalPlugin {
     }
 }
 
-/// Full plugin group: renderer + PTY backend + all dependencies.
+/// The terminal's plugins: [`TerminalPlugin`] and, with the `pty` feature,
+/// the native PTY backend. Like [`TerminalPlugin`], it adds no other
+/// crate's plugins.
 pub struct TerminalPlugins;
 
 impl PluginGroup for TerminalPlugins {
     fn build(self) -> PluginGroupBuilder {
-        let mut group = PluginGroupBuilder::start::<Self>()
-            .add(bevy_instanced_text::GlyphAtlasPlugin)
-            .add(bevy_instanced_text::InstancedTextRenderPlugin)
-            .add(bevy_instanced_text::InstancedTextPlugin)
-            .add(TerminalPlugin);
+        #[allow(unused_mut)]
+        let mut group = PluginGroupBuilder::start::<Self>().add(TerminalPlugin);
         #[cfg(feature = "pty")]
         {
             group = group.add(crate::session::TerminalPtyPlugin);
         }
         group
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The terminal adds no other crate's plugins; a missing one is named.
+    #[test]
+    #[should_panic(expected = "InstancedTextWidgetsPlugin")]
+    fn a_missing_prerequisite_is_named_when_the_app_starts() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::input::InputPlugin,
+            bevy::input_focus::InputFocusPlugin,
+            bevy::input_focus::InputDispatchPlugin,
+            bevy::asset::AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::text::TextPlugin,
+            bevy_instanced_text::GlyphAtlasPlugin,
+            bevy_instanced_text::InstancedTextPlugin,
+            TerminalPlugin,
+        ));
+        app.finish();
     }
 }
