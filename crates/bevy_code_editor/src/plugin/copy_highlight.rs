@@ -1,4 +1,4 @@
-//! Bevscode-side copy override: when
+//! Editor-side copy override: when
 //! [`SelectionConfig::copy_with_syntax_highlighting`] is on, format the
 //! current selection as HTML using the syntax-highlighter and write that
 //! to the clipboard alongside the plain-text fallback.

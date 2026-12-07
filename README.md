@@ -23,7 +23,7 @@ Embeddable text editing and rendering plugins for Bevy. Drop them into any app a
 
 | bevy_code_editor | Bevy |
 |---|---|
-| 0.1 | 0.18 |
+| 0.2 | 0.20 |
 
 ## Quick start
 
