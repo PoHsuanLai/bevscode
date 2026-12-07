@@ -1217,6 +1217,20 @@ the way span decorations are.
   finished when it is inserted aren't reported.
 - `TerminalColorPalette` → `TerminalPalette` (xterm's colours by default).
 
+### Terminal theme tokens
+
+- bevscode has `bevscode.terminal.*` tokens: `bg`, `text`, `caret`,
+  `selection` and the 16 `ansi.*` colours (`tokens::TERMINAL_*`).
+  `extend_dark_theme` sets them: background and text follow Feathers'
+  pane surface and text, the selection is the accent, and the ANSI colours
+  are xterm's (the terminal's own defaults).
+- `terminal_colors(&UiTheme, SurfaceLevel) -> TerminalColors` reads them
+  (`None` where the theme lacks one). bevscode doesn't write the
+  terminal's components: `bevy_terminal_emulator` isn't published, so a
+  dependency on it would keep bevscode off crates.io. The app copies the
+  colours in; `examples/support/terminal_theme.rs` is the system, and the
+  `terminal_editor` example uses it with `bevscode::dark_theme()`.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

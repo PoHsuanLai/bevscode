@@ -110,3 +110,6 @@ path = "terminal_editor.rs"
 name = "text_input"
 path = "text_input.rs"
 
+[[test]]
+name = "terminal_theme"
+path = "tests/terminal_theme.rs"

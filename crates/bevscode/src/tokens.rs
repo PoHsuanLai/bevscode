@@ -1,4 +1,4 @@
-//! Design tokens for the editor and markdown views, in Feathers' open
+//! Design tokens for the editor, markdown and terminal views, in Feathers' open
 //! [`ThemeToken`] namespace (`bevscode.*` beside `feathers.*`).
 //!
 //! A token the theme has sets that colour on every themed widget. A token
@@ -161,3 +161,34 @@ pub const MARKDOWN_BLOCKQUOTE_BORDER: ThemeToken =
     ThemeToken::new_static("bevscode.markdown.blockquote.border");
 /// Horizontal rules.
 pub const MARKDOWN_RULE: ThemeToken = ThemeToken::new_static("bevscode.markdown.rule");
+
+// Terminal
+
+/// Terminal background (its node and the cells with a default background).
+pub const TERMINAL_BG: ThemeToken = ThemeToken::new_static("bevscode.terminal.bg");
+/// Terminal text with the default foreground.
+pub const TERMINAL_TEXT: ThemeToken = ThemeToken::new_static("bevscode.terminal.text");
+/// Terminal caret.
+pub const TERMINAL_CARET: ThemeToken = ThemeToken::new_static("bevscode.terminal.caret");
+/// Terminal selection background.
+pub const TERMINAL_SELECTION: ThemeToken = ThemeToken::new_static("bevscode.terminal.selection");
+/// The 16 ANSI colours, in palette order: black, red, green, yellow, blue,
+/// magenta, cyan, white, then the bright eight.
+pub const TERMINAL_ANSI: [ThemeToken; 16] = [
+    ThemeToken::new_static("bevscode.terminal.ansi.black"),
+    ThemeToken::new_static("bevscode.terminal.ansi.red"),
+    ThemeToken::new_static("bevscode.terminal.ansi.green"),
+    ThemeToken::new_static("bevscode.terminal.ansi.yellow"),
+    ThemeToken::new_static("bevscode.terminal.ansi.blue"),
+    ThemeToken::new_static("bevscode.terminal.ansi.magenta"),
+    ThemeToken::new_static("bevscode.terminal.ansi.cyan"),
+    ThemeToken::new_static("bevscode.terminal.ansi.white"),
+    ThemeToken::new_static("bevscode.terminal.ansi.bright_black"),
+    ThemeToken::new_static("bevscode.terminal.ansi.bright_red"),
+    ThemeToken::new_static("bevscode.terminal.ansi.bright_green"),
+    ThemeToken::new_static("bevscode.terminal.ansi.bright_yellow"),
+    ThemeToken::new_static("bevscode.terminal.ansi.bright_blue"),
+    ThemeToken::new_static("bevscode.terminal.ansi.bright_magenta"),
+    ThemeToken::new_static("bevscode.terminal.ansi.bright_cyan"),
+    ThemeToken::new_static("bevscode.terminal.ansi.bright_white"),
+];

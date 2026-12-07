@@ -36,9 +36,10 @@ pub fn theme_color(theme: &UiTheme, token: &ThemeToken, context: SurfaceLevel) -
 /// `bevscode.syntax.*` tokens, or leave them out so the editor picks its
 /// light preset by background.
 ///
-/// - The editor's background and text, and markdown text, follow Feathers'
-///   pane surface and text (`surface.pane.body`, `text.default`), so a
-///   theme that changes those restyles the views too.
+/// - The editor's and terminal's background and text, and markdown text,
+///   follow Feathers' pane surface and text (`surface.pane.body`,
+///   `text.default`), so a theme that changes those restyles the views too.
+/// - The terminal's ANSI colours are xterm's.
 /// - Syntax and diagnostic colours are the editor's dark presets, under
 ///   semantic tokens of the same name as the design token.
 /// - Decoration and markdown accent tokens are left out on purpose: the
@@ -51,6 +52,9 @@ pub fn extend_dark_theme(props: &mut ThemeProps) {
     assign(props, EDITOR_TEXT, semantic::TEXT_DEFAULT);
     assign(props, EDITOR_CARET, semantic::TEXT_DEFAULT);
     assign(props, MARKDOWN_TEXT, semantic::TEXT_DEFAULT);
+    assign(props, TERMINAL_BG, semantic::SURFACE_PANE_BODY);
+    assign(props, TERMINAL_TEXT, semantic::TEXT_DEFAULT);
+    assign(props, TERMINAL_CARET, semantic::TEXT_DEFAULT);
 
     let own = |props: &mut ThemeProps, token: ThemeToken, color: Color| {
         let semantic = SemanticToken::new(token.to_string().into());
@@ -58,6 +62,10 @@ pub fn extend_dark_theme(props: &mut ThemeProps) {
         props.token_assignments.entry(token).or_insert(semantic);
     };
     own(props, EDITOR_SELECTION, palette::ACCENT.with_alpha(0.35));
+    own(props, TERMINAL_SELECTION, palette::ACCENT.with_alpha(0.35));
+    for (token, color) in TERMINAL_ANSI.iter().zip(crate::terminal::XTERM_ANSI) {
+        own(props, token.clone(), color);
+    }
     let diagnostics = DiagnosticColors::default();
     own(props, DIAGNOSTIC_ERROR, diagnostics.error);
     own(props, DIAGNOSTIC_WARNING, diagnostics.warning);
