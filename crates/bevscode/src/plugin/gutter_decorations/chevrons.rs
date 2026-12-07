@@ -262,9 +262,9 @@ pub(crate) fn drive_chevron_rotation(
 #[cfg(test)]
 mod tests {
     //! Headless tests for which chevrons are wanted (the full system is
-    //! exercised in `plugin/geometry_tests.rs`). Where a chevron is painted comes from the
-    //! `DisplayLayout` row (`RowGeometry::compute`), which already
-    //! accounts for folds and wrap.
+    //! exercised in `plugin/geometry_tests.rs`). Where a chevron is
+    //! painted comes from the `DisplayLayout` row (`RowGeometry::compute`),
+    //! which already accounts for folds and wrap.
     use super::*;
     use crate::types::fold::{FoldKind, FoldRegion};
 

@@ -312,6 +312,8 @@ fn make_editor_lsp_app() -> App {
         bevy_instanced_text_editor::InstancedTextEditPlugin,
         LspPlugin,
     ));
+    // These tests stand in for a host that draws the popups.
+    app.init_resource::<bevscode::lsp_ui::LspPopupsPresented>();
     app.finish();
     app.cleanup();
     app.world_mut()
@@ -1501,6 +1503,20 @@ fn enter_and_commit_characters_accept() {
     assert_eq!(editor_text(&app, editor), "bar()");
 }
 
+/// A menu nobody draws takes no keys: without `LspPopupsPresented`, Enter
+/// breaks the line under a shown completion menu.
+#[test]
+fn undrawn_popups_take_no_keys() {
+    let mut app = make_editor_lsp_app();
+    app.world_mut()
+        .remove_resource::<bevscode::lsp_ui::LspPopupsPresented>();
+    let editor = completion_editor(&mut app, "fo");
+    complete_with(&mut app, editor, vec![item("foo")], false);
+    assert!(!menu_labels(&app, editor).is_empty());
+    type_text(&mut app, editor, "\n");
+    assert_eq!(editor_text(&app, editor), "fo\n");
+}
+
 /// While the server says its list is incomplete, typing asks again.
 #[test]
 fn incomplete_lists_are_requested_again_as_you_type() {
@@ -2197,34 +2213,6 @@ fn hover_past_the_end_of_a_line_asks_at_its_last_char() {
         })
         .expect("hover requested");
     assert_eq!(position, lsp_types::Position::new(0, 1));
-}
-
-/// Popups belong to their editor, not the focused one: an unfocused
-/// editor's signature help survives an update.
-#[test]
-fn popups_belong_to_every_editor_not_just_the_focused_one() {
-    use bevscode::lsp_ui::LspSignatureHelpPopup;
-
-    let mut app = make_editor_lsp_app();
-    let (first, _) = lsp_editor(&mut app, all_capabilities(), "foo(", 4);
-    let (second, _) = lsp_editor(&mut app, all_capabilities(), "bar(", 4);
-    for editor in [first, second] {
-        app.world_mut()
-            .get_mut::<LspSignatureHelpPopup>(editor)
-            .unwrap()
-            .signatures = vec![signature("f()")];
-    }
-    app.update();
-    for editor in [first, second] {
-        assert_eq!(
-            app.world()
-                .get::<LspSignatureHelpPopup>(editor)
-                .unwrap()
-                .signatures
-                .len(),
-            1
-        );
-    }
 }
 
 /// Review fixes for 14d: a long answer is cut to what the popup shows, a

@@ -6,7 +6,7 @@
 //! - [`GlyphMarkers`] / [`GlyphMarker`] / [`GlyphKind`] — glyph-margin icons.
 //! - [`GutterDecorations`] / [`LineDecoration`] / [`DecorationKind`] — bars.
 //! - [`GlyphMarginClicked`] — click events on the editor.
-//! - [`IconAtlas`] — rasterised SVG handles for hosts that want to
+//! - [`IconAtlas`] — icon handles for hosts that want to
 //!   spawn additional decorations sharing the same atlas.
 //!
 //! Icons ship bundled as Iconoir icons (MIT-licensed; see

@@ -60,6 +60,7 @@ pub use bevy_lsp::{
 pub use capabilities::client_capabilities;
 pub use completion::LspCompletionItems;
 pub use components::InlineDecorationsTheme;
+pub use interceptors::LspPopupsPresented;
 pub use lifecycle::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,
     RenameLifecycle, SignatureLifecycle,

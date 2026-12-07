@@ -15,7 +15,8 @@ pub struct PopupLifecycleData {
     /// Any response with `id <= last_accepted` (including late responses for
     /// pre-dismiss requests) is dropped as stale.
     pub last_accepted: Option<LspRequestId>,
-    pub popup_entity: Option<Entity>,
+    /// The pointer is over the drawn popup: whoever draws it sets this, so
+    /// the dismiss timer leaves it open.
     pub pointer_in_popup: bool,
     pub dismiss_after: Option<Timer>,
     pub hot_zone: Option<Range>,
@@ -35,15 +36,14 @@ impl PopupLifecycleData {
             .is_some_and(|latest| self.last_accepted.is_none_or(|accepted| accepted < latest))
     }
 
-    /// Invalidate any pending pre-dismiss requests, clear the popup-entity ref
-    /// and hot zone, and cancel any pending dismiss timer.
+    /// Invalidate any pending pre-dismiss requests, clear the hot zone, and
+    /// cancel any pending dismiss timer.
     pub fn dismiss(&mut self) {
         self.last_accepted = match (self.last_accepted, self.latest_request) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
         self.latest_request = None;
-        self.popup_entity = None;
         self.hot_zone = None;
         self.dismiss_after = None;
         self.pointer_in_popup = false;
@@ -156,7 +156,6 @@ mod tests {
     fn dismiss_invalidates_pending_and_clears_state() {
         let mut lc = PopupLifecycleData::default();
         let id_before = lc.new_request();
-        lc.popup_entity = Some(Entity::from_raw_u32(42).unwrap());
         lc.hot_zone = Some(Range::new(Position::new(0, 0), Position::new(0, 5)));
         lc.arm_dismiss(200);
         lc.pointer_in_popup = true;
@@ -166,7 +165,6 @@ mod tests {
         assert!(lc.latest_request.is_none());
         assert_eq!(lc.last_accepted, Some(id_before));
         assert!(!lc.accept_response(id_before));
-        assert!(lc.popup_entity.is_none());
         assert!(lc.hot_zone.is_none());
         assert!(lc.dismiss_after.is_none());
         assert!(!lc.pointer_in_popup);

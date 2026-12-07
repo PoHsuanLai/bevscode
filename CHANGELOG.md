@@ -673,8 +673,17 @@ the way span decorations are.
 - **LSP popups draw nothing** until the styled layer returns (design item
   20). Their state is unchanged: `CompletionMenu`, `LspHoverPopup`,
   `LspSignatureHelpPopup`, `LspCodeActionsPopup` and `LspRenamePopup` on
-  the editor still fill, navigate, accept and dismiss as before, so a host
-  can draw them from that state.
+  the editor still fill as before, so a host can draw them from that
+  state.
+- **Popups take keys only while drawn:** a host that draws them inserts
+  the `LspPopupsPresented` resource. Then a shown completion menu or code
+  actions list takes Up/Down/Enter/Tab/Escape, signature help takes
+  Escape and the rename field takes typing, as before. Without it, keys
+  reach the editor (a menu nobody can see doesn't swallow Enter).
+- A view drawing a popup sets `PopupLifecycleData::pointer_in_popup`
+  while the pointer is over it (the deleted renderers did); the dismiss
+  timer leaves it open meanwhile. `PopupLifecycleData::popup_entity` is
+  removed; sticky hover follows `LspHoverPopup::is_visible`.
 - The gutter icons are the same Iconoir icons, now pre-baked white PNGs
   (`assets/icons/*.png`, rebake steps in `assets/icons/README.md`)
   decoded at startup. Bevy's `png` feature is on.

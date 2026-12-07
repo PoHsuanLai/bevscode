@@ -43,6 +43,7 @@ type KeyboardLspQuery<'w, 's> = Query<
 ///
 /// `bevy_input_focus` already routed this event because the editor entity
 /// is in `InputFocus`. We never manually compare to `input_focus.get()`.
+#[allow(clippy::too_many_arguments)]
 pub fn on_focused_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
     misc_query: Query<&crate::settings::Misc, With<CodeEditor>>,
@@ -51,6 +52,7 @@ pub fn on_focused_keyboard(
     mut typed: ResMut<TypedChars>,
     mut rename_keys: ResMut<RenameOwnedKeys>,
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    presented: Option<Res<crate::lsp_ui::interceptors::LspPopupsPresented>>,
 ) {
     let no_keys = ButtonInput::<KeyCode>::default();
     let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
@@ -78,7 +80,7 @@ pub fn on_focused_keyboard(
         Some(ref mut rename_lifecycle),
     )) = lsp_state
     {
-        if rename_state.is_visible() {
+        if presented.is_some() && rename_state.is_visible() {
             // The editor queued this key too; `filter_focused_queue` drops it
             // even after the popup closes on it (Enter, Escape).
             rename_keys.0.push(entity);

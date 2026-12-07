@@ -70,7 +70,13 @@ impl Plugin for EditorLspPlugin {
         app.register_type::<crate::completion::CompletionAccepted>()
             .register_type::<crate::completion::WordCompletion>()
             .register_type::<crate::completion::CompletionMenu>();
-        app.add_systems(PreUpdate, crate::lsp_ui::interceptors::sync_rename_modal);
+        // Popups take keys only while something draws them.
+        let presented = resource_exists::<crate::lsp_ui::interceptors::LspPopupsPresented>;
+        app.register_type::<crate::lsp_ui::interceptors::LspPopupsPresented>();
+        app.add_systems(
+            PreUpdate,
+            crate::lsp_ui::interceptors::sync_rename_modal.run_if(presented),
+        );
         app.add_systems(
             PostUpdate,
             (
@@ -78,6 +84,7 @@ impl Plugin for EditorLspPlugin {
                 crate::lsp_ui::interceptors::filter_popup_keys,
             )
                 .chain()
+                .run_if(presented)
                 .in_set(crate::input::queue_filter::QueueFilterSet)
                 .before(crate::input::queue_filter::filter_focused_queue),
         );
