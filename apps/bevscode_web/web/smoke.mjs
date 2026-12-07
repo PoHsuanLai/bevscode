@@ -7,7 +7,7 @@
 // It opens index.html and checks through the DevTools protocol that the
 // editor mounts and fills its element, that text set from JS reads back,
 // that typing reaches it and calls onChange, that a second editor mounts
-// (the `webgpu` build) or is refused cleanly (WebGL2), that destroy and
+// and takes typing (the `webgpu` build) or is refused cleanly (WebGL2), that destroy and
 // remount work, and that switching language raises no error. Set CHROME to
 // the browser binary if it isn't `google-chrome`.
 
@@ -32,10 +32,14 @@ const chrome = spawn(process.env.CHROME ?? "google-chrome", [
   "--remote-debugging-port=0",
   `--user-data-dir=${profile}`,
   "--window-size=900,820",
-  // A software WebGL2 so it runs without a GPU.
-  "--use-angle=swiftshader",
+  // Software rendering, so it runs without a GPU: WebGL2 (ANGLE) and
+  // WebGPU both on SwiftShader's Vulkan. With ANGLE's own SwiftShader
+  // instead, headless Chrome destroys every WebGPU device after its first
+  // frame, and Bevy quits.
+  "--enable-features=Vulkan",
+  "--use-angle=vulkan",
+  "--use-vulkan=swiftshader",
   "--enable-unsafe-swiftshader",
-  // For the `webgpu` build.
   "--enable-unsafe-webgpu",
   "about:blank",
 ], { stdio: ["ignore", "ignore", "pipe"] });
@@ -69,8 +73,11 @@ try {
       pending.delete(msg.id);
     } else if (msg.method === "Runtime.exceptionThrown") {
       errors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
-    } else if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") {
-      errors.push(msg.params.args.map((a) => a.value ?? a.description).join(" "));
+    } else if (msg.method === "Runtime.consoleAPICalled") {
+      const text = msg.params.args.map((a) => a.value ?? a.description).join(" ");
+      // Bevy logs its errors (a lost GPU device, say) with console.log and
+      // a styled "ERROR" prefix.
+      if (msg.params.type === "error" || text.startsWith("%cERROR")) errors.push(text);
     }
   });
   const send = (method, params = {}, sessionId) =>
@@ -123,11 +130,9 @@ try {
   check((await evaluate("document.getElementById('status').textContent")).startsWith("ready"), "setting text doesn't call onChange");
 
   const many = await evaluate("window.bevscode.BevscodeEditor.manyEditors()");
-  // Click into the editor, then type. Not yet in the `webgpu` build, whose
-  // input doesn't reach the app (the README's "Not there yet").
-  if (many) {
-    console.log("skip typing (the webgpu build doesn't take input yet)");
-  } else {
+  // Click into the editor, then type. The click is in the gutter, where two
+  // of its parts meet: it focuses the editor all the same.
+  {
     // A listener that adds another listener while being called.
     await evaluate(`${editor}.onChange(() => { if (!window.reentered) { window.reentered = true; ${editor}.onChange(() => {}); } })`);
     const box = await evaluate("(r => [r.x + 80, r.y + 20])(document.querySelector('#editor canvas').getBoundingClientRect())");
@@ -156,6 +161,17 @@ try {
     check((await evaluate("window.bevscode.second && window.bevscode.second.text")) === '{\n  "second": "editor"\n}\n', "a second editor mounts with its own text");
     check((await evaluate("document.querySelectorAll('canvas').length")) === 2, "in a canvas of its own");
     check((await evaluate(`${editor}.text`)) === typed, "the first editor is untouched");
+    // Typing goes to the editor clicked, in its own window.
+    const second = await evaluate("(r => [r.x + 200, r.y + 20])(document.querySelectorAll('canvas')[1].getBoundingClientRect())");
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await page("Input.dispatchMouseEvent", { type, x: second[0], y: second[1], button: "left", clickCount: 1 });
+    }
+    await frames(5);
+    await page("Input.dispatchKeyEvent", { type: "keyDown", key: "q", text: "q", code: "KeyQ" });
+    await page("Input.dispatchKeyEvent", { type: "keyUp", key: "q", code: "KeyQ" });
+    await until(`window.bevscode.second.text.includes("q")`, 10000, "the second editor's typed text").catch(() => {});
+    check((await evaluate("window.bevscode.second.text")).includes("q"), "typing reaches the second editor");
+    check((await evaluate(`${editor}.text`)) === typed, "and not the first");
     await evaluate("window.bevscode.second.destroy(); window.bevscode.second = null");
     await frames(5);
   } else {
