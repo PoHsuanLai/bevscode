@@ -9,7 +9,6 @@ use crate::lsp_ui::event_listeners::{
     advance_tabstop_session, end_tabstop_session_on_cursor_leave, listen_text_edit_events,
     on_request_hover, on_request_signature_help, tick_lsp_debounce_timers,
 };
-use crate::lsp_ui::inlay_text::inlay_hints_to_virtual_text;
 use crate::lsp_ui::sync::{sync_document_highlights, sync_inlay_hints};
 use crate::lsp_ui::systems::{
     clear_stale_diagnostics_on_edit, handle_lsp_diagnostics, on_lsp_code_actions,
@@ -111,8 +110,7 @@ impl Plugin for EditorLspPlugin {
                 .add_observer(on_lsp_workspace_folders)
                 .add_observer(on_lsp_inlay_hint_refresh);
         }
-        app.register_type::<crate::lsp_ui::DocumentSaved>()
-            .register_type::<crate::lsp_ui::InlineDecorationsTheme>();
+        app.register_type::<crate::lsp_ui::DocumentSaved>();
         app.add_systems(
             Update,
             crate::lsp_ui::session::sync_capabilities_from_service
@@ -182,16 +180,6 @@ impl Plugin for EditorLspPlugin {
                 >,
                 crate::lsp_ui::systems::tick_popup_dismiss::<crate::lsp_ui::state::LspRenamePopup>,
             ),
-        );
-        app.add_systems(
-            PostUpdate,
-            crate::lsp_ui::document_highlights_view::render_document_highlights
-                .in_set(crate::plugin::RenderingSet),
-        );
-
-        app.add_systems(
-            PostUpdate,
-            inlay_hints_to_virtual_text.in_set(crate::display_map::DecorationSystems),
         );
 
         app.add_systems(Update, (end_tabstop_session_on_cursor_leave,));

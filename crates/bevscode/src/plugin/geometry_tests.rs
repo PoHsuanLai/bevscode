@@ -1080,3 +1080,37 @@ fn a_text_anchor_outside_an_editor_is_hidden() {
         Display::None
     );
 }
+
+#[test]
+fn a_range_highlight_is_a_band_under_its_text() {
+    use crate::highlights::{HighlightKind, RangeHighlight, RangeHighlightColors, RangeHighlights};
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    let x = WRAPPED_THEN_INDENTED.find('x').unwrap();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(RangeHighlights(vec![RangeHighlight {
+            range: x..x + 1,
+            kind: HighlightKind::Write,
+        }]));
+    app.world_mut()
+        .run_system_once(crate::highlights::draw_range_highlights)
+        .unwrap();
+    let rects = app
+        .world()
+        .get::<RowDecorations>(entity)
+        .unwrap()
+        .rects(RowPlacement::Under, RowLayer::DocumentHighlights)
+        .to_vec();
+    let layout = layout(&app, entity);
+    assert_eq!(rects.len(), 1);
+    assert_eq!(rects[0].display_row, first_row_of(&layout, 1));
+    assert_eq!(rects[0].color, RangeHighlightColors::default().write);
+    // Over the `x`: from where its caret goes, one advance wide.
+    let (caret_x, row) = caret_x_and_row(&mut app, entity, x);
+    let bevy_instanced_text::RowSpanX::Range { start, end } = rects[0].horizontal else {
+        panic!("a bounded band");
+    };
+    assert_eq!(start + row.x_offset, caret_x);
+    assert!(end > start);
+}

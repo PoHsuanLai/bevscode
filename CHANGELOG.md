@@ -752,6 +752,23 @@ the way span decorations are.
 - Fixed: `Folding::imports_by_default` never applied; imports now start
   folded the first time an editor's ranges arrive.
 
+### Inline annotations and range highlights
+
+- New `bevscode::annotations`: an editor's `InlineAnnotations` (a list of
+  `InlineAnnotation { offset, label, kind }`, char offsets,
+  `AnnotationKind::{Type, Parameter, Other}`) are drawn as labels inside the
+  line, the text after them shifting right, styled by
+  `InlineAnnotationStyle` (design D15). The LSP adapter fills them from
+  inlay hints; any other provider can.
+- New `bevscode::highlights`: an editor's `RangeHighlights` (a list of
+  `RangeHighlight { range, kind }`, char ranges,
+  `HighlightKind::{Text, Read, Write}`) are drawn as bands under the text,
+  coloured by `RangeHighlightColors`. The LSP adapter fills them from
+  document highlights; a search or a same-identifier pass can too.
+- Both draw without the `lsp` feature. `CodeEditor` requires the four
+  components; `InlineAnnotationsPlugin` and `RangeHighlightsPlugin` are in
+  `CodeEditorPlugins`.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -872,3 +889,8 @@ the way span decorations are.
   set `Folding { strategy: FoldingStrategy::Provided, .. }` and write
   `FoldRanges`, not `FoldState::regions` (a built-in provider would replace
   them).
+- `InlayHintData` and `DocumentHighlightData` entities are gone: read the
+  editor's `InlineAnnotations` / `RangeHighlights`. `InlineDecorationsTheme`
+  is split into `InlineAnnotationStyle` (`type_color`, `parameter_color`,
+  `other_color`, `font_scale`) and `RangeHighlightColors` (`read`,
+  `write`), both on the editor.
