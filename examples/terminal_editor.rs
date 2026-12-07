@@ -125,8 +125,7 @@ fn setup(mut commands: Commands) {
         queue.push(CodeEdit::SetText(text.to_string()));
     }
 
-    commands.entity(entity).insert(TreeSitterGrammar::new(
-        bevy_tree_sitter::grammars::rust::language().into(),
-        bevy_tree_sitter::grammars::rust::HIGHLIGHTS_QUERY,
-    ));
+    commands
+        .entity(entity)
+        .insert(bevy_tree_sitter::GrammarName::from("rust"));
 }

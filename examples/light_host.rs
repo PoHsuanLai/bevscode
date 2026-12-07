@@ -71,7 +71,10 @@ fn setup(mut commands: Commands) {
     // A patch on the scene's `Node`: inserting a whole `Node` would replace
     // the scene's row layout, or be replaced by it.
     commands.spawn_scene(bsn! {
-        @bevscode::code_editor()
+        @bevscode::code_editor(bsn! {
+            TextSource(SAMPLE)
+            GrammarName("rust")
+        })
         Node {
             width: percent(100),
             height: percent(100),
@@ -86,20 +89,7 @@ fn greet(name: &str) -> String {
 }
 ";
 
-/// Focus the scene's editor and give it some Rust to colour.
-fn focus_new_editor(
-    added: On<Add<CodeEditor>>,
-    mut focus: ResMut<InputFocus>,
-    mut commands: Commands,
-) {
+/// Focus the scene's editor.
+fn focus_new_editor(added: On<Add<CodeEditor>>, mut focus: ResMut<InputFocus>) {
     focus.set(added.entity, FocusCause::Navigated);
-    commands.entity(added.entity).insert((
-        bevy_code_editor::text_view::InstancedText::<bevy_instanced_text_editor::RopeBuffer>::new(
-            bevy_instanced_text_editor::RopeBuffer::new(SAMPLE),
-        ),
-        bevy_tree_sitter::TreeSitterGrammar::new(
-            bevy_tree_sitter::grammars::rust::language().into(),
-            bevy_tree_sitter::grammars::rust::HIGHLIGHTS_QUERY,
-        ),
-    ));
 }

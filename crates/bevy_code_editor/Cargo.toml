@@ -30,6 +30,7 @@ bevy = { workspace = true, features = [
     "bevy_ui",
     "bevy_ui_widgets",
     "bevy_curve",
+    "bevy_scene",
 ] }
 
 ropey = { workspace = true }
@@ -37,7 +38,7 @@ fuzzy-matcher = { version = "0.3", optional = true }
 serde = { workspace = true }
 
 [dev-dependencies]
-bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11", "bevy_scene"] }
+bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11"] }
 bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0", features = ["lang-rust"] }
 bytemuck = "1"
 

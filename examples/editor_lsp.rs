@@ -74,10 +74,7 @@ fn setup_editor(
 
     commands
         .entity(editor_entity)
-        .insert(TreeSitterGrammar::new(
-            bevy_tree_sitter::grammars::rust::language().into(),
-            bevy_tree_sitter::grammars::rust::HIGHLIGHTS_QUERY,
-        ));
+        .insert(bevy_tree_sitter::GrammarName::from("rust"));
 
     let file_uri_str = format!("file://{}", example_file_path.to_string_lossy());
     #[cfg(target_os = "windows")]

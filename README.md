@@ -72,6 +72,22 @@ spawn_code_editor(
 
 The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `ChangeBars`, `GutterSeparator` in `bevy_code_editor::gutter`), each a UI node linked to its editor by `EditorPartOf(editor)`. `spawn_code_editor` places the standard set left of the text; spawn them yourself to reorder, drop or move them. A bare `CodeEditor` has no gutter.
 
+Every widget is also a scene entry. `bevy_code_editor::gutter::code_editor(editor)` is the same assembly as a `bsn!` scene (`bevscode::code_editor(editor)` is it themed), with `TextSource` and `GrammarName` giving the editor its text and grammar:
+
+```rust
+commands.spawn_scene(bsn! {
+    Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column }
+    Children [
+        @bevscode::code_editor(bsn! { TextSource("fn main() {}\n") GrammarName("rust") })
+        Node { flex_grow: 1.0 }
+        --
+        TerminalView
+        TerminalConfig { shell: {Some("bash".into())} }
+        Node { height: px(200) }
+    ]
+});
+```
+
 The editor asks for an I-beam with a required `EntityCursor` (a hand over a Ctrl/Cmd-held link). Bevy shows it when the app adds `bevy::picking::cursor::CursorIconPlugin`, which `DefaultPlugins` leaves out; Feathers adds it.
 
 ## Composition

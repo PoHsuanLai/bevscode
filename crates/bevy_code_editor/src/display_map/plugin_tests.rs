@@ -33,7 +33,7 @@ use bevy_instanced_text::{
     TextOverlays, TextUnderlays, TextWrap,
 };
 use bevy_instanced_text_editor::{OnEdit, RopeBuffer};
-use bevy_tree_sitter::{SyntaxTree, TreeSitterGrammar, TreeSitterPlugin};
+use bevy_tree_sitter::{SyntaxTree, TreeSitterPlugin};
 use std::time::{Duration, Instant};
 
 /// Build a headless test app with the minimum plugins for syntax / layout.
@@ -126,10 +126,7 @@ fn spawn_test_editor(app: &mut App, text: &str) -> Entity {
         BracketMatchState::default(),
         BracketConfig::default(),
     );
-    let language = TreeSitterGrammar::new(
-        bevy_tree_sitter::grammars::rust::language().into(),
-        bevy_tree_sitter::grammars::rust::HIGHLIGHTS_QUERY,
-    );
+    let language = bevy_tree_sitter::grammars::by_name("rust").unwrap();
     let entity = app
         .world_mut()
         .spawn((CodeEditor, Name::new("TestEditor")))

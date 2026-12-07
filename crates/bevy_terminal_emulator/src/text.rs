@@ -17,8 +17,8 @@ use crate::backend;
 /// host's `CursorIconPlugin`; Tab order and the accessibility node come from
 /// `SelectableText`. With the `pty` feature a native PTY session opens once
 /// the view has a non-zero size; configure it with [`TerminalConfig`].
-#[derive(Component, Default, Reflect)]
-#[reflect(Component, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
 #[require(
     bevy_instanced_text::InstancedText<String>,
     bevy_instanced_text::ContentMetrics,

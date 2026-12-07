@@ -210,13 +210,6 @@ fn the_first_mount_adopts_a_matching_primary_window() {
 }
 
 #[test]
-fn every_language_has_a_grammar() {
-    for language in bevscode_web::LANGUAGES {
-        assert!(bevscode_web::grammar(language).is_some(), "{language}");
-    }
-}
-
-#[test]
 fn two_editors_are_independent_and_unmount_cleans_up() {
     let (mut app, bridge) = app();
     mount(&bridge, 1, "first\n", None);

@@ -8,7 +8,7 @@ use bevy_instanced_text::{
 };
 use bevy_instanced_text_editor::{
     AutoClose, AutoEdits, CodeEdit, CodeEditQueue, InstancedTextEditPlugin, OnEdit, RopeBuffer,
-    TextEditor,
+    TextEditor, TextSource,
 };
 
 #[derive(Resource, Default)]
@@ -462,4 +462,40 @@ fn complete_applies_additional_edits_and_undoes_as_one_step() {
     code(&mut app, e, CodeEdit::Undo);
     app.update();
     assert_eq!(text(&app, e), "\nfo");
+}
+
+/// A `TextSource` loads its text whichever is inserted first, it or the
+/// editor, and a new one replaces the text again; edits don't touch it.
+#[test]
+fn a_text_source_loads_and_reloads_the_text() {
+    let mut app = app();
+    let before = app.world_mut().spawn(TextSource::from("first\n")).id();
+    app.world_mut().entity_mut(before).insert(TextEditor);
+    let after = app
+        .world_mut()
+        .spawn((TextEditor, TextSource::from("second\n")))
+        .id();
+    app.update();
+    let text = |app: &App, e: Entity| {
+        app.world()
+            .get::<InstancedText<RopeBuffer>>(e)
+            .unwrap()
+            .rope()
+            .to_string()
+    };
+    assert_eq!(text(&app, before), "first\n");
+    assert_eq!(text(&app, after), "second\n");
+
+    code(&mut app, after, CodeEdit::DeleteLine);
+    app.update();
+    assert_eq!(text(&app, after), "");
+    assert_eq!(
+        app.world().get::<TextSource>(after),
+        Some(&TextSource::from("second\n"))
+    );
+    app.world_mut()
+        .entity_mut(after)
+        .insert(TextSource::from("third\n"));
+    app.update();
+    assert_eq!(text(&app, after), "third\n");
 }

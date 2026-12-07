@@ -125,8 +125,7 @@ fn setup_editor(
         queue.push(CodeEdit::SetText(content));
     }
 
-    commands.entity(entity).insert(TreeSitterGrammar::new(
-        bevy_tree_sitter::grammars::c::language().into(),
-        bevy_tree_sitter::grammars::c::HIGHLIGHTS_QUERY,
-    ));
+    commands
+        .entity(entity)
+        .insert(bevy_tree_sitter::GrammarName::from("c"));
 }

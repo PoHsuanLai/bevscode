@@ -117,8 +117,8 @@ impl Default for IndentConfig {
 /// and this crate applies the queued commands to every selection, keeps undo
 /// history and triggers [`OnEdit`]. Escape is left to the app
 /// ([`KeepFocusOnEscape`](bevy_instanced_text::KeepFocusOnEscape)).
-#[derive(Component, Default, Reflect)]
-#[reflect(Component, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
 #[require(
     bevy_instanced_text::InstancedText<crate::text::RopeBuffer>,
     bevy_instanced_text::TextEditable,

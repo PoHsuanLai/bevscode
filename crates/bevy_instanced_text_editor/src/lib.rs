@@ -42,7 +42,7 @@ pub mod text_state;
 pub mod words;
 
 pub use apply::EditorSystems;
-pub use commands::{CodeEdit, CodeEditQueue, PendingPaste};
+pub use commands::{CodeEdit, CodeEditQueue, PendingPaste, TextSource};
 pub use editing::EditOutcome;
 pub use history::{EditHistory, EditKind, EditOperation, EditTransaction};
 pub use keyboard::{key_to_code_edit, on_editor_keyboard, TabMovesFocus};
@@ -64,7 +64,7 @@ pub mod prelude {
     pub use crate::{
         AutoEdits, ByteEdit, CodeEdit, CodeEditQueue, EditHistoryState, EditKind, EditOperation,
         EditOutcome, EditPoint, EditTransaction, EditorSystems, IndentConfig,
-        InstancedTextEditPlugin, OnEdit, RopeBuffer, TextEditor,
+        InstancedTextEditPlugin, OnEdit, RopeBuffer, TextEditor, TextSource,
     };
     pub use bevy_instanced_text::prelude::*;
 }

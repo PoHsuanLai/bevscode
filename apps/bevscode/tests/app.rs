@@ -182,9 +182,10 @@ fn opening_a_file_loads_it_with_its_grammar() {
         world.get::<CodeEditQueue>(editor).unwrap().pending(),
         &[CodeEdit::SetText("[package]\n".into())]
     );
-    assert!(world
-        .get::<bevy_tree_sitter::TreeSitterGrammar>(editor)
-        .is_some());
+    assert_eq!(
+        world.get::<bevy_tree_sitter::GrammarName>(editor),
+        Some(&bevy_tree_sitter::GrammarName::from("toml"))
+    );
 }
 
 #[test]

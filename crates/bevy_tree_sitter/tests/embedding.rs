@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use bevy_app::{App, TaskPoolPlugin};
 use bevy_ecs::prelude::*;
 use bevy_tree_sitter::{
-    byte_to_point, ts, ParseInput, Parsing, SyntaxTree, SyntaxTreeUpdated, TreeSitterGrammar,
-    TreeSitterPlugin,
+    byte_to_point, grammars, ts, GrammarName, ParseInput, Parsing, SyntaxTree, SyntaxTreeUpdated,
+    TreeSitterGrammar, TreeSitterPlugin,
 };
 use ropey::Rope;
 
@@ -45,10 +45,7 @@ fn last_rows(app: &App, entity: Entity) -> Option<std::ops::Range<u32>> {
 }
 
 fn rust() -> TreeSitterGrammar {
-    TreeSitterGrammar::new(
-        arborium::lang_rust::language().into(),
-        arborium::lang_rust::HIGHLIGHTS_QUERY,
-    )
+    grammars::by_name("rust").expect("the lang-rust feature")
 }
 
 fn spawn_target(app: &mut App, text: &str) -> Entity {
@@ -332,4 +329,46 @@ fn a_replaced_syntax_tree_parses_the_current_input() {
         app.world().get::<SyntaxTree>(a).unwrap().tree().is_some()
     });
     assert_eq!(parsed_text(&app, a).as_deref(), Some("fn a() {}\n"));
+}
+
+#[test]
+fn bundled_grammars_by_name() {
+    assert!(grammars::NAMES.contains(&"rust"));
+    for name in grammars::NAMES {
+        assert!(grammars::by_name(name).is_some(), "{name}");
+    }
+    assert!(grammars::by_name("cobol").is_none());
+}
+
+/// `GrammarName` sets the grammar on insert, replaces it on a new insert,
+/// and takes it away when the name is unknown or removed; the entity then
+/// parses with it like with a `TreeSitterGrammar` inserted directly.
+#[test]
+fn a_grammar_name_sets_the_grammar() {
+    let mut app = host_app();
+    let entity = app
+        .world_mut()
+        .spawn((
+            GrammarName::from("rust"),
+            ParseInput(Rope::from_str("fn main() {}\n")),
+        ))
+        .id();
+    app.update();
+    assert!(app.world().get::<TreeSitterGrammar>(entity).is_some());
+    update_until(&mut app, |app| parsed_text(app, entity).is_some());
+
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(GrammarName::from("cobol"));
+    app.update();
+    assert!(app.world().get::<TreeSitterGrammar>(entity).is_none());
+
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(GrammarName::from("rust"));
+    app.update();
+    assert!(app.world().get::<TreeSitterGrammar>(entity).is_some());
+    app.world_mut().entity_mut(entity).remove::<GrammarName>();
+    app.update();
+    assert!(app.world().get::<TreeSitterGrammar>(entity).is_none());
 }

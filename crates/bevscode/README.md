@@ -17,7 +17,7 @@ App::new()
     .insert_resource(UiTheme(bevscode::dark_theme()))
     .add_systems(Startup, |mut commands: Commands| {
         commands.spawn(Camera2d);
-        commands.spawn_scene(bevscode::code_editor());
+        commands.spawn_scene(bevscode::code_editor(()));
         commands.spawn_scene(bevscode::markdown("# Hello"));
     })
     .run();
@@ -41,7 +41,7 @@ App::new()
   the theme lacks falls back to the widget's own colour, not Feathers'
   fuchsia, so a theme written without bevscode's tokens still looks right.
   Containers' `ThemeContext` picks surface overrides.
-- **Scenes**: `code_editor()` is the editor with its standard gutter row.
+- **Scenes**: `code_editor(editor)` is the editor with its standard gutter row; `editor` adds to the editor (`TextSource`, `GrammarName`, settings).
   `markdown(source)` is a markdown view. Both are themed; the editor row's
   background (behind the gutter) follows `bevscode.editor.bg` through
   `ThemedBackground`, which any node can use. `ThemedText` and

@@ -15,7 +15,8 @@ pub struct SyntaxParseSystems;
 
 /// Parses every entity with a [`TreeSitterGrammar`](crate::TreeSitterGrammar),
 /// a [`ParseInput`](crate::ParseInput) (which brings a
-/// [`SyntaxTree`](crate::SyntaxTree)) off the main thread. Adds no other
+/// [`SyntaxTree`](crate::SyntaxTree)) off the main thread, and sets the
+/// grammar of entities with a [`GrammarName`](crate::GrammarName). Adds no other
 /// plugin; it needs Bevy's `TaskPoolPlugin`.
 #[derive(Default)]
 pub struct TreeSitterPlugin;
@@ -23,6 +24,9 @@ pub struct TreeSitterPlugin;
 impl Plugin for TreeSitterPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Parsing>()
+            .register_type::<crate::GrammarName>()
+            .add_observer(crate::language::apply_grammar_name)
+            .add_observer(crate::language::remove_named_grammar)
             .register_type::<SyntaxTreeUpdated>()
             .add_observer(bump_input_version)
             .add_observer(abandon_parse_on_remove::<TreeSitterGrammar>)

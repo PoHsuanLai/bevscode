@@ -2401,6 +2401,7 @@ dependencies = [
  "bevy_log",
  "bevy_reflect",
  "bevy_tasks",
+ "bevy_tree_sitter",
  "ropey",
  "streaming-iterator",
 ]

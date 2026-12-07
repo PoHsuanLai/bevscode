@@ -196,10 +196,11 @@ pub mod prelude {
 
     pub use crate::types::events::FoldStateChanged;
     pub use crate::types::marker::CodeEditor;
-    pub use bevy_tree_sitter::TreeSitterGrammar;
+    pub use bevy_tree_sitter::{GrammarName, TreeSitterGrammar};
 
     pub use bevy_instanced_text_editor::{
         CodeEdit, CodeEditQueue, InstancedTextEditPlugin, OnEdit, RopeBuffer, TextEditor,
+        TextSource,
     };
 
     pub use bevy_instanced_text::TextViewRenderSystems;
