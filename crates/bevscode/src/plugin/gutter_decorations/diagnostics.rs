@@ -47,27 +47,49 @@ pub(crate) fn sync_diagnostic_glyphs(mut editors: DiagnosticGlyphEditors) {
         let mut per_line = BTreeMap::<usize, Severity>::new();
         if diagnostics_shown(&render, &misc) {
             let len = buffer.len_chars();
-            for d in diagnostics.iter() {
-                let line = buffer.char_to_line(d.range.start.min(len));
+            // Like the squiggles, nothing for a range past the text.
+            for d in diagnostics.iter().filter(|d| d.range.start <= len) {
+                let line = buffer.char_to_line(d.range.start);
                 let worst = per_line.entry(line).or_insert(d.severity);
                 *worst = (*worst).max(d.severity);
             }
         }
-        markers.0.retain(|m| !is_diagnostic_glyph(m.kind));
-        bars.0
-            .retain(|d| !matches!(d.kind, DecorationKind::DiagnosticBar));
-        for (line, severity) in per_line {
-            let color = colors.of(severity);
-            markers.0.push(GlyphMarker {
+        let new_markers: Vec<GlyphMarker> = per_line
+            .iter()
+            .map(|(&line, &severity)| GlyphMarker {
                 line,
                 kind: glyph_for(severity),
-                color,
-            });
-            bars.0.push(LineDecoration {
+                color: colors.of(severity),
+            })
+            .collect();
+        let new_bars: Vec<LineDecoration> = per_line
+            .iter()
+            .map(|(&line, &severity)| LineDecoration {
                 line,
                 kind: DecorationKind::DiagnosticBar,
-                color,
-            });
+                color: colors.of(severity),
+            })
+            .collect();
+        // Touch the gutter's lists only when the diagnostic entries differ,
+        // so typing with unchanged diagnostics rebuilds nothing.
+        let old_markers: Vec<&GlyphMarker> = markers
+            .0
+            .iter()
+            .filter(|m| is_diagnostic_glyph(m.kind))
+            .collect();
+        if !old_markers.iter().copied().eq(new_markers.iter()) {
+            markers.0.retain(|m| !is_diagnostic_glyph(m.kind));
+            markers.0.extend(new_markers);
+        }
+        let old_bars: Vec<&LineDecoration> = bars
+            .0
+            .iter()
+            .filter(|d| matches!(d.kind, DecorationKind::DiagnosticBar))
+            .collect();
+        if !old_bars.iter().copied().eq(new_bars.iter()) {
+            bars.0
+                .retain(|d| !matches!(d.kind, DecorationKind::DiagnosticBar));
+            bars.0.extend(new_bars);
         }
     }
 }
@@ -182,6 +204,41 @@ mod tests {
         set(&mut app, editor, vec![]);
         assert_eq!(glyphs(&app, editor), [(0, GlyphKind::Breakpoint)]);
         assert!(bar_lines(&app, editor).is_empty());
+    }
+
+    #[test]
+    fn typing_with_unchanged_diagnostics_leaves_the_gutter_untouched() {
+        let (mut app, editor) = app_with_editor();
+        set(&mut app, editor, vec![on_line(1, Severity::Error)]);
+        let tick = app.world().read_change_tick();
+        app.world_mut()
+            .get_mut::<InstancedText<RopeBuffer>>(editor)
+            .unwrap()
+            .set_changed();
+        app.update();
+        let markers = app
+            .world()
+            .entity(editor)
+            .get_ref::<GlyphMarkers>()
+            .unwrap();
+        assert!(!markers
+            .last_changed()
+            .is_newer_than(tick, app.world().read_change_tick()));
+    }
+
+    #[test]
+    fn a_range_past_the_text_draws_no_icon() {
+        let (mut app, editor) = app_with_editor();
+        let past = TEXT.chars().count() + 5;
+        set(
+            &mut app,
+            editor,
+            vec![Diagnostic {
+                range: past..past,
+                ..default()
+            }],
+        );
+        assert!(glyphs(&app, editor).is_empty());
     }
 
     #[test]

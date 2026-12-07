@@ -129,7 +129,10 @@ pub fn on_lsp_server_crashed(
     trigger: On<LspServerCrashed>,
     mut commands: Commands,
     attached_query: Query<&LspAttachedDocuments>,
-    mut diagnostics_q: Query<(&mut crate::diagnostics::Diagnostics, &mut LspDiagnostics)>,
+    mut diagnostics_q: Query<(
+        &mut crate::diagnostics::Diagnostics,
+        Option<&mut LspDiagnostics>,
+    )>,
     mut query: Query<CrashedServerRow, With<CodeEditor>>,
 ) {
     let ev = trigger.event();
@@ -142,9 +145,11 @@ pub fn on_lsp_server_crashed(
     targets.push(ev.entity);
 
     for &target in &targets {
-        if let Ok((mut diagnostics, mut lsp)) = diagnostics_q.get_mut(target) {
+        if let Ok((mut diagnostics, lsp)) = diagnostics_q.get_mut(target) {
             diagnostics.clear();
-            lsp.0.clear();
+            if let Some(mut lsp) = lsp {
+                lsp.0.clear();
+            }
         }
     }
 

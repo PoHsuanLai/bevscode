@@ -17,7 +17,7 @@ use super::common::{diff_place, RowGeometry};
 use super::icons::IconAtlas;
 
 /// One marker in the glyph-margin column.
-#[derive(Clone, Debug, Reflect)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 #[reflect(Debug)]
 pub struct GlyphMarker {
     /// Buffer line (0-indexed).

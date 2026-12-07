@@ -2,6 +2,12 @@
 //! provider-agnostic [`Diagnostics`], converted to char ranges and the
 //! editor's own [`Severity`]; the server's originals are kept in
 //! [`LspDiagnostics`] for code-action requests.
+//!
+//! An editor attached to a server has its `Diagnostics` owned by this
+//! adapter: each batch replaces them and an edit clears them. A host that
+//! also lints such an editor merges its own results into the batch it
+//! receives (read `Changed<Diagnostics>` and append), or shows them some
+//! other way.
 
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
@@ -61,13 +67,19 @@ pub fn handle_lsp_diagnostics(
             }
         }
         let rope = buffer.rope();
-        diagnostics.0 = ev
+        let converted: Vec<Diagnostic> = ev
             .diagnostics
             .iter()
             .map(|d| to_diagnostic(rope, caps, d))
             .collect();
+        // Servers republish unchanged sets; don't redraw for those.
+        if diagnostics.0 != converted {
+            diagnostics.0 = converted;
+        }
         if let Some(mut lsp) = lsp {
-            lsp.0 = ev.diagnostics.clone();
+            if lsp.0 != ev.diagnostics {
+                lsp.0 = ev.diagnostics.clone();
+            }
         }
     }
 }
@@ -116,8 +128,14 @@ fn position_to_char(
             rope.byte_to_char(byte.min(rope.len_bytes()))
         }
         None => {
-            let line_chars = rope.line(line).len_chars();
-            rope.line_to_char(line) + (position.character as usize).min(line_chars)
+            // Not past the line's end into its terminator (or the next line).
+            let text = rope.line(line);
+            let content_chars = text
+                .to_string()
+                .trim_end_matches(['\n', '\r'])
+                .chars()
+                .count();
+            rope.line_to_char(line) + (position.character as usize).min(content_chars)
         }
     }
 }
@@ -128,7 +146,7 @@ type EditedDocumentsQuery<'w, 's> = Query<
     (
         Ref<'static, InstancedText<RopeBuffer>>,
         &'static mut Diagnostics,
-        &'static mut LspDiagnostics,
+        Option<&'static mut LspDiagnostics>,
     ),
     (With<CodeEditor>, With<LspDocument>),
 >;
@@ -136,14 +154,14 @@ type EditedDocumentsQuery<'w, 's> = Query<
 /// An edit makes a server's diagnostics stale: clear them until it
 /// publishes again.
 pub fn clear_stale_diagnostics_on_edit(mut editors: EditedDocumentsQuery) {
-    for (buffer, mut diagnostics, mut lsp) in &mut editors {
+    for (buffer, mut diagnostics, lsp) in &mut editors {
         if !buffer.is_changed() {
             continue;
         }
         if !diagnostics.is_empty() {
             diagnostics.clear();
         }
-        if !lsp.0.is_empty() {
+        if let Some(mut lsp) = lsp.filter(|lsp| !lsp.0.is_empty()) {
             lsp.0.clear();
         }
     }
@@ -209,6 +227,34 @@ mod tests {
         );
         let lsp = app.world().get::<LspDiagnostics>(editor).unwrap();
         assert_eq!(lsp.0[0].range, range, "the original kept for code actions");
+    }
+
+    #[test]
+    fn an_edit_clears_them_even_without_lsp_diagnostics() {
+        let mut app = App::new();
+        app.add_systems(Update, clear_stale_diagnostics_on_edit);
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("ab\n")),
+                LspDocument::new(Url::parse("file:///a.rs").unwrap(), "rust"),
+                Diagnostics(vec![Diagnostic::default()]),
+            ))
+            .id();
+        app.update();
+        assert!(app.world().get::<Diagnostics>(editor).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_column_past_the_line_end_stays_on_its_line() {
+        let rope = ropey::Rope::from_str("ab\r\ncd\n");
+        let d = lsp_diag(
+            Range::new(Position::new(0, 9), Position::new(0, 9)),
+            DiagnosticSeverity::HINT,
+            NumberOrString::Number(1),
+        );
+        assert_eq!(to_diagnostic(&rope, None, &d).range, 2..2);
     }
 
     #[test]
