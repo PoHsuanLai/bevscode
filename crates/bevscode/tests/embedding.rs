@@ -57,9 +57,11 @@ fn the_dark_theme_styles_a_marked_editor() {
     let world = app.world();
     assert_eq!(world.get::<BackgroundColor>(editor).unwrap().0, pane_body());
     assert_eq!(world.get::<TextColor>(editor).unwrap().0, text_default());
+    // The accent at 35% as it looks over the pane, not as a raw alpha
+    // (which Bevy's linear blending would show much stronger).
     assert_eq!(
         world.get::<TextSelectionColor>(editor).unwrap().0,
-        palette::ACCENT.with_alpha(0.35)
+        bevy_code_editor::settings::tint(pane_body(), palette::ACCENT, 0.35)
     );
     // Decorations stay derived: the extension sets none of them.
     assert_eq!(
@@ -240,6 +242,29 @@ fn the_code_editor_scene_links_its_parts() {
     // The row behind the gutter has the editor's colour.
     assert_eq!(world.get::<BackgroundColor>(row).unwrap().0, pane_body());
     assert_eq!(world.get::<BackgroundColor>(editor).unwrap().0, pane_body());
+    assert_eq!(
+        world.get::<bevy::text::LineHeight>(editor),
+        Some(&bevscode::LINE_HEIGHT)
+    );
+}
+
+/// The editor's own scene can set another line height.
+#[test]
+fn the_editor_scene_overrides_the_line_height() {
+    use bevy::text::LineHeight;
+    const TIGHT: LineHeight = LineHeight::RelativeToFont(1.2);
+    let mut app = app(bevscode::dark_theme());
+    app.world_mut()
+        .spawn_scene(bevscode::code_editor(bevy::scene::bsn! { TIGHT }))
+        .unwrap();
+    app.update();
+    let world = app.world_mut();
+    let heights: Vec<LineHeight> = world
+        .query_filtered::<&LineHeight, With<CodeEditor>>()
+        .iter(world)
+        .copied()
+        .collect();
+    assert_eq!(heights, [TIGHT]);
 }
 
 #[test]

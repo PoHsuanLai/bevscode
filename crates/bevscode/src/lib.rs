@@ -46,7 +46,7 @@ mod terminal;
 mod theme;
 pub mod tokens;
 
-pub use scenes::{code_editor, markdown};
+pub use scenes::{code_editor, markdown, LINE_HEIGHT};
 pub use sync::{ThemedBackground, ThemedBorder, ThemedEditor, ThemedMarkdown, ThemedText};
 pub use terminal::{terminal_colors, TerminalColors};
 pub use theme::{dark_theme, extend_dark_theme, theme_color};

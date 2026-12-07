@@ -2,18 +2,24 @@
 
 use bevy::prelude::*;
 use bevy::scene::{bsn, Scene};
+use bevy::text::LineHeight;
 use bevy_code_editor::settings::DEFAULT_BACKGROUND;
 use bevy_markdown::MarkdownSource;
 
 use crate::sync::{ThemedBackground, ThemedEditor, ThemedMarkdown};
 use crate::tokens;
 
+/// The styled editor's line spacing: 1.4× the font, near VS Code's (19 px
+/// rows for a 14 px font) where Bevy's default is 1.2×.
+pub const LINE_HEIGHT: LineHeight = LineHeight::RelativeToFont(1.4);
+
 /// A themed code editor with the standard gutter:
 /// [`bevy_code_editor::gutter::code_editor`]'s row of `GlyphMargin`,
 /// `LineNumbers`, `FoldGutter`, `ChangeBars` and `GutterSeparator`, then
-/// the `CodeEditor` (named `CodeEditor`), coloured from the theme. `editor`
-/// adds to the editor: its text, grammar, settings (`()` for none). Size
-/// the row by patching its `Node` after including the scene.
+/// the `CodeEditor` (named `CodeEditor`), coloured from the theme, with
+/// rows [`LINE_HEIGHT`] apart. `editor` adds to the editor: its text,
+/// grammar, settings, its own `LineHeight` (`()` for none). Size the row by
+/// patching its `Node` after including the scene.
 ///
 /// ```rust,no_run
 /// # use bevy::prelude::*;
@@ -28,7 +34,7 @@ use crate::tokens;
 /// ```
 pub fn code_editor(editor: impl Scene) -> impl Scene {
     bsn! {
-        @bevy_code_editor::gutter::code_editor(bsn! { ThemedEditor @editor })
+        @bevy_code_editor::gutter::code_editor(bsn! { ThemedEditor LINE_HEIGHT @editor })
         // Behind the gutter parts, which have no background of their own.
         ThemedBackground {
             token: tokens::EDITOR_BG,

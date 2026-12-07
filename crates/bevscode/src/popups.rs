@@ -195,6 +195,14 @@ fn spawn_card<M: PopupView>(
             token: MENU_BORDER,
             fallback: palette::WARM_GRAY_1,
         },
+        // Lifted off the editor like Feathers' menus.
+        BoxShadow::new(
+            Srgba::BLACK.with_alpha(0.9).into(),
+            px(0),
+            px(0),
+            px(1),
+            px(4),
+        ),
         Popover {
             positions: M::placements(),
             window_margin: 8.0,
@@ -337,8 +345,8 @@ fn spawn_list(
                 flex_direction: FlexDirection::Row,
                 column_gap: px(12),
                 justify_content: JustifyContent::SpaceBetween,
-                padding: UiRect::axes(px(6), px(2)),
-                border_radius: BorderRadius::all(px(2)),
+                padding: UiRect::axes(px(8), px(3)),
+                border_radius: BorderRadius::all(px(3)),
                 ..default()
             },
         ));
@@ -615,8 +623,8 @@ impl PopupView for LspRenamePopup {
         card.spawn((
             Node {
                 min_width: px(160),
-                padding: UiRect::axes(px(6), px(2)),
-                border_radius: BorderRadius::all(px(2)),
+                padding: UiRect::axes(px(8), px(3)),
+                border_radius: BorderRadius::all(px(3)),
                 ..default()
             },
             ThemedBackground {

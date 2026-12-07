@@ -65,7 +65,14 @@ fn layout_panes(
     let editor = bevy_code_editor::gutter::spawn_code_editor(
         &mut commands,
         (pane(), ChildOf(split)),
-        (CodeEditor, font.clone(), faces.clone(), Name::new("Editor")),
+        // Themed like the terminal, so the two panes match.
+        (
+            CodeEditor,
+            bevscode::ThemedEditor,
+            font.clone(),
+            faces.clone(),
+            Name::new("Editor"),
+        ),
     )
     .editor;
     input_focus.set(editor, bevy::input_focus::FocusCause::Navigated);
@@ -83,7 +90,6 @@ fn layout_panes(
             padding: UiRect::left(px(12)),
             ..pane()
         },
-        BackgroundColor(bevy_code_editor::settings::DEFAULT_BACKGROUND),
         ChildOf(split),
         Name::new("Terminal"),
     ));

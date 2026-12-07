@@ -1374,6 +1374,31 @@ fallback colours).
 - The layering test lists the styled crates (`bevscode`,
   `bevscode_terminal`) that may depend on Feathers.
 
+### Style pass
+
+Compared with VS Code, Zed and CodeMirror 6 in headless screenshots.
+
+- Derived tints look as strong as they're meant to. Bevy blends in linear
+  light, so the caret line's 5% band showed as a 25% grey (`#404040` on
+  `#09090b`); `bevy_code_editor::settings::tint(background, foreground, t)`
+  solves the colour and alpha so the drawn result is the perceptual mix,
+  and the band now shows as `#121214`. The line highlight, fold background,
+  bracket match and whitespace use it. Its alpha is at least
+  `MIN_TINT_ALPHA` (0.25), because `bevy_instanced_text` discards quads
+  under 1%; a fainter tint takes a colour nearer the background instead.
+- No line between the gutter and the text unless one is set: an unset
+  separator is the editor's background (it was a 12% mix of the text).
+- Rows are 1.4× the font apart in `bevscode::code_editor`
+  (`bevscode::LINE_HEIGHT`, near VS Code's 19 px for 14 px text); Bevy's
+  default, which the unstyled editor keeps, is 1.2×. The editor's own scene
+  can set another `LineHeight`.
+- bevscode's dark theme: the selection is the accent at 35% as it looks
+  over the pane (the same correction), in the editor and the terminal.
+- Popup cards have Feathers' menu shadow, and their rows more room
+  (8×3 px padding, 3 px corners).
+- `terminal_editor` themes its editor as well as its terminal, so the two
+  panes match.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1629,3 +1654,15 @@ fallback colours).
 - `examples_common::terminal::theme_terminals` is gone: add
   `bevscode_terminal::BevscodeTerminalPlugin` and mark terminals
   `ThemedTerminal` (or spawn `bevscode_terminal::terminal(config)`).
+- Unset decoration colours that were translucent (line highlight, fold
+  background, bracket match, whitespace) are now drawn at their perceptual
+  strength, which is much fainter on dark backgrounds. Set them on
+  `EditorDecorationColors` (or the `bevscode.editor.*` tokens) to keep the
+  old look.
+- An unset separator no longer draws a line; set
+  `EditorDecorationColors::separator` (or `bevscode.editor.separator`) to
+  keep one.
+- bevscode's dark theme sets the selections to `tint(surface, ACCENT,
+  0.35)`; a host that assigns those tokens itself keeps its own.
+- `bevscode::code_editor` sets `LineHeight` to `bevscode::LINE_HEIGHT`; put
+  a `LineHeight` in the editor's scene for another.

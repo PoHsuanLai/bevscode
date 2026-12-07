@@ -42,6 +42,9 @@ pub fn theme_color(theme: &UiTheme, token: &ThemeToken, context: SurfaceLevel) -
 /// - The terminal's ANSI colours are xterm's.
 /// - Syntax and diagnostic colours are the editor's dark presets, under
 ///   semantic tokens of the same name as the design token.
+/// - Selections are the accent at 35%, as it looks over the pane surface
+///   (Bevy blends in linear light, so the alpha is solved for that look;
+///   see `bevy_code_editor::settings::tint`).
 /// - Decoration and markdown accent tokens are left out on purpose: the
 ///   widgets derive them from the text and background colours.
 pub fn extend_dark_theme(props: &mut ThemeProps) {
@@ -61,8 +64,12 @@ pub fn extend_dark_theme(props: &mut ThemeProps) {
         props.semantic_base.entry(semantic.clone()).or_insert(color);
         props.token_assignments.entry(token).or_insert(semantic);
     };
-    own(props, EDITOR_SELECTION, palette::ACCENT.with_alpha(0.35));
-    own(props, TERMINAL_SELECTION, palette::ACCENT.with_alpha(0.35));
+    let selection = match props.semantic_base.get(&semantic::SURFACE_PANE_BODY) {
+        Some(&surface) => bevy_code_editor::settings::tint(surface, palette::ACCENT, 0.35),
+        None => palette::ACCENT.with_alpha(0.35),
+    };
+    own(props, EDITOR_SELECTION, selection);
+    own(props, TERMINAL_SELECTION, selection);
     for (token, color) in TERMINAL_ANSI.iter().zip(crate::terminal::XTERM_ANSI) {
         own(props, token.clone(), color);
     }
