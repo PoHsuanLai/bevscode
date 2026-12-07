@@ -311,6 +311,7 @@ fn mount(
         (
             CodeEditor,
             bevscode::ThemedEditor,
+            bevscode::LINE_HEIGHT,
             InstancedText::<RopeBuffer>::new(RopeBuffer::new(text.as_str())),
         ),
     );

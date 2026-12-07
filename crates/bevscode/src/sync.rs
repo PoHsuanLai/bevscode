@@ -26,7 +26,9 @@ use crate::tokens::*;
 
 /// Styles a `CodeEditor` from the theme's `bevscode.editor.*`,
 /// `bevscode.diagnostic.*` and `bevscode.syntax.*` tokens. The theme owns
-/// these colours: they are rewritten on every theme change.
+/// these colours: they are rewritten on every theme change. Line spacing
+/// isn't a colour: [`code_editor`](crate::code_editor) sets
+/// [`LINE_HEIGHT`](crate::LINE_HEIGHT); a bundle adds it itself.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ThemedEditor;

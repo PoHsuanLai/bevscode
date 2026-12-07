@@ -684,7 +684,8 @@ fn spawn_code_editor_keeps_the_editor_background() {
 }
 
 /// The gutter reads as part of the editor: its parts take the editor's
-/// background, not whatever is behind the row.
+/// background, not whatever is behind the row, and so does the separator
+/// unless it's given a colour (no line, as in VS Code, Zed and CodeMirror).
 #[test]
 fn gutter_parts_take_the_editor_background() {
     let red = Color::srgb(1.0, 0.0, 0.0);
@@ -703,12 +704,28 @@ fn gutter_parts_take_the_editor_background() {
         .get::<crate::gutter::EditorParts>(spawned.editor)
         .unwrap();
     for &part in parts.parts() {
+        assert_eq!(world.get::<BackgroundColor>(part).unwrap().0, red);
+    }
+
+    let blue = Color::srgb(0.0, 0.0, 1.0);
+    app.world_mut()
+        .entity_mut(spawned.editor)
+        .insert(crate::settings::EditorDecorationColors {
+            separator: Some(blue),
+            ..default()
+        });
+    app.world_mut()
+        .run_system_once(crate::gutter::sync_part_colors)
+        .unwrap();
+    let world = app.world();
+    for &part in world
+        .get::<crate::gutter::EditorParts>(spawned.editor)
+        .unwrap()
+        .parts()
+    {
+        let separator = world.get::<crate::gutter::GutterSeparator>(part).is_some();
         let color = world.get::<BackgroundColor>(part).unwrap().0;
-        if world.get::<crate::gutter::GutterSeparator>(part).is_some() {
-            assert_ne!(color, red);
-        } else {
-            assert_eq!(color, red);
-        }
+        assert_eq!(color, if separator { blue } else { red });
     }
 }
 

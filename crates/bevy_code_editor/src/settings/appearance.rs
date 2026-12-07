@@ -37,7 +37,9 @@ pub struct EditorDecorationColors {
     pub line_numbers: Option<Color>,
     /// The caret line's number.
     pub line_numbers_active: Option<Color>,
-    /// The line between gutter and text.
+    /// The line between gutter and text. Unset, it's the background: no
+    /// line, as in VS Code, Zed and CodeMirror, but the 1 px column still
+    /// covers whatever is behind the gutter's row.
     pub separator: Option<Color>,
     /// Indent guides, and rulers without their own colour.
     pub indent_guide: Option<Color>,
@@ -78,10 +80,53 @@ pub fn mix(background: Color, foreground: Color, t: f32) -> Color {
         .into()
 }
 
+/// A translucent colour that, drawn over `background`, is as light as
+/// [`mix`]`(background, foreground, t)`: `t` of the way to `foreground`.
+///
+/// Bevy blends in linear light, so a plain `t` alpha looks several times
+/// stronger on a dark background than it does in CSS or other editors (5%
+/// white over near-black shows as about 25% grey). The strength is solved on
+/// luminance instead; the hue stays `foreground`'s, so for a coloured
+/// `foreground` the result is as light as the Oklab mix but not exactly its
+/// colour.
+///
+/// A faint tint would then need an alpha under 1%, which text renderers
+/// round away or discard, so below [`MIN_TINT_ALPHA`] the colour moves
+/// toward `background` and the alpha stays at the minimum. Over
+/// `background` that draws the same; over anything else (a selection, a
+/// transparent editor) it pulls that a quarter of the way to `background`.
+pub fn tint(background: Color, foreground: Color, t: f32) -> Color {
+    let luminance = |c: LinearRgba| 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue;
+    let (under, over) = (LinearRgba::from(background), LinearRgba::from(foreground));
+    let (bg, fg) = (luminance(under), luminance(over));
+    let target = luminance(LinearRgba::from(mix(background, foreground, t)));
+    let strength = if (fg - bg).abs() < 1e-4 {
+        t
+    } else {
+        ((target - bg) / (fg - bg)).clamp(0.0, 1.0)
+    } * over.alpha;
+    if strength >= MIN_TINT_ALPHA {
+        return foreground.with_alpha(strength);
+    }
+    let k = strength / MIN_TINT_ALPHA;
+    let channel = |u: f32, o: f32| u + (o - u) * k;
+    LinearRgba::new(
+        channel(under.red, over.red),
+        channel(under.green, over.green),
+        channel(under.blue, over.blue),
+        MIN_TINT_ALPHA,
+    )
+    .into()
+}
+
+/// The least alpha [`tint`] gives: well above the 8-bit rounding and the 1%
+/// discard of `bevy_instanced_text`'s quads.
+pub const MIN_TINT_ALPHA: f32 = 0.25;
+
 impl EditorDecorationColors {
     /// Resolve every colour against the editor's text and background.
     pub fn resolve(&self, foreground: Color, background: Color) -> DecorationPalette {
-        let tint = |alpha: f32| foreground.with_alpha(foreground.alpha() * alpha);
+        let tint = |t: f32| tint(background, foreground, t);
         DecorationPalette {
             line_numbers: self
                 .line_numbers
@@ -89,9 +134,7 @@ impl EditorDecorationColors {
             line_numbers_active: self
                 .line_numbers_active
                 .unwrap_or_else(|| mix(background, foreground, 0.9)),
-            separator: self
-                .separator
-                .unwrap_or_else(|| mix(background, foreground, 0.12)),
+            separator: self.separator.unwrap_or(background),
             indent_guide: self
                 .indent_guide
                 .unwrap_or_else(|| mix(background, foreground, 0.15)),
@@ -161,5 +204,65 @@ mod tests {
             ..default()
         };
         assert_eq!(colors.resolve(Color::WHITE, Color::BLACK).separator, red);
+    }
+
+    /// No line between gutter and text unless one is set, and no hole
+    /// either: the column is the editor's background, opaque.
+    #[test]
+    fn the_separator_is_the_background_by_default() {
+        let palette =
+            EditorDecorationColors::default().resolve(DEFAULT_FOREGROUND, DEFAULT_BACKGROUND);
+        assert_eq!(palette.separator, DEFAULT_BACKGROUND);
+    }
+
+    /// What Bevy draws: `over` alpha-blended onto `under` in linear light.
+    fn drawn(under: Color, over: Color) -> Color {
+        let (u, o) = (LinearRgba::from(under), LinearRgba::from(over));
+        let a = o.alpha;
+        Color::LinearRgba(LinearRgba::rgb(
+            o.red * a + u.red * (1.0 - a),
+            o.green * a + u.green * (1.0 - a),
+            o.blue * a + u.blue * (1.0 - a),
+        ))
+    }
+
+    /// A tint drawn by Bevy looks like the perceptual mix it stands for:
+    /// the caret line's band over near-black was a 5% alpha that showed as
+    /// a 25% grey (`#404040` on `#09090b`).
+    #[test]
+    fn a_tint_draws_as_its_perceptual_mix() {
+        for (background, foreground) in [
+            (DEFAULT_BACKGROUND, DEFAULT_FOREGROUND),
+            (Color::srgb(0.16, 0.16, 0.18), Color::srgb(0.9, 0.9, 0.9)),
+            (Color::WHITE, Color::BLACK),
+        ] {
+            for t in [0.05, 0.08, 0.2, 0.5] {
+                let shown = drawn(background, tint(background, foreground, t)).to_srgba();
+                let meant = mix(background, foreground, t).to_srgba();
+                assert!(
+                    (shown.red - meant.red).abs() < 0.02,
+                    "{t} over {background:?}: {shown:?} vs {meant:?}"
+                );
+            }
+        }
+        // A coloured foreground keeps its hue; the lightness still matches.
+        let luminance = |c: Color| {
+            let c = LinearRgba::from(c);
+            0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue
+        };
+        let surface = Color::srgb(0.12, 0.12, 0.13);
+        let accent = Color::srgb(0.2, 0.45, 0.9);
+        for t in [0.05, 0.35] {
+            let shown = luminance(drawn(surface, tint(surface, accent, t)));
+            let meant = luminance(mix(surface, accent, t));
+            assert!((shown - meant).abs() < 1e-3, "{t}: {shown} vs {meant}");
+        }
+        let band = EditorDecorationColors::default()
+            .resolve(DEFAULT_FOREGROUND, DEFAULT_BACKGROUND)
+            .line_highlight;
+        let shown = drawn(DEFAULT_BACKGROUND, band).to_srgba();
+        assert!(shown.red < 0.12, "{shown:?}");
+        // Drawn at all: the text renderer discards alphas under 1%.
+        assert!(band.alpha() >= MIN_TINT_ALPHA, "{band:?}");
     }
 }
