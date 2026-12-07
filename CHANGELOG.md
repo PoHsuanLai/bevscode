@@ -1389,9 +1389,10 @@ Compared with VS Code, Zed and CodeMirror 6 in headless screenshots.
 - No line between the gutter and the text unless one is set: an unset
   separator is the editor's background (it was a 12% mix of the text).
 - Rows are 1.4× the font apart in `bevscode::code_editor`
-  (`bevscode::LINE_HEIGHT`, near VS Code's 19 px for 14 px text); Bevy's
+  (`bevscode::LINE_HEIGHT`, 19.6 px for 14 px text, near VS Code's 19 px); Bevy's
   default, which the unstyled editor keeps, is 1.2×. The editor's own scene
-  can set another `LineHeight`.
+  can set another `LineHeight`; bundles add `bevscode::LINE_HEIGHT` (the web
+  editor and `terminal_editor` do).
 - bevscode's dark theme: the selection is the accent at 35% as it looks
   over the pane (the same correction), in the editor and the terminal.
 - Popup cards have Feathers' menu shadow, and their rows more room

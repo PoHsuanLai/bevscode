@@ -80,16 +80,21 @@ pub fn mix(background: Color, foreground: Color, t: f32) -> Color {
         .into()
 }
 
-/// A translucent colour that, drawn over `background`, looks `t` of the way
-/// to `foreground`, as [`mix`] would make it.
+/// A translucent colour that, drawn over `background`, is as light as
+/// [`mix`]`(background, foreground, t)`: `t` of the way to `foreground`.
 ///
 /// Bevy blends in linear light, so a plain `t` alpha looks several times
 /// stronger on a dark background than it does in CSS or other editors (5%
 /// white over near-black shows as about 25% grey). The strength is solved on
-/// luminance instead. A faint tint would then need an alpha under 1%, which
-/// text renderers round away or discard, so below [`MIN_TINT_ALPHA`] the
-/// colour moves toward `background` and the alpha stays at the minimum: the
-/// same result over `background`, and whatever is under it still shows.
+/// luminance instead; the hue stays `foreground`'s, so for a coloured
+/// `foreground` the result is as light as the Oklab mix but not exactly its
+/// colour.
+///
+/// A faint tint would then need an alpha under 1%, which text renderers
+/// round away or discard, so below [`MIN_TINT_ALPHA`] the colour moves
+/// toward `background` and the alpha stays at the minimum. Over
+/// `background` that draws the same; over anything else (a selection, a
+/// transparent editor) it pulls that a quarter of the way to `background`.
 pub fn tint(background: Color, foreground: Color, t: f32) -> Color {
     let luminance = |c: LinearRgba| 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue;
     let (under, over) = (LinearRgba::from(background), LinearRgba::from(foreground));
@@ -239,6 +244,18 @@ mod tests {
                     "{t} over {background:?}: {shown:?} vs {meant:?}"
                 );
             }
+        }
+        // A coloured foreground keeps its hue; the lightness still matches.
+        let luminance = |c: Color| {
+            let c = LinearRgba::from(c);
+            0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue
+        };
+        let surface = Color::srgb(0.12, 0.12, 0.13);
+        let accent = Color::srgb(0.2, 0.45, 0.9);
+        for t in [0.05, 0.35] {
+            let shown = luminance(drawn(surface, tint(surface, accent, t)));
+            let meant = luminance(mix(surface, accent, t));
+            assert!((shown - meant).abs() < 1e-3, "{t}: {shown} vs {meant}");
         }
         let band = EditorDecorationColors::default()
             .resolve(DEFAULT_FOREGROUND, DEFAULT_BACKGROUND)

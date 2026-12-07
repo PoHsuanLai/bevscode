@@ -44,7 +44,10 @@ pub fn theme_color(theme: &UiTheme, token: &ThemeToken, context: SurfaceLevel) -
 ///   semantic tokens of the same name as the design token.
 /// - Selections are the accent at 35%, as it looks over the pane surface
 ///   (Bevy blends in linear light, so the alpha is solved for that look;
-///   see `bevy_code_editor::settings::tint`).
+///   see `bevy_code_editor::settings::tint`). It's worked out here, from
+///   `props`' `surface.pane.body`: a host that changes the surface
+///   afterwards, or has none yet (then it's a plain 35% alpha), sets
+///   `bevscode.editor.selection` and `bevscode.terminal.selection` too.
 /// - Decoration and markdown accent tokens are left out on purpose: the
 ///   widgets derive them from the text and background colours.
 pub fn extend_dark_theme(props: &mut ThemeProps) {

@@ -69,6 +69,7 @@ fn layout_panes(
         (
             CodeEditor,
             bevscode::ThemedEditor,
+            bevscode::LINE_HEIGHT,
             font.clone(),
             faces.clone(),
             Name::new("Editor"),

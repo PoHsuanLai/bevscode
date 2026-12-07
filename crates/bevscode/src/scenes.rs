@@ -9,8 +9,9 @@ use bevy_markdown::MarkdownSource;
 use crate::sync::{ThemedBackground, ThemedEditor, ThemedMarkdown};
 use crate::tokens;
 
-/// The styled editor's line spacing: 1.4× the font, near VS Code's (19 px
-/// rows for a 14 px font) where Bevy's default is 1.2×.
+/// The styled editor's line spacing, which [`code_editor`] sets: 1.4×
+/// the font (19.6 px rows for 14 px text, near VS Code's 19 px), where
+/// Bevy's default is 1.2×.
 pub const LINE_HEIGHT: LineHeight = LineHeight::RelativeToFont(1.4);
 
 /// A themed code editor with the standard gutter:
