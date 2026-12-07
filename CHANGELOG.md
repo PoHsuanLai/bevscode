@@ -1282,6 +1282,17 @@ instead of files included through `#[path]`:
 as `--screenshot [PATH]`. The examples no longer depend on `bevy_egui` and
 `armas`, which none of them used.
 
+### Scenario examples
+
+New examples, each about one way to host the widgets: `editor_min` and
+`terminal_min` (the plugins each needs, listed), `panel` (an editor over a
+terminal in a host's flex layout, F6 moving focus with Bevy's
+`TabNavigation`), `two_windows`, `render_to_texture`, `host_input` (the
+host's keys gated on `InputFocus`), `feathers_host` (bevscode's scene next
+to Feathers controls; the app adds the prerequisites Feathers doesn't) and
+`light_host` (a light theme without bevscode's tokens, showing the derived
+fallback colours).
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

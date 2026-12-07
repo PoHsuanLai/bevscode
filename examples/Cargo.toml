@@ -104,3 +104,34 @@ path = "terminal_editor.rs"
 name = "text_input"
 path = "text_input.rs"
 
+[[example]]
+name = "editor_min"
+path = "editor_min.rs"
+
+[[example]]
+name = "terminal_min"
+path = "terminal_min.rs"
+
+[[example]]
+name = "panel"
+path = "panel.rs"
+
+[[example]]
+name = "two_windows"
+path = "two_windows.rs"
+
+[[example]]
+name = "render_to_texture"
+path = "render_to_texture.rs"
+
+[[example]]
+name = "host_input"
+path = "host_input.rs"
+
+[[example]]
+name = "feathers_host"
+path = "feathers_host.rs"
+
+[[example]]
+name = "light_host"
+path = "light_host.rs"

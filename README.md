@@ -131,6 +131,24 @@ fn keymap(
 
 Save and open are your app's: read the buffer (`InstancedText<RopeBuffer>`) when your own shortcut fires. `examples/common/src/keymap.rs` is a fuller keymap, and `apps/bevscode` binds every command with leafwing-input-manager.
 
+## Examples
+
+`cargo run --example NAME` (add `--features lsp` for the language-server ones):
+
+| Example | Shows |
+|---|---|
+| `editor_min` / `terminal_min` | The smallest editor / terminal, with the plugins each needs listed |
+| `panel` | An editor over a terminal inside a host's flex layout; F6 moves focus between them |
+| `two_windows` | An editor per window; nothing assumes a primary window |
+| `render_to_texture` | An editor drawn into an image shown on a sprite |
+| `host_input` | The host's own keys next to an editor, gated on `InputFocus` |
+| `feathers_host` | bevscode's scene next to Feathers controls under one `UiTheme` |
+| `light_host` | A light theme without bevscode's tokens: the derived fallback colours |
+| `editor`, `editor_syntax`, `editor_multi`, `editor_perf`, `editor_lsp` | Editor features, several editors, a 150k-line file, a language server |
+| `terminal`, `terminal_editor` | Terminal events and command blocks; editor and terminal side by side |
+
+`examples/common` is what they share.
+
 ## The app
 
 `apps/bevscode` assembles the widgets into an editor over a terminal, and holds the policy the crates leave out: a leafwing-input-manager keymap with VS Code's keys, opening and saving files, applying language servers' edits to files on disk, starting a server per language, the shell and the theme.

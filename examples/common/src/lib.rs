@@ -3,6 +3,7 @@
 //! - [`ExamplePlugins`]: the editor and what it needs beyond
 //!   `DefaultPlugins`, bevscode's gutter visuals, and the examples' keymap;
 //!   with `lsp: true` also the language-server adapter and its keys.
+//!   `editor_min` spells the list out.
 //! - [`default_plugins`]: `DefaultPlugins` with the examples' window and
 //!   asset folder.
 //! - [`spawn_camera`], [`spawn_editor`]: the usual one-editor window.
