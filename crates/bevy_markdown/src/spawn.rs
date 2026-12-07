@@ -85,9 +85,11 @@ fn spawn_heading(
                 theme.face(InlineStyle::default(), true, scale),
             ),
             Node {
+                // In body ems (divided by the scale, since `Em` here is the
+                // heading's size), so every level has the same gaps.
                 margin: UiRect {
-                    top: Val::Em(0.6),
-                    bottom: Val::Em(0.25),
+                    top: Val::Em(0.85 / scale),
+                    bottom: Val::Em(0.3 / scale),
                     ..default()
                 },
                 ..default()
@@ -258,21 +260,42 @@ fn spawn_checkbox(
     mut margin: UiRect,
 ) {
     const SIDE: f32 = 0.75;
-    // Centre the box on the first line of text.
-    margin.top = match theme.line_height {
-        LineHeight::RelativeToFont(line) => Val::Em(((line - SIDE) / 2.0).max(0.0)),
-        LineHeight::Px(_) => Val::Em(0.25),
+    // Whole pixels when the size is known, so the border is crisp; ems
+    // otherwise. Centred on the first line of text.
+    let (side, radius, top) = match theme.text.font_size {
+        bevy::text::FontSize::Px(font) => {
+            let side = (font * SIDE).round();
+            let line = match theme.line_height {
+                LineHeight::RelativeToFont(line) => font * line,
+                LineHeight::Px(line) => line,
+            };
+            (
+                Val::Px(side),
+                Val::Px((side * 0.2).round()),
+                Val::Px(((line - side) / 2.0).max(0.0).round()),
+            )
+        }
+        _ => (
+            Val::Em(SIDE),
+            Val::Em(SIDE * 0.2),
+            match theme.line_height {
+                LineHeight::RelativeToFont(line) => Val::Em(((line - SIDE) / 2.0).max(0.0)),
+                // A pixel line height with a relative font: approximate.
+                LineHeight::Px(_) => Val::Em(0.25),
+            },
+        ),
     };
+    margin.top = top;
     let mut checkbox = row.spawn((
         TaskCheckbox,
         theme.body(1.0),
         Node {
-            width: Val::Em(SIDE),
-            height: Val::Em(SIDE),
+            width: side,
+            height: side,
             flex_shrink: 0.0,
             margin,
             border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Em(SIDE * 0.2)),
+            border_radius: BorderRadius::all(radius),
             ..default()
         },
         BorderColor::all(theme.colors.text),
@@ -302,16 +325,19 @@ fn spawn_blockquote(
             BorderColor::all(theme.colors.blockquote_border),
         ))
         .with_children(|q| {
-            q.spawn((Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                ..default()
-            },))
-                .with_children(|inner| {
-                    for block in children {
-                        spawn_block(inner, block, theme, highlighter);
-                    }
-                });
+            q.spawn((
+                theme.body(1.0),
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_grow: 1.0,
+                    ..default()
+                },
+            ))
+            .with_children(|inner| {
+                for block in children {
+                    spawn_block(inner, block, theme, highlighter);
+                }
+            });
         });
 }
 

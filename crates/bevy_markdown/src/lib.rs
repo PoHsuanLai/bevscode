@@ -112,7 +112,7 @@ impl<S: Into<String>> From<S> for MarkdownSource {
     Node,
     MarkdownDocument,
     TextFont,
-    LineHeight = LineHeight::RelativeToFont(1.4),
+    LineHeight = theme::DEFAULT_LINE_HEIGHT,
     MarkdownFonts,
     MarkdownColors,
     CodeColors,
@@ -234,7 +234,10 @@ fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
     ) else {
         return;
     };
-    let line_height = view.get::<LineHeight>().copied().unwrap_or_default();
+    let line_height = view
+        .get::<LineHeight>()
+        .copied()
+        .unwrap_or(theme::DEFAULT_LINE_HEIGHT);
     view.despawn_related::<Children>();
     let parent = view.id();
     let theme = MarkdownTheme {

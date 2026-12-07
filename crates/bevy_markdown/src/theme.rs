@@ -16,6 +16,9 @@ use crate::parse::InlineStyle;
 /// H1 to H6 sizes, as multiples of the view's `TextFont::font_size`.
 pub const HEADING_SCALES: [f32; 6] = [2.0, 1.5, 1.25, 1.0, 0.9, 0.85];
 
+/// The view's line height when it has no `LineHeight`.
+pub const DEFAULT_LINE_HEIGHT: LineHeight = LineHeight::RelativeToFont(1.4);
+
 /// Inline code size, as a multiple of the surrounding text's.
 pub const INLINE_CODE_SCALE: f32 = 0.92;
 
