@@ -940,3 +940,63 @@ fn a_press_on_a_toggle_without_checkbox_plugin_toggles_its_line() {
         .unwrap()
         .is_folded_line(1));
 }
+
+/// A `TextAnchor` sits at its character's left edge and its row's top, as
+/// tall as the row, after a wrapped line.
+#[test]
+fn a_text_anchor_sits_on_its_character() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    // `x` on line 1, after four spaces.
+    let offset = WRAPPED_THEN_INDENTED.find('x').unwrap();
+    let anchor = app
+        .world_mut()
+        .spawn((crate::popup::TextAnchor { offset }, ChildOf(entity)))
+        .id();
+    app.world_mut()
+        .run_system_once(crate::popup::place_text_anchors)
+        .unwrap();
+    let node = app.world().get::<Node>(anchor).unwrap();
+    assert_eq!(node.display, Display::Flex);
+    // Where a caret at the same character is drawn (row-relative x, plus
+    // the row's offset; this node has no inset and no scroll).
+    {
+        let world = app.world_mut();
+        let mut e = world.entity_mut(entity);
+        e.get_mut::<SelectionState>()
+            .unwrap()
+            .selections
+            .set_cursor(offset);
+        e.get_mut::<CursorState>().unwrap().position.0 = offset;
+        e.insert(CursorSettings::default());
+        world
+            .resource_mut::<InputFocus>()
+            .set(entity, FocusCause::Pressed);
+    }
+    app.world_mut()
+        .run_system_once(crate::plugin::cursor::push_cursor_overlays)
+        .unwrap();
+    let caret = app
+        .world()
+        .get::<RowDecorations>(entity)
+        .unwrap()
+        .rects(RowPlacement::Over, RowLayer::Carets)[0];
+    let layout = layout(&app, entity);
+    let row = layout
+        .lines
+        .iter()
+        .find(|r| r.display_row == caret.display_row)
+        .unwrap();
+    let caret_x = match caret.horizontal {
+        bevy_instanced_text::RowSpanX::Range { start, .. }
+        | bevy_instanced_text::RowSpanX::ToLineEnd { start } => start,
+    };
+    let node = app.world().get::<Node>(anchor).unwrap();
+    assert_eq!(node.left, Val::Px(caret_x + row.x_offset));
+    assert_eq!(node.top, Val::Px(row_y(&app, entity, 1)));
+    assert_eq!(node.height, Val::Px(LINE_H));
+    assert_eq!(node.width, Val::Px(0.0));
+}

@@ -65,6 +65,96 @@ fn text_of(app: &App, entity: Entity) -> String {
 #[derive(Resource, Default)]
 struct EditedEntities(Vec<Entity>);
 
+/// Design D21: the editor and its popup behaviours run with no render
+/// plugin at all: an editor edits, and a popup under it navigates, accepts
+/// and asks to close.
+#[test]
+fn the_editor_and_its_popups_behave_without_rendering() {
+    use bevscode::popup::{Dismiss, ListAccept, ListController, ListMove, ListStep, TextAnchor};
+    use bevy::ui_widgets::{Activate, ActiveDescendant, ListBox, ListItem, RequestClose};
+
+    #[derive(Resource, Default)]
+    struct Seen {
+        activated: Vec<Entity>,
+        close_requests_at_owner: Vec<Entity>,
+    }
+
+    let mut app = host_app();
+    assert!(app.get_sub_app(bevy::render::RenderApp).is_none());
+    assert!(!app.is_plugin_added::<bevy::render::RenderPlugin>());
+
+    let editor = spawn_editor(&mut app, "fn main() {}\n", Color::WHITE);
+    app.update();
+    app.world_mut()
+        .resource_mut::<bevy::input_focus::InputFocus>()
+        .set(editor, bevy::input_focus::FocusCause::Navigated);
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(editor)
+        .unwrap()
+        .push(CodeEdit::Replace {
+            range: 3..7,
+            text: "start".into(),
+        });
+    app.update();
+    assert_eq!(text_of(&app, editor), "fn start() {}\n");
+
+    app.init_resource::<Seen>();
+    app.add_observer(|a: On<Activate>, mut seen: ResMut<Seen>| seen.activated.push(a.entity));
+    app.add_observer(move |close: On<RequestClose>, mut seen: ResMut<Seen>| {
+        // The request bubbles from the popup up to its owner.
+        if close.event().source == editor && close.original_event_target() != editor {
+            seen.close_requests_at_owner.push(editor);
+        }
+    });
+    // A completion-style popup: anchored in the editor, a list it drives.
+    let anchor = app
+        .world_mut()
+        .spawn((TextAnchor { offset: 3 }, ChildOf(editor)))
+        .id();
+    let list = app
+        .world_mut()
+        .spawn((ListBox, Dismiss, ChildOf(anchor)))
+        .id();
+    let rows: Vec<Entity> = (0..3)
+        .map(|_| app.world_mut().spawn((ListItem, ChildOf(list))).id())
+        .collect();
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(ListController { list });
+    app.update();
+
+    for step in [ListStep::Next, ListStep::Next] {
+        app.world_mut().trigger(ListMove {
+            entity: editor,
+            step,
+        });
+    }
+    app.world_mut().flush();
+    assert_eq!(
+        app.world().get::<ActiveDescendant>(list).unwrap().0,
+        Some(rows[1])
+    );
+    app.world_mut().trigger(ListAccept { entity: editor });
+    app.world_mut().flush();
+    assert_eq!(app.world().resource::<Seen>().activated, [rows[1]]);
+
+    // Escape while the editor (the owner) has focus asks the popup to close.
+    app.world_mut()
+        .write_message(bevy::input::keyboard::KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: bevy::input::keyboard::Key::Escape,
+            state: bevy::input::ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    app.update();
+    assert_eq!(
+        app.world().resource::<Seen>().close_requests_at_owner,
+        [editor]
+    );
+}
+
 #[test]
 fn two_editors_light_and_dark_build_and_edit_independently() {
     let mut app = host_app();

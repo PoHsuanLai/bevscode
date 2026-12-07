@@ -160,6 +160,7 @@ pub mod display_map;
 pub mod gutter;
 pub mod input;
 pub mod plugin;
+pub mod popup;
 pub mod settings;
 pub mod syntax;
 pub mod text_view;

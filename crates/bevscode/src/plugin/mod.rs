@@ -196,7 +196,8 @@ impl PluginGroup for CodeEditorPlugins {
             .add(EditorUiPlugin)
             .add(crate::gutter::GutterPlugin)
             .add(ScrollAnimatorPlugin)
-            .add(crate::display_map::DisplayMapPlugin);
+            .add(crate::display_map::DisplayMapPlugin)
+            .add(crate::popup::PopupBehavioursPlugin);
         #[cfg(feature = "lsp")]
         let group = group.add(EditorLspPlugin);
         group

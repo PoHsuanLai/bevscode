@@ -692,6 +692,29 @@ the way span decorations are.
 - Document highlights are drawn by `lsp_ui::document_highlights_view`
   (moved from `lsp_ui_tempera`), in `RenderingSet`.
 
+### Popup behaviours
+
+- New `bevscode::popup` module (added by `CodeEditorPlugins` as
+  `PopupBehavioursPlugin`): behaviours a popup needs beyond Bevy's widgets,
+  for any provider and with no visuals:
+  - `TextAnchor { offset }`: a zero-size node, child of an editor, kept at
+    a character's left edge and its row's top, as tall as the row (where a
+    caret there is drawn); hidden while the character isn't laid out. Put
+    the popup under it with Bevy's `Popover`.
+  - `HoverIntent`: `want(bool)` from the owner; opens after `show_delay`,
+    closes after `hide_delay`, never while the popup is `Hovered`;
+    `HoverIntentChanged` reports each flip.
+  - `ListController { list }` on the focused owner: `ListMove` (`Previous`,
+    `Next`, `First`, `Last`; wraps, skips disabled rows; several per frame
+    add up) moves a Bevy `ListBox`'s `ActiveDescendant` without focusing
+    it (a `ListBox` only navigates while focused); `ListAccept` triggers
+    Bevy's `Activate` on the active row.
+  - `Dismiss` on a popup root: Escape while focus is in the popup or its
+    owner editor, a pointer press outside it, or focus leaving both trigger
+    Bevy's `RequestClose` on it, which bubbles up to the owner (who decides).
+- CI: the embedding harness runs an editor and a popup's behaviours with no
+  render plugin (design D21).
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
