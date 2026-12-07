@@ -51,7 +51,10 @@ pub(crate) fn input_app() -> App {
     ));
     app.add_message::<bevy::window::WindowEvent>();
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
-    app.add_plugins(crate::plugin::CodeEditorPlugin);
+    app.add_plugins((
+        crate::plugin::CodeEditorPlugin,
+        crate::completion::CompletionPlugin,
+    ));
     add_editor_prerequisites(&mut app);
     // Focused input is only dispatched when a primary window exists.
     app.world_mut()

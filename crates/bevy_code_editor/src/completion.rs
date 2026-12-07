@@ -1,33 +1,32 @@
 //! Completion: a menu model on the editor that any provider fills (D13, D15).
 //!
-//! A [`CompletionMenu`] opens on [`RequestCompletion`](crate::commands::RequestCompletion)
-//! (the editor triggers it itself after typing a word or a trigger
-//! character). Providers answer with [`CompletionEntry`]s through
-//! [`CompletionMenu::set_entries`]: the language server through
-//! `lsp_ui`, buffer words through the opt-in [`WordCompletion`]. The editor
-//! owns the rest: it filters as you type ([`CompletionFilter`]), moves the
-//! selection, and accepts through one path, [`ApplyCompletion`], whether
-//! a key or a click asked, which edits the text once
-//! ([`CodeEdit::Complete`]) and starts the snippet's tabstops.
+//! A [`CompletionMenu`] opens on [`RequestCompletion`] (a key the app binds,
+//! or a provider's own trigger after typing). Providers answer with
+//! [`CompletionEntry`]s through [`CompletionMenu::set_entries`]: buffer
+//! words through the opt-in [`WordCompletion`], a language server through
+//! `bevy_code_editor_lsp`, or the app's own. The editor owns the rest: it
+//! follows the typed word, filters ([`CompletionFilter`]), and accepts
+//! through one path, [`ApplyCompletion`], whether a key or a click asked,
+//! which edits the text once ([`CodeEdit::Complete`]). An entry's snippet
+//! stops are left in [`PendingSnippet`] for a tabstop session to take up.
 //!
-//! Nothing here reads LSP types. It lives in this crate for now because it
-//! starts the LSP snippet's tabstop session and reads `LspConfig`; moving
-//! the provider-agnostic menu into `bevy_code_editor` is a follow-up.
+//! Nothing here reads LSP types or settings. Adding [`WordCompletion`] (or
+//! [`CompletionMenu`]) to an editor is enough to use it.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy_instanced_text_editor::{
-    AnchorBias, CodeEdit, CodeEditQueue, EditHistoryState, RopeBuffer, SelectionState, TextRevision,
+    CodeEdit, CodeEditQueue, RopeBuffer, SelectionState, TextRevision,
 };
 
-use crate::commands::{ApplyCompletion, DismissCompletion, RequestCompletion};
-use bevy_code_editor::text_view::InstancedText;
-use bevy_code_editor::types::{CodeEditor, CursorState};
+use crate::input::commands::{ApplyCompletion, DismissCompletion, RequestCompletion};
+use crate::text_view::InstancedText;
+use crate::types::CodeEditor;
 
 /// What an entry completes to, for its glyph and for accept rules
-/// ([`AcceptSuggestionOnEnter::Smart`](crate::settings::AcceptSuggestionOnEnter)).
+/// (such as `bevy_code_editor_lsp`'s smart accept on Enter).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 #[reflect(Debug, PartialEq)]
 pub enum CompletionKind {
@@ -203,7 +202,6 @@ impl Default for WordCompletion {
 /// and shows the entries matching it, if any.
 #[derive(Component, Default, Debug, Reflect)]
 #[reflect(Component, Default, Debug)]
-#[require(crate::settings::LspConfig)]
 pub struct CompletionMenu {
     open: bool,
     anchor: usize,
@@ -457,7 +455,8 @@ impl CompletionMenu {
     }
 }
 
-pub(crate) fn is_word_char(c: char) -> bool {
+/// Whether `c` is part of a word the menu completes (letters, digits, `_`).
+pub fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -483,14 +482,21 @@ pub struct CompletionAccepted {
     pub key: usize,
 }
 
-/// A snippet waiting for its text to land before its tabstops start.
-#[derive(Component, Debug)]
-pub(crate) struct PendingSnippet {
+/// An accepted entry's snippet, waiting for its text to land before its
+/// tabstops start. [`ApplyCompletion`] inserts it when the entry has
+/// [`stops`](CompletionEdit::stops); a tabstop session (such as
+/// `bevy_code_editor_lsp`'s) removes it once the edit applied, after
+/// [`follow_completion_query`]. The next accept replaces it.
+#[derive(Component, Clone, Debug)]
+pub struct PendingSnippet {
     /// The revision `start` is in.
-    at: TextRevision,
-    start: usize,
-    text: String,
-    stops: Vec<SnippetStop>,
+    pub at: TextRevision,
+    /// Where the snippet's text starts, in chars, in revision `at`.
+    pub start: usize,
+    /// The text inserted.
+    pub text: String,
+    /// Its stops, relative to `start`.
+    pub stops: Vec<SnippetStop>,
 }
 
 fn primary_head(selection: &SelectionState) -> usize {
@@ -504,7 +510,7 @@ type OpenQuery<'w, 's> = Query<
         &'static mut CompletionMenu,
         &'static InstancedText<RopeBuffer>,
         &'static SelectionState,
-        &'static bevy_code_editor::settings::Misc,
+        &'static crate::settings::Misc,
         Option<&'static WordCompletion>,
         Option<&'static CompletionFilter>,
     ),
@@ -516,7 +522,7 @@ type OpenQuery<'w, 's> = Query<
 pub(crate) fn on_request_completion(
     trigger: On<RequestCompletion>,
     mut editors: OpenQuery,
-    modal: bevy_code_editor::input::handlers::ModalGuard,
+    modal: crate::input::handlers::ModalGuard,
 ) {
     let entity = trigger.event().entity;
     let Ok((mut menu, buffer, selection, misc, words, filter)) = editors.get_mut(entity) else {
@@ -588,8 +594,10 @@ type FollowQuery<'w, 's> = Query<
 >;
 
 /// Keep each open menu on the typed word, after the editor applied this
-/// frame's edits.
-pub(crate) fn follow_completion_query(mut editors: FollowQuery) {
+/// frame's edits. In `PostUpdate`, in
+/// [`AfterEditSet`](crate::input::queue_filter::AfterEditSet); a provider
+/// orders against it.
+pub fn follow_completion_query(mut editors: FollowQuery) {
     for (mut menu, buffer, selection, filter) in &mut editors {
         if !menu.is_open() {
             continue;
@@ -654,7 +662,7 @@ type AcceptQuery<'w, 's> = Query<
     (
         &'static mut CompletionMenu,
         &'static mut CodeEditQueue,
-        &'static bevy_code_editor::settings::Misc,
+        &'static crate::settings::Misc,
     ),
     With<CodeEditor>,
 >;
@@ -699,71 +707,25 @@ pub(crate) fn on_apply_completion(
     });
 }
 
-type SnippetQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static PendingSnippet,
-        &'static mut SelectionState,
-        &'static mut EditHistoryState,
-        &'static mut CursorState,
-        &'static InstancedText<RopeBuffer>,
-        &'static mut crate::lsp_ui::state::TabstopSession,
-    ),
-    With<CodeEditor>,
->;
+/// The completion menu's behaviour: opening on [`RequestCompletion`],
+/// following the typed word, closing on blur or [`DismissCompletion`], and
+/// accepting through [`ApplyCompletion`]. In
+/// [`CodeEditorPlugins`](crate::plugin::CodeEditorPlugins).
+pub struct CompletionPlugin;
 
-/// Start the tabstops of a snippet that just landed, at its start carried
-/// across this frame's edits. Dropped if the text there isn't the snippet
-/// (the edit didn't apply).
-pub(crate) fn start_snippet_tabstops(mut editors: SnippetQuery, mut commands: Commands) {
-    for (entity, pending, mut selection, mut history, mut cursor, buffer, mut session) in
-        &mut editors
-    {
-        commands.entity(entity).remove::<PendingSnippet>();
-        let Some(since) = buffer.edits_since(pending.at) else {
-            continue;
-        };
-        let start = since.iter().fold(pending.start, |o, edit| {
-            bevy_instanced_text_editor::map_char_offset(o, edit, false)
-        });
-        let end = start + pending.text.chars().count();
-        if end > buffer.rope().len_chars()
-            || buffer.rope().slice(start..end) != pending.text.as_str()
-        {
-            continue;
-        }
-        let mut stops = pending.stops.clone();
-        // Rising ids, then the final stop `0`.
-        stops.sort_by_key(|s| if s.id == 0 { u32::MAX } else { s.id });
-        session.end();
-        session.stops = stops
-            .into_iter()
-            .map(|stop| crate::lsp_ui::state::SessionTabstop {
-                id: stop.id,
-                start: history.create_anchor(
-                    buffer.rope(),
-                    start + stop.range.start,
-                    AnchorBias::Left,
-                ),
-                end: history.create_anchor(
-                    buffer.rope(),
-                    start + stop.range.end,
-                    AnchorBias::Right,
-                ),
-            })
-            .collect();
-        session.current = 0;
-        if let Some(first) = session.stops.first().cloned() {
-            crate::lsp_ui::event_listeners::focus_tabstop(
-                &mut selection,
-                &mut cursor,
-                &history,
-                buffer,
-                &first,
+impl Plugin for CompletionPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<CompletionMenu>()
+            .register_type::<WordCompletion>()
+            .register_type::<CompletionAccepted>()
+            .add_observer(on_request_completion)
+            .add_observer(on_apply_completion)
+            .add_observer(on_dismiss_completion)
+            .add_systems(Update, close_completion_on_blur)
+            .add_systems(
+                PostUpdate,
+                follow_completion_query.in_set(crate::input::queue_filter::AfterEditSet),
             );
-        }
     }
 }
 
@@ -872,5 +834,46 @@ mod tests {
         assert!(menu.sync(&buffer));
         assert_eq!(menu.anchor(), 4);
         assert_eq!(menu.entries()[0].edit.range, 4..6);
+    }
+
+    /// The menu works without any language server: buffer words through
+    /// `WordCompletion`, opened by `RequestCompletion`, accepted by
+    /// `ApplyCompletion`, with only `bevy_code_editor`'s plugins.
+    #[test]
+    fn word_completion_works_without_a_language_server() {
+        use crate::input::commands::{ApplyCompletion, RequestCompletion};
+        use crate::test_support::{input_app, press_key, spawn_focused_editor};
+        use bevy::input::keyboard::Key;
+
+        let mut app = input_app();
+        let editor = spawn_focused_editor(&mut app, "alphabet beta al");
+        app.world_mut().entity_mut(editor).insert(WordCompletion {
+            fallback_only: false,
+            min_len: 2,
+        });
+        press_key(&mut app, KeyCode::End, Key::End, None);
+        app.update();
+
+        app.world_mut()
+            .trigger(RequestCompletion { entity: editor });
+        app.update();
+        let menu = app.world().get::<CompletionMenu>(editor).unwrap();
+        assert!(menu.is_shown());
+        assert_eq!(menu.query(), "al");
+        assert_eq!(labels(menu), ["alphabet"]);
+
+        app.world_mut().trigger(ApplyCompletion {
+            entity: editor,
+            item_index: 0,
+        });
+        app.update();
+        let text = app
+            .world()
+            .get::<InstancedText<RopeBuffer>>(editor)
+            .unwrap()
+            .rope()
+            .to_string();
+        assert_eq!(text, "alphabet beta alphabet");
+        assert!(!app.world().get::<CompletionMenu>(editor).unwrap().is_open());
     }
 }

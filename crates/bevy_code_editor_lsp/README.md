@@ -6,8 +6,9 @@ to editors:
 
 - Edits are sent as `didChange`, batched and debounced.
 - Responses fill the editor's models: `Diagnostics`, `InlineAnnotations`
-  (inlay hints), `RangeHighlights` (document highlights), the completion
-  menu, and the hover, signature-help, code-action and rename popups.
+  (inlay hints), `RangeHighlights` (document highlights), the editor's
+  completion menu (`bevy_code_editor::completion`), and the hover,
+  signature-help, code-action and rename popups.
 - Formatting, rename and code-action results come back as workspace edits
   and go through the editor's edit queue.
 
@@ -27,15 +28,18 @@ App::new()
 
 Attach an editor to a server's document with `lsp_ui::attach_lsp`. The app
 spawns the server; this crate has no process or file policy. The commands
-the app's keymap triggers (`RequestCompletion`, `RequestHover`,
-`GotoDefinition`, `RenameSymbol`, `FormatDocument`, `RequestCodeActions`,
-...) are in `commands`. Per-editor settings are `settings::LspConfig` and
+the app's keymap triggers (`RequestHover`, `GotoDefinition`, `RenameSymbol`,
+`FormatDocument`, `RequestCodeActions`, ...) are in `commands`; completion's
+(`RequestCompletion`, `ApplyCompletion`) are the editor's. This crate
+opens the menu after typing, fills it from the server, gives it its keys,
+and runs a snippet's tabstops. Per-editor settings are `settings::LspConfig` and
 `settings::Suggest`.
 
-The popups are models with no views. bevscode's styled layer will draw
-them.
+The popups are models with no views. bevscode's styled layer draws them
+(its `lsp` feature).
 
 ## Features
 
-- `fuzzy`: `completion::FuzzyMatcher` ranks completions by fuzzy score
-  instead of keeping the server's order.
+- `fuzzy`: turns on `bevy_code_editor/fuzzy`
+  (`bevy_code_editor::completion::FuzzyMatcher`, which ranks completions by
+  fuzzy score instead of keeping the server's order).

@@ -30,7 +30,6 @@ lsp-types = { workspace = true }
 ropey = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-fuzzy-matcher = { version = "0.3", optional = true }
 
 [dev-dependencies]
 bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11"] }
@@ -38,6 +37,5 @@ bevy_lsp = { path = "../bevy_lsp", version = "0.3.0", features = ["test-support"
 bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0", features = ["lang-rust"] }
 
 [features]
-# `completion::FuzzyMatcher`: rank completions by fuzzy score instead of
-# keeping the server's order.
-fuzzy = ["dep:fuzzy-matcher"]
+# Passes through to `bevy_code_editor/fuzzy` (`completion::FuzzyMatcher`).
+fuzzy = ["bevy_code_editor/fuzzy"]

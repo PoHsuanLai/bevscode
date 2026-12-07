@@ -48,28 +48,27 @@ impl Plugin for EditorLspPlugin {
             app.add_systems(Update, close_lsp_popups_on_blur);
         }
 
-        // Completion (any provider) and the keys the LSP parts take.
+        // The keys the LSP parts take, and the language server's side of
+        // completion (the menu itself is bevy_code_editor's).
         app.init_resource::<crate::lsp_ui::keyboard::TypedChars>()
-            .init_resource::<crate::lsp_ui::keyboard::RenameOwnedKeys>();
+            .init_resource::<crate::lsp_ui::keyboard::RenameOwnedKeys>()
+            // The keys read the menu's row count from it.
+            .register_required_components::<
+                bevy_code_editor::completion::CompletionMenu,
+                crate::settings::LspConfig,
+            >();
         app.add_systems(
             PostUpdate,
             (
-                crate::lsp_ui::keyboard::complete_after_typing,
-                crate::completion::follow_completion_query,
-                crate::completion::start_snippet_tabstops,
+                crate::lsp_ui::keyboard::complete_after_typing
+                    .before(bevy_code_editor::completion::follow_completion_query),
+                crate::lsp_ui::event_listeners::start_snippet_tabstops
+                    .after(bevy_code_editor::completion::follow_completion_query),
             )
-                .chain()
                 .in_set(bevy_code_editor::input::queue_filter::AfterEditSet),
         );
-        app.add_systems(Update, crate::completion::close_completion_on_blur);
-        app.add_observer(crate::completion::on_request_completion)
-            .add_observer(crate::completion::on_apply_completion)
-            .add_observer(crate::completion::on_dismiss_completion)
-            .add_observer(crate::lsp_ui::keyboard::on_focused_keyboard)
+        app.add_observer(crate::lsp_ui::keyboard::on_focused_keyboard)
             .add_observer(crate::lsp_ui::rename::on_rename_symbol);
-        app.register_type::<crate::completion::CompletionAccepted>()
-            .register_type::<crate::completion::WordCompletion>()
-            .register_type::<crate::completion::CompletionMenu>();
         // Popups take keys only while something draws them.
         let presented = resource_exists::<crate::lsp_ui::interceptors::LspPopupsPresented>;
         app.register_type::<crate::lsp_ui::interceptors::LspPopupsPresented>();
@@ -172,7 +171,9 @@ impl Plugin for EditorLspPlugin {
                 sync_inlay_hints,
                 sync_document_highlights,
                 crate::lsp_ui::systems::tick_popup_dismiss::<crate::lsp_ui::state::LspHoverPopup>,
-                crate::lsp_ui::systems::tick_popup_dismiss::<crate::completion::CompletionMenu>,
+                crate::lsp_ui::systems::tick_popup_dismiss::<
+                    bevy_code_editor::completion::CompletionMenu,
+                >,
                 crate::lsp_ui::systems::tick_popup_dismiss::<
                     crate::lsp_ui::state::LspSignatureHelpPopup,
                 >,
@@ -211,6 +212,11 @@ impl Plugin for EditorLspPlugin {
             app,
             "EditorLspPlugin",
             "`bevy_lsp::LspPlugin`",
+        );
+        bevy_code_editor::plugin::require_plugin::<bevy_code_editor::completion::CompletionPlugin>(
+            app,
+            "EditorLspPlugin",
+            "`bevy_code_editor::completion::CompletionPlugin` (in `CodeEditorPlugins`)",
         );
     }
 }

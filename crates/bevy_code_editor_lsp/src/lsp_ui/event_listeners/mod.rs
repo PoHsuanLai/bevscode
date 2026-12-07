@@ -9,7 +9,7 @@ pub mod tabstops;
 pub mod triggers;
 
 pub use edits::listen_text_edit_events;
-pub(crate) use tabstops::focus_tabstop;
+pub(crate) use tabstops::start_snippet_tabstops;
 pub use tabstops::{advance_tabstop_session, end_tabstop_session_on_cursor_leave};
 pub use triggers::{
     follow_signature_help, on_request_hover, on_request_signature_help, tick_lsp_debounce_timers,

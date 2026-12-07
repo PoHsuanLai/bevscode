@@ -12,10 +12,11 @@ use bevy::picking::events::{
 use bevy::picking::pointer::{Location, PointerButton, PointerId};
 use bevy::prelude::*;
 use bevy::ui_widgets::popover::Popover;
+use bevy_code_editor::completion::{CompletionEntry, CompletionMenu, CompletionSource};
+use bevy_code_editor::input::commands::ApplyCompletion;
 use bevy_code_editor::popup::TextAnchor;
 use bevy_code_editor::prelude::{CodeEditor, CursorState};
-use bevy_code_editor_lsp::commands::{ApplyCodeAction, ApplyCompletion};
-use bevy_code_editor_lsp::completion::{CompletionEntry, CompletionMenu, CompletionSource};
+use bevy_code_editor_lsp::commands::ApplyCodeAction;
 use bevy_code_editor_lsp::lsp_ui::state::HoverContentView;
 use bevy_code_editor_lsp::lsp_ui::{
     CodeActionOrCommand, HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspPopupsPresented,
@@ -520,7 +521,10 @@ fn the_popup_set_fits_the_editor_and_ui_schedules() {
     ));
     app.add_message::<bevy::window::WindowEvent>()
         .init_asset::<bevy::image::TextureAtlasLayout>()
-        .add_plugins(bevy_code_editor::plugin::CodeEditorPlugin)
+        .add_plugins((
+            bevy_code_editor::plugin::CodeEditorPlugin,
+            bevy_code_editor::completion::CompletionPlugin,
+        ))
         .add_plugins(bevy_code_editor_lsp::EditorLspPlugin)
         .add_plugins(bevscode::BevscodePlugin)
         .add_plugins(bevy::ui_widgets::popover::PopoverPlugin)

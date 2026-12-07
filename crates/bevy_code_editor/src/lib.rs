@@ -158,6 +158,7 @@
 
 pub mod annotations;
 pub mod char_offsets;
+pub mod completion;
 pub mod diagnostics;
 pub mod display_map;
 pub mod gutter;

@@ -11,7 +11,7 @@ use bevy_lsp::{
 };
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, InsertTextFormat};
 
-use crate::completion::{
+use bevy_code_editor::completion::{
     CompletionAccepted, CompletionEdit, CompletionEntry, CompletionFilter, CompletionKind,
     CompletionMenu, CompletionSource, SnippetStop,
 };

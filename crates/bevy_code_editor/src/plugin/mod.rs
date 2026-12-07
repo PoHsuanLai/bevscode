@@ -201,6 +201,7 @@ impl PluginGroup for CodeEditorPlugins {
             .add(ScrollAnimatorPlugin)
             .add(crate::display_map::DisplayMapPlugin)
             .add(crate::popup::PopupBehavioursPlugin)
+            .add(crate::completion::CompletionPlugin)
             .add(crate::diagnostics::DiagnosticsPlugin)
             .add(crate::annotations::InlineAnnotationsPlugin)
             .add(crate::highlights::RangeHighlightsPlugin)

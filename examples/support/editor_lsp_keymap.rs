@@ -13,11 +13,12 @@
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
+use bevy_code_editor::input::commands::RequestCompletion;
 use bevy_code_editor::prelude::CodeEditor;
 use bevy_code_editor::types::CursorState;
 use bevy_code_editor_lsp::commands::{
-    FindReferences, FormatDocument, GotoDefinition, RenameSymbol, RequestCodeActions,
-    RequestCompletion, RequestHover, RequestSignatureHelp,
+    FindReferences, FormatDocument, GotoDefinition, RenameSymbol, RequestCodeActions, RequestHover,
+    RequestSignatureHelp,
 };
 
 pub fn editor_lsp_keymap(

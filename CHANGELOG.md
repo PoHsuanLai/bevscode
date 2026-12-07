@@ -1066,6 +1066,29 @@ the way span decorations are.
 - The examples' `lsp` feature turns on `bevscode/lsp`, so their popups are
   drawn and take keys.
 
+### The completion menu is the editor's
+
+- `CompletionMenu`, `CompletionEntry` and its kinds, `CompletionFilter`
+  with its matchers, `WordCompletion` and `CompletionAccepted` moved from
+  `bevy_code_editor_lsp::completion` to `bevy_code_editor::completion`
+  (design D13, D15). So did the commands `RequestCompletion`,
+  `ApplyCompletion` and `DismissCompletion`, to
+  `bevy_code_editor::input::commands`.
+- New `completion::CompletionPlugin` in `CodeEditorPlugins`. It opens the
+  menu, follows the typed word, closes it on blur or `DismissCompletion`,
+  and accepts entries. Buffer-word completion (`WordCompletion`) now works
+  with no language server: trigger `RequestCompletion` from a key, and
+  `ApplyCompletion` accepts.
+- An accepted snippet is left in the new public `PendingSnippet` for a
+  tabstop session to take up. The adapter's session does.
+- `CompletionMenu` no longer requires `LspConfig` in the editor crate. The
+  adapter adds that requirement when it is used.
+- `bevy_code_editor` has the `fuzzy` feature again (`FuzzyMatcher`).
+  `bevy_code_editor_lsp/fuzzy` passes through to it.
+- `EditorLspPlugin` names `CompletionPlugin` at startup if it is missing.
+- Still in the adapter: opening the menu after typing (`Suggest`), the
+  menu's keys (with `LspPopupsPresented`), and the tabstop session.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1265,3 +1288,9 @@ the way span decorations are.
   `bevscode`'s `lsp` feature and drop its own views. With the feature on,
   `BevscodePlugin` needs Bevy's `PopoverPlugin` (in `DefaultPlugins` with
   `bevy_ui_widgets`).
+- `bevy_code_editor_lsp::completion::*` → `bevy_code_editor::completion::*`,
+  and `bevy_code_editor_lsp::commands::{RequestCompletion, ApplyCompletion,
+  DismissCompletion}` → `bevy_code_editor::input::commands::...`. Apps
+  that build their own plugin list (not `CodeEditorPlugins`) add
+  `bevy_code_editor::completion::CompletionPlugin`. For fuzzy ranking
+  without the adapter, turn on `bevy_code_editor/fuzzy`.

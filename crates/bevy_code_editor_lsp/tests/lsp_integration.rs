@@ -301,7 +301,10 @@ fn make_editor_lsp_app() -> App {
         bevy::text::TextPlugin,
         bevy_instanced_text::GlyphAtlasPlugin,
     ));
-    app.add_plugins(bevy_code_editor::plugin::CodeEditorPlugin);
+    app.add_plugins((
+        bevy_code_editor::plugin::CodeEditorPlugin,
+        bevy_code_editor::completion::CompletionPlugin,
+    ));
     app.add_plugins(bevy_code_editor_lsp::EditorLspPlugin);
     // What bevy_code_editor needs and leaves to the app, added after its plugins.
     app.add_plugins((
@@ -391,7 +394,7 @@ fn non_lsp_editor_accepts_keyboard_input_with_lsp_plugin_loaded() {
 
 #[test]
 fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
-    use bevy_code_editor_lsp::completion::CompletionMenu;
+    use bevy_code_editor::completion::CompletionMenu;
     use bevy_code_editor_lsp::lsp_ui::{attach_lsp, LspRenamePopup};
     use bevy_lsp::LspServerCapabilities as BevyLspCaps;
     use lsp_types::request::{Completion, PrepareRenameRequest};
@@ -485,7 +488,7 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
     );
 
     app.world_mut()
-        .trigger(bevy_code_editor_lsp::commands::RequestCompletion { entity: editor });
+        .trigger(bevy_code_editor::input::commands::RequestCompletion { entity: editor });
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         app.update();
@@ -1008,8 +1011,8 @@ fn rename_applies_current_document_locally_and_forwards_only_other_files() {
 /// The completion commands act on the editor they name.
 #[test]
 fn dismiss_completion_targets_the_named_editor() {
-    use bevy_code_editor_lsp::commands::{DismissCompletion, RequestCompletion};
-    use bevy_code_editor_lsp::completion::CompletionMenu;
+    use bevy_code_editor::completion::CompletionMenu;
+    use bevy_code_editor::input::commands::{DismissCompletion, RequestCompletion};
 
     let mut app = make_editor_lsp_app();
     let (_, editor, _) = attach_editor_with_encoding(&mut app, "let x = 1;", None);
@@ -1358,7 +1361,7 @@ fn complete_with(
     incomplete: bool,
 ) {
     app.world_mut()
-        .trigger(bevy_code_editor_lsp::commands::RequestCompletion { entity: editor });
+        .trigger(bevy_code_editor::input::commands::RequestCompletion { entity: editor });
     app.update();
     let id = last_completion_id(app);
     app.world_mut().trigger(bevy_lsp::LspCompletionResponse {
@@ -1388,7 +1391,7 @@ fn type_text(app: &mut App, editor: Entity, text: &str) {
 fn menu_labels(app: &App, editor: Entity) -> Vec<String> {
     let menu = app
         .world()
-        .get::<bevy_code_editor_lsp::completion::CompletionMenu>(editor)
+        .get::<bevy_code_editor::completion::CompletionMenu>(editor)
         .unwrap();
     menu.visible()
         .iter()
@@ -1407,7 +1410,7 @@ fn lsp_range(line: u32, start: u32, end: u32) -> lsp_types::Range {
 /// `additionalTextEdits`, as one undo step, and selects the first tabstop.
 #[test]
 fn accept_applies_text_edit_snippet_and_additional_edits_as_one_step() {
-    use bevy_code_editor_lsp::commands::ApplyCompletion;
+    use bevy_code_editor::input::commands::ApplyCompletion;
     use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue};
 
     let mut app = make_editor_lsp_app();
@@ -1448,7 +1451,7 @@ fn accept_applies_text_edit_snippet_and_additional_edits_as_one_step() {
     );
     assert!(!app
         .world()
-        .get::<bevy_code_editor_lsp::completion::CompletionMenu>(editor)
+        .get::<bevy_code_editor::completion::CompletionMenu>(editor)
         .unwrap()
         .is_open());
 
@@ -1483,7 +1486,7 @@ fn typing_filters_in_sort_order_and_preselect_selects() {
     assert_eq!(menu_labels(&app, editor), vec!["println", "print"]);
     let menu = app
         .world()
-        .get::<bevy_code_editor_lsp::completion::CompletionMenu>(editor)
+        .get::<bevy_code_editor::completion::CompletionMenu>(editor)
         .unwrap();
     assert_eq!(menu.active_entry().unwrap().label, "print");
 
@@ -1560,7 +1563,7 @@ fn the_selected_entry_is_resolved_once() {
     app.update();
     let menu = app
         .world()
-        .get::<bevy_code_editor_lsp::completion::CompletionMenu>(editor)
+        .get::<bevy_code_editor::completion::CompletionMenu>(editor)
         .unwrap();
     assert_eq!(
         menu.active_entry().unwrap().documentation.as_deref(),
@@ -1573,7 +1576,7 @@ fn the_selected_entry_is_resolved_once() {
 /// server sends only on resolve.
 #[test]
 fn additional_edits_that_come_on_resolve_apply_after_accept() {
-    use bevy_code_editor_lsp::commands::ApplyCompletion;
+    use bevy_code_editor::input::commands::ApplyCompletion;
 
     let mut app = make_editor_lsp_app();
     let editor = completion_editor(&mut app, "\nHashM");
@@ -1607,7 +1610,7 @@ fn additional_edits_that_come_on_resolve_apply_after_accept() {
 /// Buffer words complete only in an editor that opts in.
 #[test]
 fn buffer_words_are_opt_in() {
-    use bevy_code_editor_lsp::completion::WordCompletion;
+    use bevy_code_editor::completion::WordCompletion;
 
     let mut app = make_editor_lsp_app();
     let editor = completion_editor(&mut app, "foobar fo");
@@ -1636,7 +1639,7 @@ fn completion_requests_follow_the_typed_change() {
     app.world_mut().resource_mut::<Requested>().0.clear();
     type_text(&mut app, editor, "o");
     app.world_mut()
-        .trigger(bevy_code_editor_lsp::commands::RequestCompletion { entity: editor });
+        .trigger(bevy_code_editor::input::commands::RequestCompletion { entity: editor });
     app.update();
     let seen = &app.world().resource::<Requested>().0;
     let change = seen
@@ -1652,7 +1655,7 @@ fn completion_requests_follow_the_typed_change() {
 /// Buffer words work in an editor with no language server.
 #[test]
 fn buffer_words_complete_without_a_server() {
-    use bevy_code_editor_lsp::completion::WordCompletion;
+    use bevy_code_editor::completion::WordCompletion;
 
     let mut app = make_editor_lsp_app();
     let editor = spawn_focused_code_editor(&mut app, "foobar fo");
@@ -1665,7 +1668,7 @@ fn buffer_words_complete_without_a_server() {
         .selections = bevy_code_editor::types::SelectionCollection::with_cursor(9);
     app.update();
     app.world_mut()
-        .trigger(bevy_code_editor_lsp::commands::RequestCompletion { entity: editor });
+        .trigger(bevy_code_editor::input::commands::RequestCompletion { entity: editor });
     app.update();
     assert_eq!(menu_labels(&app, editor), vec!["foobar"]);
     type_text(&mut app, editor, "\n");
@@ -1676,7 +1679,7 @@ fn buffer_words_complete_without_a_server() {
 /// line again.
 #[test]
 fn backspacing_the_word_away_closes_the_menu() {
-    use bevy_code_editor_lsp::completion::CompletionMenu;
+    use bevy_code_editor::completion::CompletionMenu;
 
     let mut app = make_editor_lsp_app();
     let editor = completion_editor(&mut app, "f");
@@ -1720,13 +1723,13 @@ fn a_snippet_accepted_by_a_commit_character_keeps_its_tabstops() {
 /// over the edits made while it was out.
 #[test]
 fn answers_are_mapped_over_edits_made_while_waiting() {
-    use bevy_code_editor_lsp::commands::ApplyCompletion;
+    use bevy_code_editor::input::commands::ApplyCompletion;
     use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue};
 
     let mut app = make_editor_lsp_app();
     let editor = completion_editor(&mut app, "fo");
     app.world_mut()
-        .trigger(bevy_code_editor_lsp::commands::RequestCompletion { entity: editor });
+        .trigger(bevy_code_editor::input::commands::RequestCompletion { entity: editor });
     app.update();
     let id = last_completion_id(&app);
     let at = app
@@ -2331,8 +2334,8 @@ fn signature_help_needs_the_server_capability() {
 /// shown rename field drops the editor's keys.
 #[test]
 fn popup_keys_hand_off_to_the_editor_filter() {
+    use bevy_code_editor::completion::CompletionMenu;
     use bevy_code_editor::types::{GotoLineState, ModalOpen};
-    use bevy_code_editor_lsp::completion::CompletionMenu;
     use bevy_code_editor_lsp::lsp_ui::LspRenamePopup;
 
     let mut app = make_editor_lsp_app();

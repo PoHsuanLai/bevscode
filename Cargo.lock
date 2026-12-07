@@ -1350,6 +1350,7 @@ dependencies = [
  "bevy_instanced_text_editor",
  "bevy_tree_sitter",
  "bytemuck",
+ "fuzzy-matcher",
  "ropey",
  "serde",
 ]
@@ -1364,7 +1365,6 @@ dependencies = [
  "bevy_instanced_text_editor",
  "bevy_lsp",
  "bevy_tree_sitter",
- "fuzzy-matcher",
  "lsp-types",
  "ropey",
  "serde",

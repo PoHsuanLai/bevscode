@@ -1,18 +1,7 @@
-//! The commands of the LSP-backed parts (this crate's): completion, hover,
+//! The commands of the LSP-backed parts (this crate's): hover,
 //! signature help, rename, navigation, formatting and code actions.
 
 use bevy::prelude::*;
-
-/// Open the [`CompletionMenu`](crate::completion::CompletionMenu) for the
-/// word at the primary caret, asking its providers for entries. The editor
-/// triggers this itself after a trigger character or a long enough word.
-/// Ignored when the editor is read-only.
-#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
-#[reflect(Clone, Debug, PartialEq)]
-pub struct RequestCompletion {
-    /// The editor the command is for.
-    pub entity: Entity,
-}
 
 /// Start renaming the symbol at the primary caret. Ignored when the
 /// editor is read-only.
@@ -47,26 +36,6 @@ pub struct RequestSignatureHelp {
     pub entity: Entity,
     /// Char index into the editor's text.
     pub char_index: usize,
-}
-
-/// Accept the entry at position `item_index` of the completion menu's
-/// [`visible`](crate::completion::CompletionMenu::visible) entries. Enter,
-/// Tab, a commit character and a click on a row all accept through this.
-#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
-#[reflect(Clone, Debug, PartialEq)]
-pub struct ApplyCompletion {
-    /// The editor the command is for.
-    pub entity: Entity,
-    /// Position in the menu's visible entries.
-    pub item_index: usize,
-}
-
-/// Close the completion menu without accepting an entry.
-#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
-#[reflect(Clone, Debug, PartialEq)]
-pub struct DismissCompletion {
-    /// The editor the command is for.
-    pub entity: Entity,
 }
 
 /// Go to the definition of the symbol at `char_index`, or at the primary
@@ -137,12 +106,9 @@ pub struct DismissCodeActions {
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.register_type::<RequestCompletion>()
-        .register_type::<RenameSymbol>()
+    app.register_type::<RenameSymbol>()
         .register_type::<RequestHover>()
         .register_type::<RequestSignatureHelp>()
-        .register_type::<ApplyCompletion>()
-        .register_type::<DismissCompletion>()
         .register_type::<GotoDefinition>()
         .register_type::<FindReferences>()
         .register_type::<FormatDocument>()

@@ -33,6 +33,7 @@ bevy = { workspace = true, features = [
 ] }
 
 ropey = { workspace = true }
+fuzzy-matcher = { version = "0.3", optional = true }
 serde = { workspace = true }
 
 [dev-dependencies]
@@ -52,6 +53,10 @@ clipboard-wasm = ["bevy_instanced_text_editor/clipboard-wasm"]
 dynamic_linking = ["bevy/dynamic_linking"]
 # Tracy-based performance profiling
 profile = ["bevy/trace", "bevy/trace_tracy"]
+
+# `completion::FuzzyMatcher`: rank completions by fuzzy score instead of
+# the default subsequence match.
+fuzzy = ["dep:fuzzy-matcher"]
 
 # Grammar pass-throughs from bevy_tree_sitter
 lang-rust = ["bevy_tree_sitter/lang-rust"]
