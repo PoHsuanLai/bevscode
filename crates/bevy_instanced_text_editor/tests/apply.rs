@@ -486,6 +486,13 @@ fn a_text_source_loads_and_reloads_the_text() {
     assert_eq!(text(&app, before), "first\n");
     assert_eq!(text(&app, after), "second\n");
 
+    // The editor a frame after its source.
+    let late = app.world_mut().spawn(TextSource::from("late\n")).id();
+    app.update();
+    app.world_mut().entity_mut(late).insert(TextEditor);
+    app.update();
+    assert_eq!(text(&app, late), "late\n");
+
     code(&mut app, after, CodeEdit::DeleteLine);
     app.update();
     assert_eq!(text(&app, after), "");

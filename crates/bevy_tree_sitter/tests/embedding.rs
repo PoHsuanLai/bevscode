@@ -372,3 +372,22 @@ fn a_grammar_name_sets_the_grammar() {
     app.update();
     assert!(app.world().get::<TreeSitterGrammar>(entity).is_none());
 }
+
+/// A grammar the host inserted itself survives an unknown name and the
+/// name's removal.
+#[test]
+fn a_grammar_name_leaves_the_hosts_own_grammar() {
+    let mut app = host_app();
+    let entity = app
+        .world_mut()
+        .spawn((rust(), ParseInput(Rope::from_str("fn main() {}\n"))))
+        .id();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(GrammarName::from("cobol"));
+    app.update();
+    assert!(app.world().get::<TreeSitterGrammar>(entity).is_some());
+    app.world_mut().entity_mut(entity).remove::<GrammarName>();
+    app.update();
+    assert!(app.world().get::<TreeSitterGrammar>(entity).is_some());
+}

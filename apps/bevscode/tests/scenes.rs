@@ -129,7 +129,8 @@ fn a_terminal_and_a_text_input_in_a_scene() {
                 --
                 #Shell
                 TerminalView
-                // No shell: the terminal stays without a session.
+                // No shell: the session fails once (`TerminalSessionFailed`,
+                // logged) and isn't retried.
                 TerminalConfig
                 Node { height: px(200) }
             ]

@@ -30,8 +30,9 @@ impl TreeSitterGrammar {
 
 /// A bundled grammar by name, as in [`grammars::NAMES`](crate::grammars::NAMES):
 /// each insert sets the entity's [`TreeSitterGrammar`] to it, and removing
-/// it removes the grammar. An unknown name (or one this build doesn't
-/// bundle) leaves the entity without a grammar, with a warning. The form
+/// it removes the grammar it set. An unknown name (or one this build doesn't
+/// bundle) takes away the grammar it set, with a warning. A grammar the
+/// host inserted itself is replaced by a name's, but never removed by one. The form
 /// for scenes, where a [`TreeSitterGrammar`] can't be written:
 /// `bsn! { CodeEditor GrammarName("rust") }`.
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq, Reflect)]
@@ -45,9 +46,15 @@ impl<S: Into<String>> From<S> for GrammarName {
     }
 }
 
+/// On a grammar a [`GrammarName`] set, so the name only ever removes its
+/// own.
+#[derive(Component)]
+pub(crate) struct NamedGrammar;
+
 pub(crate) fn apply_grammar_name(
     insert: On<Insert<GrammarName>>,
     names: Query<&GrammarName>,
+    named: Query<(), With<NamedGrammar>>,
     mut commands: Commands,
 ) {
     let entity = insert.event_target();
@@ -56,7 +63,7 @@ pub(crate) fn apply_grammar_name(
     };
     match crate::grammars::by_name(&name.0) {
         Some(grammar) => {
-            commands.entity(entity).insert(grammar);
+            commands.entity(entity).insert((grammar, NamedGrammar));
         }
         None => {
             bevy_log::warn!(
@@ -64,13 +71,27 @@ pub(crate) fn apply_grammar_name(
                 name.0,
                 crate::grammars::NAMES
             );
-            commands.entity(entity).remove::<TreeSitterGrammar>();
+            remove_own_grammar(&mut commands, entity, &named);
         }
     }
 }
 
-pub(crate) fn remove_named_grammar(remove: On<Remove<GrammarName>>, mut commands: Commands) {
-    commands
-        .entity(remove.event_target())
-        .try_remove::<TreeSitterGrammar>();
+fn remove_own_grammar(
+    commands: &mut Commands,
+    entity: Entity,
+    named: &Query<(), With<NamedGrammar>>,
+) {
+    if named.contains(entity) {
+        commands
+            .entity(entity)
+            .try_remove::<(TreeSitterGrammar, NamedGrammar)>();
+    }
+}
+
+pub(crate) fn remove_named_grammar(
+    remove: On<Remove<GrammarName>>,
+    named: Query<(), With<NamedGrammar>>,
+    mut commands: Commands,
+) {
+    remove_own_grammar(&mut commands, remove.event_target(), &named);
 }

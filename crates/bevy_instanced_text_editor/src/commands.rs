@@ -78,11 +78,14 @@ impl<S: Into<String>> From<S> for TextSource {
     }
 }
 
-/// Queue each new [`TextSource`] as a [`CodeEdit::SetText`]. A system rather
-/// than an insert observer, so the source applies whichever of it and the
-/// editor a scene inserts first.
+/// A new source, or a source on a new editor.
+type NewSourceOrEditor = Or<(Changed<TextSource>, Added<CodeEditQueue>)>;
+
+/// Queue each new [`TextSource`] as a [`CodeEdit::SetText`], and the one an
+/// entity already had when it becomes an editor, so the source applies
+/// whichever of it and the editor comes first, in any frames.
 pub(crate) fn load_text_sources(
-    mut sources: Query<(&TextSource, &mut CodeEditQueue), Changed<TextSource>>,
+    mut sources: Query<(&TextSource, &mut CodeEditQueue), NewSourceOrEditor>,
 ) {
     for (source, mut queue) in &mut sources {
         queue.push(CodeEdit::SetText(source.0.clone()));

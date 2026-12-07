@@ -292,3 +292,24 @@ fn a_user_edit_in_the_frame_of_a_set_text_is_reported() {
     assert_eq!(bridge.lock().texts[&1], now);
     assert_eq!(bridge.lock().changed, vec![1]);
 }
+
+/// The languages the page is told about are the ones the crate's features
+/// bundle; dropping a feature fails here, not silently in the page.
+#[test]
+fn the_page_gets_every_bundled_language() {
+    for language in [
+        "rust",
+        "c",
+        "python",
+        "javascript",
+        "typescript",
+        "json",
+        "toml",
+    ] {
+        assert!(bevscode_web::LANGUAGES.contains(&language), "{language}");
+        assert!(
+            bevy_tree_sitter::grammars::by_name(language).is_some(),
+            "{language}"
+        );
+    }
+}
