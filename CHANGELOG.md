@@ -858,6 +858,16 @@ the way span decorations are.
   and `grammars` are all that remains of arborium's surface; depend on
   `arborium` directly for anything else.
 
+### bevy_markdown features
+
+- Highlighting fenced code blocks with tree-sitter is the `tree-sitter`
+  feature, and each bundled grammar is a `lang-*` feature that turns it on.
+  All are on by default; `default-features = false` drops tree-sitter and
+  its grammars.
+- bevy_markdown enables only `bevy_ui`, `bevy_text`, `bevy_color` and
+  `bevy_asset`. It no longer enables `bevy_render`, `bevy_core_pipeline`,
+  `bevy_sprite_render` or `default_font`.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -999,3 +1009,5 @@ the way span decorations are.
   `Option<u64>`; compare it with `Some(input_version())`.
 - `bevy_tree_sitter::arborium::lang_rust` becomes
   `bevy_tree_sitter::grammars::rust` (likewise for each language).
+- `bevy_markdown`: enable Bevy's `default_font` yourself (or set
+  `MarkdownFonts`) if you relied on bevy_markdown turning it on.

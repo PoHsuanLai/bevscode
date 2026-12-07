@@ -30,11 +30,24 @@
 //!     .add_systems(Startup, setup)
 //!     .run();
 //! ```
+//!
+//! # Features
+//!
+//! - `tree-sitter`: highlights fenced code blocks with
+//!   [`tree_sitter::TreeSitterHighlighter`].
+//! - `lang-*` (`lang-rust`, `lang-python`, ...): one bundled grammar each;
+//!   each turns `tree-sitter` on. All are on by default. Use
+//!   `default-features = false` and pick the languages you need, or none.
+//!
+//! The crate enables only the Bevy features it uses (`bevy_ui`,
+//! `bevy_text`, `bevy_color`, `bevy_asset`) and no font: add Bevy's
+//! `default_font` feature, or set [`MarkdownFonts`], to see text.
 
 pub mod highlight;
 pub mod parse;
 pub mod spawn;
 pub mod theme;
+#[cfg(feature = "tree-sitter")]
 pub mod tree_sitter;
 
 use bevy::ecs::query::QueryData;
