@@ -1294,3 +1294,33 @@ fn a_range_highlight_covers_every_row_its_line_wraps_onto() {
         .collect();
     assert_eq!(banded, rows_of_line_0);
 }
+
+/// Past a row's text, or below the last row, nothing is under the pointer
+/// (hover used to answer for the line's last char there).
+#[test]
+fn the_pointer_is_past_the_text_right_of_a_row_or_below_the_last() {
+    let mut app = app();
+    let editor = spawn_wrapped_editor(&mut app, "ab\ncd");
+    let layout = layout(&app, editor);
+    let row = |line: u32| {
+        layout
+            .lines
+            .iter()
+            .find(|r| r.buffer_row.0 == line)
+            .unwrap()
+            .y_top
+            + LINE_H / 2.0
+    };
+    let past = |x: f32, y: f32| crate::text_view::is_past_text(&layout, Vec2::new(x, y), 0.0, 0.0);
+    assert!(!past(CELL_W * 0.5, row(0)), "on `a`");
+    assert!(!past(CELL_W * 1.5, row(1)), "on `d`");
+    assert!(past(CELL_W * 6.0, row(0)), "right of `ab`");
+    assert!(past(CELL_W * 0.5, row(1) + LINE_H * 3.0), "below the text");
+    // Scrolled right, the same point is further along the row.
+    assert!(!crate::text_view::is_past_text(
+        &layout,
+        Vec2::new(CELL_W * 6.0, row(0)),
+        CELL_W * 5.0,
+        0.0
+    ));
+}

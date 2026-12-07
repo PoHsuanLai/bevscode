@@ -878,6 +878,7 @@ name = "bevscode_app"
 version = "0.0.0"
 dependencies = [
  "bevscode",
+ "bevscode_headless",
  "bevscode_terminal",
  "bevy",
  "bevy_code_editor",
@@ -891,6 +892,13 @@ dependencies = [
  "leafwing-input-manager",
  "lsp-types",
  "ropey",
+]
+
+[[package]]
+name = "bevscode_headless"
+version = "0.0.0"
+dependencies = [
+ "bevy",
 ]
 
 [[package]]
@@ -3468,6 +3476,7 @@ name = "examples_common"
 version = "0.0.0"
 dependencies = [
  "bevscode",
+ "bevscode_headless",
  "bevy",
  "bevy_code_editor",
  "bevy_code_editor_lsp",

@@ -1,0 +1,50 @@
+# A scripted tour of the app against rust-analyzer, run headless:
+#
+#   cargo build -p bevscode_app
+#   cd apps/bevscode/tour/sample
+#   BEVSCODE_SCRIPT=../lsp.txt BEVSCODE_SCRIPT_OUT=/tmp/tour \
+#     ../../../../target/debug/bevscode src/main.rs
+#
+# It saves a frame per step in BEVSCODE_SCRIPT_OUT and exits 1 at the first
+# step that fails. Positions are the 1280x800 window's logical pixels on
+# this sample's text. Steps: see `bevscode_headless::script`.
+#
+until server-ready 120
+until diagnostics 120
+wait 3
+shot 01_ready.png
+
+# Completion on a new line after line 21: click past its end.
+click 700 411
+wait 0.3
+type \np.
+until popup 20
+wait 1
+shot 02_completion.png
+# The wheel over the card scrolls the list, not the editor.
+move 350 600
+wheel -2
+wait 0.3
+shot 03_completion_wheel.png
+move 1100 300
+key escape
+until no-popup 5
+
+# Signature help.
+type distance(
+until popup 10
+wait 1
+shot 04_signature.png
+# Completion (after `(`, a rust-analyzer trigger) closes first, then
+# signature help.
+key escape
+key escape
+until no-popup 5
+
+# Hover: rest the pointer on `distance` in its definition (line 12).
+move 160 235
+until popup 10
+wait 0.5
+shot 05_hover.png
+move 1100 300
+wait 0.5

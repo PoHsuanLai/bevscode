@@ -47,6 +47,7 @@ impl LspTransport for WebSocketTransport {
                     // watchdog will fire while the socket is still open.
                     exited: futures::future::ready(()).boxed_local(),
                     client_process_id: None,
+                    stderr: None,
                 },
             ))
         }

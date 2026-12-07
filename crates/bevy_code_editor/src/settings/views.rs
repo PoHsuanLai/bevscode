@@ -85,6 +85,15 @@ impl EditorRenderViewItem<'_, '_> {
         }
     }
 
+    /// Whether node-local `local_pos` is past the text (see
+    /// [`crate::text_view::is_past_text`]); false before the first layout.
+    pub fn is_past_text(&self, local_pos: bevy::math::Vec2) -> bool {
+        let m = self.metrics();
+        self.layout.is_some_and(|layout| {
+            crate::text_view::is_past_text(layout, local_pos, m.text_area_left, self.scroll.0.x)
+        })
+    }
+
     /// The char offset under node-local `local_pos` (see
     /// [`crate::text_view::char_at_local_pos`]).
     pub fn char_at(&self, local_pos: bevy::math::Vec2) -> usize {

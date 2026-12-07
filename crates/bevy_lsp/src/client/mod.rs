@@ -188,6 +188,7 @@ impl LspClient {
                                 reason: LspCrashReason::ConnectFailed {
                                     message: err.to_string(),
                                 },
+                                stderr: Vec::new(),
                             }
                             .into(),
                         );
@@ -202,6 +203,7 @@ impl LspClient {
                 pid,
             );
             let _aux = handle.auxiliary_tasks;
+            let stderr = handle.stderr;
 
             let outcome = mainloop.run_buffered(reader, writer).await;
             info!(
@@ -226,6 +228,7 @@ impl LspClient {
                     LspServerCrashed {
                         entity: Entity::PLACEHOLDER,
                         reason,
+                        stderr: stderr.map(|tail| tail.lines()).unwrap_or_default(),
                     }
                     .into(),
                 );

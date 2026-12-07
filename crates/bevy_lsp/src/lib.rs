@@ -41,7 +41,7 @@ pub use crate::routing::{LspAttachedDocuments, LspDocumentOf, LspRequestOrigins}
 pub use crate::transport::StdioTransport;
 #[cfg(target_arch = "wasm32")]
 pub use crate::transport::WebSocketTransport;
-pub use crate::transport::{LspTransport, TransportHandle};
+pub use crate::transport::{LspTransport, StderrTail, TransportHandle};
 pub use crate::types::{
     ByteOffset, CharOffset, JsonRpcErrorCode, LspDocumentVersion, LspInboundRequestId,
     LspLanguageId, LspMethod, LspRequestId,

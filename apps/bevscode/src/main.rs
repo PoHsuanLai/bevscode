@@ -1,4 +1,6 @@
 //! `bevscode [PATH]`: open a directory as the workspace, or a file in it.
+//! With `BEVSCODE_SCREENSHOT` or `BEVSCODE_SCRIPT` set it runs headless
+//! (`bevscode_headless`).
 
 use bevscode_app::{workspace_for, IdePlugin, WidgetPlugins};
 use bevy::feathers::theme::UiTheme;
@@ -28,14 +30,16 @@ fn main() -> AppExit {
         }
     };
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "bevscode".into(),
-                resolution: (1280, 800).into(),
+        .add_plugins(bevscode_headless::headless_from_env(DefaultPlugins.set(
+            WindowPlugin {
+                primary_window: Some(Window {
+                    title: "bevscode".into(),
+                    resolution: (1280, 800).into(),
+                    ..default()
+                }),
                 ..default()
-            }),
-            ..default()
-        }))
+            },
+        )))
         .add_plugins(WidgetPlugins)
         .insert_resource(UiTheme(bevscode::dark_theme()))
         .add_plugins(IdePlugin { workspace, file })

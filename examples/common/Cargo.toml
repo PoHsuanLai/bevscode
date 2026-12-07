@@ -28,9 +28,9 @@ bevy_lsp = { path = "../../crates/bevy_lsp", optional = true }
 lsp-types = { workspace = true, optional = true }
 bevy_terminal_emulator = { path = "../../crates/bevy_terminal_emulator", optional = true }
 
-# The headless screenshots: winit to disable, the GPU readback, PNG output.
+# Headless runs.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-bevy = { workspace = true, features = ["bevy_render", "bevy_winit", "custom_cursor", "x11", "png"] }
+bevscode_headless = { path = "../../crates/bevscode_headless" }
 
 [features]
 # `terminal` by default; `wasm_lsp` turns it off.

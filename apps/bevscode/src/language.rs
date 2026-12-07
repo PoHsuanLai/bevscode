@@ -13,6 +13,8 @@ use bevy_lsp::{LspClient, LspOutbound, LspRequest};
 pub struct Language {
     /// The LSP language id.
     pub id: &'static str,
+    /// The name shown in the status bar.
+    pub name: &'static str,
     pub extensions: &'static [&'static str],
     /// The language server's command and arguments, if the app starts one.
     pub server: Option<(&'static str, &'static [&'static str])>,
@@ -24,24 +26,28 @@ pub struct Language {
 pub const LANGUAGES: &[Language] = &[
     Language {
         id: "rust",
+        name: "Rust",
         extensions: &["rs"],
         server: Some(("rust-analyzer", &[])),
         grammar: "rust",
     },
     Language {
         id: "c",
+        name: "C",
         extensions: &["c", "h"],
         server: Some(("clangd", &[])),
         grammar: "c",
     },
     Language {
         id: "python",
+        name: "Python",
         extensions: &["py"],
         server: Some(("pyright-langserver", &["--stdio"])),
         grammar: "python",
     },
     Language {
         id: "toml",
+        name: "TOML",
         extensions: &["toml"],
         server: None,
         grammar: "toml",
@@ -54,16 +60,34 @@ pub fn language_for(path: &Path) -> Option<&'static Language> {
     LANGUAGES.iter().find(|l| l.extensions.contains(&ext))
 }
 
-/// The running language servers, one `LspClient` entity per language id.
+/// The running language servers, one `LspClient` entity per language id,
+/// and why each server that stopped did.
 #[derive(Resource, Default)]
 pub struct LanguageServers {
     clients: HashMap<&'static str, Entity>,
+    failures: HashMap<&'static str, String>,
 }
 
 impl LanguageServers {
     /// The running server for the language `id`, if any.
     pub fn get(&self, id: &str) -> Option<Entity> {
         self.clients.get(id).copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&mut self, id: &'static str, client: Entity) {
+        self.clients.insert(id, client);
+    }
+
+    /// Whether any server stopped and hasn't been started again.
+    pub fn any_failed(&self) -> bool {
+        !self.failures.is_empty()
+    }
+
+    /// Why the server for the language `id` stopped, until it is started
+    /// again.
+    pub fn failure(&self, id: &str) -> Option<&str> {
+        self.failures.get(id).map(String::as_str)
     }
 
     /// The server for `language`, started (and sent `initialize` with
@@ -81,6 +105,7 @@ impl LanguageServers {
         }
         let (command, args) = language.server?;
         let root_uri = lsp_types::Url::from_directory_path(root).ok()?;
+        self.failures.remove(language.id);
         let mut client = LspClient::new();
         client.start(command, args);
         let client = commands.spawn((client, Name::new(command))).id();
@@ -96,24 +121,46 @@ impl LanguageServers {
     }
 }
 
-/// A server that couldn't start or died: say so in the log and forget it,
-/// so the next file of its language starts it again. Despawning the client
-/// detaches its editors.
+/// A server that couldn't start or died: keep why (the status bar shows
+/// it), say so in the log, and forget the server, so the next file of its
+/// language starts it again. Despawning the client detaches its editors.
+///
+/// The crash also reaches each document attached to the server (the
+/// editors): only the app's own clients are handled, or the editor would
+/// be despawned with them.
 pub(crate) fn forget_crashed_server(
     crashed: On<bevy_lsp::LspServerCrashed>,
     names: Query<&Name>,
     mut servers: ResMut<LanguageServers>,
     mut commands: Commands,
 ) {
+    let servers = &mut *servers;
+    let Some(language) = servers
+        .clients
+        .iter()
+        .find_map(|(&language, &client)| (client == crashed.entity).then_some(language))
+    else {
+        return;
+    };
     let name = names
         .get(crashed.entity)
         .map_or("language server", |n| n.as_str());
-    warn!("{name} stopped: {:?}", crashed.reason);
-    servers
-        .clients
-        .retain(|_, client| *client != crashed.entity);
+    let why = failure_message(&crashed);
+    warn!("{name} stopped: {why}");
+    servers.clients.remove(language);
+    servers.failures.insert(language, why);
     if let Ok(mut client) = commands.get_entity(crashed.entity) {
         client.despawn();
+    }
+}
+
+/// What to say about a server that stopped: its last line on stderr (a
+/// rustup proxy's "error: Unknown binary 'rust-analyzer' …"), else the
+/// reason the client saw.
+fn failure_message(crashed: &bevy_lsp::LspServerCrashed) -> String {
+    match crashed.stderr.last() {
+        Some(line) => line.clone(),
+        None => crashed.reason.to_string(),
     }
 }
 
@@ -147,10 +194,59 @@ mod tests {
             reason: bevy_lsp::LspCrashReason::ConnectFailed {
                 message: "not found".into(),
             },
+            stderr: Vec::new(),
         });
         app.world_mut().flush();
-        assert_eq!(app.world().resource::<LanguageServers>().get("rust"), None);
+        let servers = app.world().resource::<LanguageServers>();
+        assert_eq!(servers.get("rust"), None);
+        assert_eq!(
+            servers.failure("rust"),
+            Some("transport connect failed: not found")
+        );
         assert!(app.world().get_entity(client).is_err());
+    }
+
+    /// The crash reaches the server's documents too; an editor used to be
+    /// despawned with its server (the window was left with no editor).
+    #[test]
+    fn a_crash_leaves_the_servers_editors() {
+        let mut app = App::new();
+        app.init_resource::<LanguageServers>()
+            .add_observer(forget_crashed_server);
+        let client = app.world_mut().spawn(Name::new("rust-analyzer")).id();
+        let editor = app.world_mut().spawn(Name::new("CodeEditor")).id();
+        app.world_mut()
+            .resource_mut::<LanguageServers>()
+            .insert_for_test("rust", client);
+        for entity in [editor, client] {
+            app.world_mut().trigger(bevy_lsp::LspServerCrashed {
+                entity,
+                reason: bevy_lsp::LspCrashReason::UnexpectedExit,
+                stderr: Vec::new(),
+            });
+        }
+        app.world_mut().flush();
+        assert!(app.world().get_entity(editor).is_ok());
+        assert!(app.world().get_entity(client).is_err());
+        assert!(app.world().resource::<LanguageServers>().any_failed());
+    }
+
+    /// The server's own last word wins over the client's view of the exit.
+    #[test]
+    fn a_failure_says_what_the_server_printed() {
+        let crashed = |stderr: &[&str]| bevy_lsp::LspServerCrashed {
+            entity: Entity::PLACEHOLDER,
+            reason: bevy_lsp::LspCrashReason::UnexpectedExit,
+            stderr: stderr.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(
+            failure_message(&crashed(&["info: syncing", "error: Unknown binary"])),
+            "error: Unknown binary"
+        );
+        assert_eq!(
+            failure_message(&crashed(&[])),
+            "language server exited unexpectedly"
+        );
     }
 
     #[test]

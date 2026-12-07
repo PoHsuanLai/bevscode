@@ -80,6 +80,10 @@ pub struct LspServerInitFailed {
 pub struct LspServerCrashed {
     pub entity: Entity,
     pub reason: LspCrashReason,
+    /// The server's last lines on stderr, oldest first, where the
+    /// transport has them (stdio): often the reason it stopped, such as a
+    /// rustup proxy's "Unknown binary 'rust-analyzer'".
+    pub stderr: Vec<String>,
 }
 
 /// Emitted when the server acknowledges an LSP `shutdown` request.
