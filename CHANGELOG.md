@@ -1229,7 +1229,13 @@ the way span decorations are.
   terminal's components: `bevy_terminal_emulator` isn't published, so a
   dependency on it would keep bevscode off crates.io. The app copies the
   colours in; `examples/support/terminal_theme.rs` is the system, and the
-  `terminal_editor` example uses it with `bevscode::dark_theme()`.
+  `terminal_editor` example uses it with `bevscode::dark_theme()`. It
+  follows theme changes, new terminals and their surface context
+  (`ThemeContext`), and leaves alone colours a terminal lacks.
+- **Fixed (terminal):** changing a terminal's `TerminalPalette`, `TextColor`
+  or `TerminalDefaultBackground` recolours the text already on screen.
+  The styled lines were cached by the screen's sequence number alone, so
+  only lines written afterwards took the new colours.
 
 ### Migration
 

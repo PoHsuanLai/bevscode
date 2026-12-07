@@ -41,3 +41,51 @@ fn a_terminal_takes_the_themes_colours() {
         colors.text.unwrap()
     );
 }
+
+/// Review of #66: a terminal missing one colour component matched nothing,
+/// so none of its colours were themed.
+#[test]
+fn a_terminal_missing_a_colour_component_is_still_themed() {
+    let mut world = World::new();
+    let theme = UiTheme(bevscode::dark_theme());
+    let colors = bevscode::terminal_colors(&theme, Default::default());
+    world.insert_resource(theme);
+    let terminal = world.spawn(TerminalView).id();
+    world
+        .entity_mut(terminal)
+        .remove::<bevy_instanced_text::TextSelectionColor>();
+    world
+        .run_system_once(terminal_theme::theme_terminals)
+        .unwrap();
+    assert_eq!(
+        world.get::<BackgroundColor>(terminal).unwrap().0,
+        colors.background.unwrap()
+    );
+}
+
+/// Review of #66: moving a terminal onto another surface (Feathers'
+/// `ThemeContext`) didn't re-theme it.
+#[test]
+fn a_new_surface_context_rethemes_the_terminal() {
+    use bevy::feathers::theme::{SurfaceLevel, ThemeContext};
+    use bevy::feathers::tokens::semantic;
+    let raised = Color::srgb(0.2, 0.1, 0.3);
+    let mut props = bevscode::dark_theme();
+    props
+        .semantic_overrides
+        .entry(SurfaceLevel::Highest)
+        .or_default()
+        .insert(semantic::SURFACE_PANE_BODY, raised);
+    let mut world = World::new();
+    world.insert_resource(UiTheme(props));
+    let terminal = world.spawn(TerminalView).id();
+    // One system across runs, so it sees only what changed since.
+    let theme_terminals = world.register_system(terminal_theme::theme_terminals);
+    world.run_system(theme_terminals).unwrap();
+    assert_ne!(world.get::<BackgroundColor>(terminal).unwrap().0, raised);
+    world
+        .entity_mut(terminal)
+        .insert(ThemeContext(SurfaceLevel::Highest));
+    world.run_system(theme_terminals).unwrap();
+    assert_eq!(world.get::<BackgroundColor>(terminal).unwrap().0, raised);
+}

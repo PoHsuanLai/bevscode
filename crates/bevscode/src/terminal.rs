@@ -3,28 +3,9 @@
 //! bevscode doesn't depend on `bevy_terminal_emulator` (it isn't published:
 //! wezterm's crates aren't on crates.io), so it doesn't write the
 //! terminal's components itself. The app copies [`TerminalColors`] into
-//! them, a few lines:
-//!
-//! ```rust,ignore
-//! fn theme_terminals(
-//!     theme: Res<UiTheme>,
-//!     mut terminals: Query<(Ref<TerminalView>, &mut TerminalPalette, &mut TerminalDefaultBackground,
-//!                           &mut BackgroundColor, &mut TextColor, &mut TextCursorColor,
-//!                           &mut TextSelectionColor)>,
-//! ) {
-//!     for (view, mut palette, mut default_bg, mut bg, mut text, mut caret, mut selection) in &mut terminals {
-//!         if !(theme.is_changed() || view.is_added()) { continue; }
-//!         let colors = bevscode::terminal_colors(&theme, SurfaceLevel::default());
-//!         if let Some(c) = colors.background { default_bg.0 = c; bg.0 = c; }
-//!         if let Some(c) = colors.text { text.0 = c; }
-//!         if let Some(c) = colors.caret { caret.0 = c; }
-//!         if let Some(c) = colors.selection { selection.0 = c; }
-//!         for (slot, c) in palette.ansi.iter_mut().zip(colors.ansi) {
-//!             if let Some(c) = c { *slot = c; }
-//!         }
-//!     }
-//! }
-//! ```
+//! them; `examples/support/terminal_theme.rs` in the repository is that
+//! system (it follows theme changes, new terminals and their surface
+//! context, like bevscode's own sync).
 
 use bevy::feathers::theme::{SurfaceLevel, ThemeToken, UiTheme};
 use bevy::prelude::*;
@@ -35,6 +16,7 @@ use crate::tokens::*;
 /// The theme's `bevscode.terminal.*` colours. `None` where the theme lacks
 /// the token: the terminal keeps its own colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct TerminalColors {
     pub background: Option<Color>,
     pub text: Option<Color>,

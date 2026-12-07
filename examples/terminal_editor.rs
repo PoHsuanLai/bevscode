@@ -59,7 +59,10 @@ fn main() {
         .add_plugins(TerminalPlugins)
         // bevscode's dark theme; the terminal takes its colours from it.
         .insert_resource(bevy::feathers::theme::UiTheme(bevscode::dark_theme()))
-        .add_systems(PostUpdate, terminal_theme::theme_terminals)
+        .add_systems(
+            Update,
+            terminal_theme::theme_terminals.before(TerminalSnapshotSet),
+        )
         .add_systems(Startup, layout_panes)
         .add_systems(PostStartup, setup_editor_content)
         .run();
