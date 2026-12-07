@@ -541,6 +541,11 @@ fn pipeline_consistency_after_repeated_line_deletion() {
             .map(|s| s.len() + 1)
             .sum::<usize>()
             .saturating_sub(1);
+        let input_before = app
+            .world()
+            .get::<SyntaxTree>(entity)
+            .unwrap()
+            .input_version();
         replace_bytes(app, entity, newline_byte..newline_byte + 1, "", to_rope);
 
         // One frame: edit events processed, produce_line_styles runs.
@@ -567,7 +572,10 @@ fn pipeline_consistency_after_repeated_line_deletion() {
         // Wait for reparse to complete before the next edit.
         run_until(app, entity, Duration::from_secs(5), |w, e| {
             w.get::<SyntaxTree>(e)
-                .map(|st| st.content_version() == Some(st.input_version()))
+                .map(|st| {
+                    st.input_version() > input_before
+                        && st.content_version() == Some(st.input_version())
+                })
                 .unwrap_or(false)
         });
     };

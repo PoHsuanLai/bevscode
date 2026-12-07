@@ -43,23 +43,17 @@ fn setup(mut commands: Commands) {
     ));
 }
 
-// On every change: report the edit, then hand over the new text.
-fn on_change(commands: &mut Commands, entity: Entity, edit: ts::InputEdit, text: Rope, tree: &mut SyntaxTree) {
-    tree.edit(edit);
+// On every change: report the edit (without flagging the tree as changed;
+// new trees are announced by `SyntaxTreeUpdated`), then hand over the text.
+fn on_change(
+    commands: &mut Commands,
+    entity: Entity,
+    tree: &mut Mut<SyntaxTree>,
+    edit: ts::InputEdit,
+    text: Rope,
+) {
+    tree.bypass_change_detection().edit(edit);
     commands.entity(entity).insert(ParseInput(text));
-}
-
-fn main() {}"),
-        version: 1,
-    }));
-    commands.spawn((
-        TreeSitterGrammar::new(
-            arborium::lang_rust::language().into(),
-            arborium::lang_rust::HIGHLIGHTS_QUERY,
-        ),
-        SyntaxTree::default(),
-        ParseSourceComp::new(MyParseSource(buf)),
-    ));
 }
 
 fn main() {
