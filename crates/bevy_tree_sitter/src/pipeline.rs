@@ -75,6 +75,9 @@ const HUGE_EDIT_BYTES: usize = 64 * 1024;
 const MAX_PENDING_EDITS: usize = 1024;
 
 /// A parse landed on `entity`: its [`SyntaxTree`] has a new tree.
+///
+/// A parse that fails triggers nothing (it logs a warning); its entity just
+/// loses [`Parsing`].
 #[derive(EntityEvent, Clone, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Debug, PartialEq)]
 pub struct SyntaxTreeUpdated {
@@ -84,7 +87,8 @@ pub struct SyntaxTreeUpdated {
     pub changed_rows: Option<Range<u32>>,
 }
 
-/// On an entity while a parse of its text is running.
+/// On an entity while a parse of its text is running. Removed when the parse
+/// lands or fails, or when the entity loses its grammar, source or tree.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Debug, Default)]
 pub struct Parsing;
@@ -108,8 +112,8 @@ impl SyntaxTree {
     /// Records a change to the source text. Call it for every edit, in
     /// order, before the source reports its new version.
     ///
-    /// Call it through `bypass_change_detection` to keep `Changed<SyntaxTree>`
-    /// meaning "a new tree landed".
+    /// Call it through `bypass_change_detection`: an edit isn't a new tree
+    /// (those are announced by [`SyntaxTreeUpdated`]).
     pub fn edit(&mut self, edit: ts::InputEdit) {
         if self.tree.is_none() && !self.parsing {
             // The next parse is a full one; nothing to keep.
@@ -164,6 +168,15 @@ impl SyntaxTree {
         }
     }
 
+    /// The running parse will never land (its entity lost a grammar,
+    /// source or tree): forget it, and parse in full next time.
+    fn abandon_parse(&mut self) {
+        self.parsing = false;
+        self.needs_full_parse = true;
+        self.pending_rows = None;
+        self.edits.clear();
+    }
+
     /// A parse of `content_version` produced no tree: keep the old one,
     /// re-parse it all next time, and don't retry this version.
     fn fail_parse(&mut self, content_version: u64) {
@@ -201,6 +214,24 @@ impl Default for ParseState {
     fn default() -> Self {
         Self::Idle(None)
     }
+}
+
+/// A parse target lost a part `parse_dirty` needs: drop its running parse
+/// (the task is cancelled when dropped) and its [`Parsing`] marker.
+pub(crate) fn abandon_parse_on_remove<C: Component>(
+    removed: On<Remove<C>>,
+    mut targets: Query<(&mut ParseState, Option<&mut SyntaxTree>), With<Parsing>>,
+    mut commands: Commands,
+) {
+    let entity = removed.event().entity;
+    let Ok((mut state, syntax)) = targets.get_mut(entity) else {
+        return;
+    };
+    *state = ParseState::Idle(None);
+    if let Some(mut syntax) = syntax {
+        syntax.bypass_change_detection().abandon_parse();
+    }
+    commands.entity(entity).try_remove::<Parsing>();
 }
 
 pub(crate) fn parse_dirty(
@@ -270,7 +301,7 @@ pub(crate) fn parse_dirty(
                     syntax.finish_parse(tree, content_version);
                     commands.trigger(SyntaxTreeUpdated {
                         entity,
-                        changed_rows: dirty_rows.map(|(lo, hi)| lo..hi + 1),
+                        changed_rows: dirty_rows.map(|(lo, hi)| lo..hi.saturating_add(1)),
                     });
                 } else {
                     warn!("tree-sitter: parsing {entity}'s text failed; keeping its old tree");

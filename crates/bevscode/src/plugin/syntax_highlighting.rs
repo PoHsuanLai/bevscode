@@ -402,7 +402,8 @@ pub(crate) fn record_edits_for_incremental_parsing(
                 ),
             };
 
-            // Bypassed: `Changed<SyntaxTree>` means a new tree landed.
+            // Bypassed: an edit isn't a new tree; landed trees are announced
+            // by `SyntaxTreeUpdated`.
             syntax_tree.bypass_change_detection().edit(edit);
         }
     }

@@ -315,3 +315,26 @@ fn each_landed_parse_is_announced_on_its_entity() {
     };
     assert_eq!((per_entity(a), per_entity(b)), (2, 1));
 }
+
+/// A target that loses its grammar mid-parse drops the parse and its
+/// `Parsing` marker; given a grammar again, it parses its current text.
+#[test]
+fn losing_the_grammar_mid_parse_clears_parsing() {
+    let mut app = host_app();
+    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
+    app.update();
+    assert!(app.world().entity(a).contains::<Parsing>());
+
+    app.world_mut().entity_mut(a).remove::<TreeSitterGrammar>();
+    app.update();
+    assert!(!app.world().entity(a).contains::<Parsing>());
+
+    replace(&mut app, a, &text_a, 8..8, " 1 ");
+    app.world_mut().entity_mut(a).insert(rust());
+    update_until(&mut app, |app| parsed_version(app, a) == 2);
+    assert_eq!(
+        parsed_text(&app, a, &text_a).as_deref(),
+        Some("fn a() { 1 }\n")
+    );
+    assert_eq!(last_rows(&app, a), None, "it re-parses in full");
+}

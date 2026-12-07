@@ -1,7 +1,10 @@
 use bevy_app::{App, Plugin, Update};
 use bevy_ecs::prelude::*;
 
-use crate::pipeline::{parse_dirty, Parsing, SyntaxTreeUpdated};
+use crate::pipeline::{
+    abandon_parse_on_remove, parse_dirty, ParseSourceComp, Parsing, SyntaxTree, SyntaxTreeUpdated,
+};
+use crate::TreeSitterGrammar;
 
 /// Where parses start and land, in [`Update`]. Order a system that edits a
 /// source `.before(SyntaxParseSystems)` so the parse sees the edit that
@@ -20,6 +23,9 @@ impl Plugin for TreeSitterPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Parsing>()
             .register_type::<SyntaxTreeUpdated>()
+            .add_observer(abandon_parse_on_remove::<TreeSitterGrammar>)
+            .add_observer(abandon_parse_on_remove::<ParseSourceComp>)
+            .add_observer(abandon_parse_on_remove::<SyntaxTree>)
             .add_systems(Update, parse_dirty.in_set(SyntaxParseSystems));
     }
 }
