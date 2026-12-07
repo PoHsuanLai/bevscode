@@ -11,7 +11,12 @@
 //! stops are left in [`PendingSnippet`] for a tabstop session to take up.
 //!
 //! Nothing here reads LSP types or settings. Adding [`WordCompletion`] (or
-//! [`CompletionMenu`]) to an editor is enough to use it.
+//! [`CompletionMenu`]) to an editor is enough to open, fill and accept it.
+//! The editor maps no keys to it: without `bevy_code_editor_lsp`, which
+//! opens it after typing and gives it Up/Down/Enter/Tab/Escape, the app
+//! binds keys to [`RequestCompletion`], [`ApplyCompletion`] and
+//! [`DismissCompletion`] (the selection moves with
+//! [`CompletionMenu::select_next`] and kin).
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -199,7 +204,8 @@ impl Default for WordCompletion {
 /// Open from [`RequestCompletion`] until the caret leaves the word being
 /// completed, an entry is accepted, it is dismissed, or the editor loses
 /// focus. While open it follows the typed word (its [`query`](Self::query))
-/// and shows the entries matching it, if any.
+/// and shows the entries matching it, if any. Run by [`CompletionPlugin`]
+/// (in `CodeEditorPlugins`): without it the menu never opens.
 #[derive(Component, Default, Debug, Reflect)]
 #[reflect(Component, Default, Debug)]
 pub struct CompletionMenu {
@@ -486,7 +492,8 @@ pub struct CompletionAccepted {
 /// tabstops start. [`ApplyCompletion`] inserts it when the entry has
 /// [`stops`](CompletionEdit::stops); a tabstop session (such as
 /// `bevy_code_editor_lsp`'s) removes it once the edit applied, after
-/// [`follow_completion_query`]. The next accept replaces it.
+/// [`follow_completion_query`]. One nobody claimed is dropped at the end
+/// of the frame its edit applied in. The next accept replaces it.
 #[derive(Component, Clone, Debug)]
 pub struct PendingSnippet {
     /// The revision `start` is in.
@@ -707,6 +714,20 @@ pub(crate) fn on_apply_completion(
     });
 }
 
+/// Drop a [`PendingSnippet`] no tabstop session took up once its edit has
+/// applied (the buffer moved past its revision): the editor has no session
+/// of its own, and a stale one mustn't start later.
+fn drop_unclaimed_snippets(
+    snippets: Query<(Entity, &PendingSnippet, &InstancedText<RopeBuffer>)>,
+    mut commands: Commands,
+) {
+    for (entity, pending, buffer) in &snippets {
+        if buffer.revision() != pending.at {
+            commands.entity(entity).remove::<PendingSnippet>();
+        }
+    }
+}
+
 /// The completion menu's behaviour: opening on [`RequestCompletion`],
 /// following the typed word, closing on blur or [`DismissCompletion`], and
 /// accepting through [`ApplyCompletion`]. In
@@ -724,7 +745,10 @@ impl Plugin for CompletionPlugin {
             .add_systems(Update, close_completion_on_blur)
             .add_systems(
                 PostUpdate,
-                follow_completion_query.in_set(crate::input::queue_filter::AfterEditSet),
+                (
+                    follow_completion_query.in_set(crate::input::queue_filter::AfterEditSet),
+                    drop_unclaimed_snippets.after(crate::input::queue_filter::AfterEditSet),
+                ),
             );
     }
 }
@@ -875,5 +899,55 @@ mod tests {
             .to_string();
         assert_eq!(text, "alphabet beta alphabet");
         assert!(!app.world().get::<CompletionMenu>(editor).unwrap().is_open());
+    }
+
+    /// With no tabstop session, an accepted snippet's `PendingSnippet`
+    /// doesn't linger.
+    #[test]
+    fn an_unclaimed_snippet_is_dropped_once_its_text_lands() {
+        use crate::input::commands::{ApplyCompletion, RequestCompletion};
+        use crate::test_support::{input_app, press_key, spawn_focused_editor};
+        use bevy::input::keyboard::Key;
+
+        let mut app = input_app();
+        let editor = spawn_focused_editor(&mut app, "f");
+        app.world_mut()
+            .entity_mut(editor)
+            .insert(CompletionMenu::default());
+        press_key(&mut app, KeyCode::End, Key::End, None);
+        app.update();
+        app.world_mut()
+            .trigger(RequestCompletion { entity: editor });
+        app.update();
+        let mut menu = app.world_mut().get_mut::<CompletionMenu>(editor).unwrap();
+        menu.set_entries(
+            CompletionSource::Service,
+            vec![CompletionEntry {
+                label: "foo".into(),
+                edit: CompletionEdit {
+                    range: 0..1,
+                    text: "foo()".into(),
+                    stops: vec![SnippetStop { id: 1, range: 4..4 }],
+                },
+                ..default()
+            }],
+            false,
+            None,
+        );
+        app.world_mut().trigger(ApplyCompletion {
+            entity: editor,
+            item_index: 0,
+        });
+        app.world_mut().flush();
+        assert!(app.world().get::<PendingSnippet>(editor).is_some());
+        app.update();
+        let text = app
+            .world()
+            .get::<InstancedText<RopeBuffer>>(editor)
+            .unwrap()
+            .rope()
+            .to_string();
+        assert_eq!(text, "foo()");
+        assert!(app.world().get::<PendingSnippet>(editor).is_none());
     }
 }

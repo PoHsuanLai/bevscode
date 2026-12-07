@@ -67,7 +67,10 @@ pub struct RenderingSet;
 pub struct EditorSetupSet;
 
 /// Core editor plugin -- systems, observers, and event wiring.
-/// Most hosts should use [`CodeEditorPlugins`] instead.
+/// Most hosts should use [`CodeEditorPlugins`] instead. A host building its
+/// own list adds the group's other plugins it wants; without
+/// [`CompletionPlugin`](crate::completion::CompletionPlugin), a
+/// `CompletionMenu` never opens.
 #[derive(Default)]
 pub struct CodeEditorPlugin;
 

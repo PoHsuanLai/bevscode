@@ -107,8 +107,9 @@ pub struct ToggleGotoLine {
 
 /// Open the [`CompletionMenu`](crate::completion::CompletionMenu) for the
 /// word at the primary caret, asking its providers for entries. The editor
-/// triggers this itself after a trigger character or a long enough word.
-/// Ignored when the editor is read-only.
+/// doesn't trigger it on its own: an app key does, or a provider after
+/// typing (the language-server adapter does). Ignored when the editor is
+/// read-only.
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]
 pub struct RequestCompletion {

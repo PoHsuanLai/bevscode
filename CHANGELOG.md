@@ -1077,10 +1077,12 @@ the way span decorations are.
 - New `completion::CompletionPlugin` in `CodeEditorPlugins`. It opens the
   menu, follows the typed word, closes it on blur or `DismissCompletion`,
   and accepts entries. Buffer-word completion (`WordCompletion`) now works
-  with no language server: trigger `RequestCompletion` from a key, and
-  `ApplyCompletion` accepts.
+  with no language server, but the editor maps no keys to the menu: the
+  app binds `RequestCompletion`, `ApplyCompletion`, `DismissCompletion`
+  and the selection (`CompletionMenu::select_next` and kin) itself.
 - An accepted snippet is left in the new public `PendingSnippet` for a
-  tabstop session to take up. The adapter's session does.
+  tabstop session to take up. The adapter's session does; one nobody
+  claims is dropped once its edit has applied.
 - `CompletionMenu` no longer requires `LspConfig` in the editor crate. The
   adapter adds that requirement when it is used.
 - `bevy_code_editor` has the `fuzzy` feature again (`FuzzyMatcher`).
