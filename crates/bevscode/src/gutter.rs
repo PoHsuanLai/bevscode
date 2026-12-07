@@ -35,7 +35,10 @@ use crate::types::{CodeEditor, FoldState, HoveredGutterLine};
 ///
 /// An entity holds one part component: a [`GlyphMargin`] and
 /// [`ChangeBars`] on one node would be sized as the first and draw both.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+///
+/// Derives `FromTemplate` like `ChildOf`, so a scene names the editor:
+/// `bsn! { #editor CodeEditor } ... FoldGutter EditorPartOf(#editor)`.
+#[derive(Component, FromTemplate, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Component, Debug, PartialEq)]
 #[relationship(relationship_target = EditorParts)]
 pub struct EditorPartOf(pub Entity);
@@ -352,18 +355,31 @@ type HoverEditors<'w, 's> = Query<
 
 /// Hovering a part sets its editor's [`HoveredGutterLine`] (which
 /// `Folding::show_controls::Mouseover` shows a chevron on).
-pub(crate) fn on_part_hover(trigger: On<PointerMove>, parts: PartHit, mut editors: HoverEditors) {
+pub(crate) fn on_part_hover(
+    trigger: On<PointerMove>,
+    parts: PartHit,
+    toggles: Query<&crate::plugin::gutter_decorations::GutterFoldChevron>,
+    mut editors: HoverEditors,
+) {
     let event = trigger.event();
     let Ok((part_of, computed)) = parts.get(event.entity) else {
-        return;
-    };
-    let Some(local) = crate::input::mouse::hit_to_local_px(&event.hit, computed) else {
         return;
     };
     let Ok((visible, scroll, mut hovered)) = editors.get_mut(part_of.0) else {
         return;
     };
-    let line = visible.line_at_y(local.y, scroll.y).map(|l| l as usize);
+    let original = trigger.original_event_target();
+    let line = if original == event.entity {
+        let Some(local) = crate::input::mouse::hit_to_local_px(&event.hit, computed) else {
+            return;
+        };
+        visible.line_at_y(local.y, scroll.y).map(|l| l as usize)
+    } else if let Ok(toggle) = toggles.get(original) {
+        // Over a fold toggle: its line (the hit is measured in the toggle).
+        Some(toggle.line)
+    } else {
+        return;
+    };
     if hovered.0 != line {
         hovered.0 = line;
     }
@@ -397,11 +413,15 @@ type FoldPressEditors<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-/// A primary press on a [`FoldGutter`] toggles the fold starting on the
-/// line under it.
+/// A primary press on a [`FoldGutter`] beside a fold toggle toggles the
+/// fold starting on the line under it. (A press on the toggle itself is
+/// the toggle's: it proposes `ValueChange<bool>`, see
+/// [`on_fold_toggle_change`]. Without Bevy's `CheckboxPlugin` the press
+/// reaches the part, which toggles the toggle's line.)
 pub(crate) fn on_fold_gutter_press(
     trigger: On<PointerPress>,
     parts: Query<(&EditorPartOf, &ComputedNode), With<FoldGutter>>,
+    toggles: Query<&crate::plugin::gutter_decorations::GutterFoldChevron>,
     mut editors: FoldPressEditors,
 ) {
     let event = trigger.event();
@@ -411,19 +431,26 @@ pub(crate) fn on_fold_gutter_press(
     let Ok((part_of, computed)) = parts.get(event.entity) else {
         return;
     };
-    let Some(local) = crate::input::mouse::hit_to_local_px(&event.hit, computed) else {
-        return;
-    };
     let Ok((visible, scroll, mut folds, folding)) = editors.get_mut(part_of.0) else {
         return;
     };
     if !folding.enabled {
         return;
     }
-    let Some(line) = visible.line_at_y(local.y, scroll.y) else {
+    let original = trigger.original_event_target();
+    let line = if original == event.entity {
+        let Some(local) = crate::input::mouse::hit_to_local_px(&event.hit, computed) else {
+            return;
+        };
+        let Some(line) = visible.line_at_y(local.y, scroll.y) else {
+            return;
+        };
+        line as usize
+    } else if let Ok(toggle) = toggles.get(original) {
+        toggle.line
+    } else {
         return;
     };
-    let line = line as usize;
     if folds.is_foldable_line(line) {
         folds.toggle_fold_at_line(line);
     }
@@ -438,6 +465,9 @@ pub(crate) fn on_glyph_margin_press(
     mut commands: Commands,
 ) {
     let event = trigger.event();
+    if trigger.original_event_target() != event.entity {
+        return;
+    }
     let Ok((part_of, computed)) = parts.get(event.entity) else {
         return;
     };
@@ -455,6 +485,94 @@ pub(crate) fn on_glyph_margin_press(
         line: line as usize,
         button: event.button,
     });
+}
+
+type ToggleEditors<'w, 's> =
+    Query<'w, 's, (&'static mut FoldState, &'static crate::settings::Folding), With<CodeEditor>>;
+
+/// The press a fold toggle's click will finish: its button and the line
+/// the toggle showed then (pooled toggles move between lines).
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct TogglePress {
+    button: PointerButton,
+    line: usize,
+}
+
+/// Record each press on a fold toggle, so its `ValueChange` can be
+/// checked against it.
+pub(crate) fn on_fold_toggle_press(
+    press: On<PointerPress>,
+    toggles: Query<&crate::plugin::gutter_decorations::GutterFoldChevron>,
+    mut commands: Commands,
+) {
+    if press.original_event_target() != press.entity {
+        return;
+    }
+    if let Ok(toggle) = toggles.get(press.entity) {
+        commands.entity(press.entity).insert(TogglePress {
+            button: press.button,
+            line: toggle.line,
+        });
+    }
+}
+
+/// A fold toggle's `ValueChange<bool>` (`true` = expanded) folds or
+/// unfolds its region; the toggle's `Checked` then follows `FoldState`.
+/// Only a primary click, on the line the toggle showed when pressed,
+/// counts (Bevy's checkbox reports any button).
+pub(crate) fn on_fold_toggle_change(
+    change: On<bevy::ui_widgets::ValueChange<bool>>,
+    toggles: Query<(
+        &crate::plugin::gutter_decorations::GutterFoldChevron,
+        &ChildOf,
+        Option<&TogglePress>,
+    )>,
+    parts: Query<&EditorPartOf, With<FoldGutter>>,
+    mut editors: ToggleEditors,
+) {
+    let Ok((toggle, child_of, press)) = toggles.get(change.source) else {
+        return;
+    };
+    let Some(press) = press else {
+        return;
+    };
+    if press.button != PointerButton::Primary || press.line != toggle.line {
+        return;
+    }
+    let Ok(part_of) = parts.get(child_of.parent()) else {
+        return;
+    };
+    let Ok((mut folds, folding)) = editors.get_mut(part_of.0) else {
+        return;
+    };
+    if folding.enabled
+        && folds.is_foldable_line(toggle.line)
+        && folds.is_folded_line(toggle.line) == change.value
+    {
+        folds.toggle_fold_at_line(toggle.line);
+    }
+}
+
+/// A pressed fold toggle takes input focus (Bevy's checkbox does); give it
+/// straight back to the editor, so typing continues whether or not the
+/// press became a click.
+pub(crate) fn return_focus_from_toggles(
+    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
+    toggles: Query<&ChildOf, With<crate::plugin::gutter_decorations::GutterFoldChevron>>,
+    parts: Query<&EditorPartOf>,
+) {
+    let Some(mut focus) = focus else {
+        return;
+    };
+    let Some(focused) = focus.get() else {
+        return;
+    };
+    let Ok(child_of) = toggles.get(focused) else {
+        return;
+    };
+    if let Ok(part_of) = parts.get(child_of.parent()) {
+        focus.set(part_of.0, bevy::input_focus::FocusCause::Navigated);
+    }
 }
 
 /// A wheel over a part scrolls its editor.
@@ -494,6 +612,9 @@ pub(crate) fn on_line_numbers_press(
 ) {
     let event = trigger.event();
     if event.button != PointerButton::Primary {
+        return;
+    }
+    if trigger.original_event_target() != event.entity {
         return;
     }
     let Ok((part_of, computed)) = parts.get(event.entity) else {
@@ -565,6 +686,10 @@ impl Plugin for GutterPlugin {
                 .before(bevy::ui::UiSystems::Layout),
         );
         app.add_systems(
+            PreUpdate,
+            return_focus_from_toggles.after(bevy::picking::PickingSystems::Last),
+        );
+        app.add_systems(
             PostUpdate,
             crate::plugin::line_numbers::sync_line_numbers
                 .before(bevy::ui::UiSystems::Layout)
@@ -575,6 +700,8 @@ impl Plugin for GutterPlugin {
             .add_observer(on_fold_gutter_press)
             .add_observer(on_glyph_margin_press)
             .add_observer(on_line_numbers_press)
+            .add_observer(on_fold_toggle_change)
+            .add_observer(on_fold_toggle_press)
             .add_observer(forward_part_scroll)
             .add_observer(on_part_unlinked);
     }
@@ -583,6 +710,45 @@ impl Plugin for GutterPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A part in a scene names its editor with `#editor`, resolved like
+    /// `ChildOf` (design D20).
+    #[test]
+    fn a_scene_names_the_editor_a_part_shows() {
+        use bevy::scene::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::scene::ScenePlugin,
+        ));
+        let world = app.world_mut();
+        let row = world
+            .spawn_scene(bsn! {
+                Children [
+                    FoldGutter EditorPartOf(#editor)
+                    --
+                    LineNumbers EditorPartOf(#editor)
+                    --
+                    #editor
+                ]
+            })
+            .unwrap()
+            .id();
+        let children: Vec<Entity> = world.get::<Children>(row).unwrap().to_vec();
+        let editor = children[2];
+        assert_eq!(world.get::<Name>(editor).unwrap().as_str(), "editor");
+        for part in &children[..2] {
+            assert_eq!(
+                world.get::<EditorPartOf>(*part),
+                Some(&EditorPartOf(editor))
+            );
+        }
+        assert_eq!(
+            world.get::<EditorParts>(editor).unwrap().parts(),
+            &children[..2]
+        );
+    }
 
     #[test]
     fn digit_counts() {

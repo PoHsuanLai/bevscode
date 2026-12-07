@@ -1,4 +1,11 @@
-//! Fold-chevron SVG icons rendered in the gutter's chevron column.
+//! Fold toggles in a [`FoldGutter`]: one per visible fold start, each a
+//! Bevy [`Checkbox`](bevy::ui_widgets::Checkbox) that is
+//! [`Checked`](bevy::ui::Checked) while its region is expanded. A primary
+//! click proposes `ValueChange<bool>`; the editor applies it to its
+//! `FoldState` and the toggle follows the state. Toggles don't keep focus
+//! (the editor takes it back) and stop the presses they get from reaching
+//! the fold gutter.
+//!
 //! A single `chevron-down` handle is used for every chevron; folded
 //! chevrons rotate −90° around the icon centre over [`CHEVRON_ANIM_SECS`]
 //! using a cubic-out easing curve. The set of visible chevrons depends
@@ -36,9 +43,24 @@ type ChevronEditorsQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-/// Marker for a fold-chevron icon child node.
+type ChevronNodes<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut GutterFoldChevron,
+        &'static mut Node,
+        &'static mut ImageNode,
+        &'static mut ChevronRotation,
+        &'static mut Visibility,
+        Has<bevy::ui::Checked>,
+    ),
+>;
+
+/// A fold toggle: a `Checkbox` child of a [`FoldGutter`] for the fold
+/// starting on `line`, `Checked` while it is expanded.
 #[derive(Component, Reflect, Clone, Copy)]
 #[reflect(Component)]
+#[require(bevy::ui_widgets::Checkbox)]
 pub struct GutterFoldChevron {
     pub line: usize,
 }
@@ -89,13 +111,7 @@ pub(crate) fn sync_fold_chevron_icons(
     tokens: Option<Res<GutterTokens>>,
     parts: Query<(Entity, &EditorPartOf, Option<&Children>), With<FoldGutter>>,
     editors: ChevronEditorsQuery,
-    mut existing: Query<(
-        &mut GutterFoldChevron,
-        &mut Node,
-        &mut ImageNode,
-        &mut ChevronRotation,
-        &mut Visibility,
-    )>,
+    mut existing: ChevronNodes,
 ) {
     let Some(atlas) = atlas else {
         return;
@@ -130,7 +146,7 @@ pub(crate) fn sync_fold_chevron_icons(
             let target_angle = if *folded { -FRAC_PI_2 } else { 0.0 };
             let Some(geom) = RowGeometry::compute(line, visible, scroll.y) else {
                 if let Some(&entity) = pool.get(idx) {
-                    if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
+                    if let Ok((_, _, _, _, mut vis, _)) = existing.get_mut(entity) {
                         if *vis != Visibility::Hidden {
                             *vis = Visibility::Hidden;
                         }
@@ -151,9 +167,16 @@ pub(crate) fn sync_fold_chevron_icons(
                 (geom.top_px + (geom.line_height_px - icon_size) * 0.5 - optical_lift).round();
 
             if let Some(&entity) = pool.get(idx) {
-                if let Ok((mut chevron, mut node, mut image, mut rot, mut vis)) =
+                if let Ok((mut chevron, mut node, mut image, mut rot, mut vis, checked)) =
                     existing.get_mut(entity)
                 {
+                    if checked == *folded {
+                        if *folded {
+                            commands.entity(entity).remove::<bevy::ui::Checked>();
+                        } else {
+                            commands.entity(entity).insert(bevy::ui::Checked);
+                        }
+                    }
                     diff_place(&mut node, icon_left, icon_top, icon_size, icon_size);
                     if image.color != color {
                         image.color = color;
@@ -191,13 +214,12 @@ pub(crate) fn sync_fold_chevron_icons(
                             elapsed: CHEVRON_ANIM_SECS,
                         },
                         UiTransform::from_rotation(Rot2::radians(target_angle)),
-                        (
-                            bevy::picking::Pickable::IGNORE,
-                            Name::new("GutterFoldChevron"),
-                            ChildOf(part),
-                        ),
+                        (Name::new("GutterFoldChevron"), ChildOf(part)),
                     ))
                     .id();
+                if !*folded {
+                    commands.entity(id).insert(bevy::ui::Checked);
+                }
                 pool.push(id);
             }
         }
@@ -205,7 +227,7 @@ pub(crate) fn sync_fold_chevron_icons(
         // Pool entries past `desired.len()` came from a frame with more
         // chevrons (e.g. a region just collapsed); hide them.
         for &entity in pool.iter().skip(desired.len()) {
-            if let Ok((_, _, _, _, mut vis)) = existing.get_mut(entity) {
+            if let Ok((_, _, _, _, mut vis, _)) = existing.get_mut(entity) {
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }
