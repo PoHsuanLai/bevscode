@@ -120,8 +120,8 @@ fn setup_editor(
     }
 
     commands.entity(entity).insert(TreeSitterGrammar::new(
-        bevy_tree_sitter::arborium::lang_c::language().into(),
-        bevy_tree_sitter::arborium::lang_c::HIGHLIGHTS_QUERY,
+        bevy_tree_sitter::grammars::c::language().into(),
+        bevy_tree_sitter::grammars::c::HIGHLIGHTS_QUERY,
     ));
 }
 

@@ -22,7 +22,7 @@ use std::ops::Range;
 use std::sync::Mutex;
 
 use bevy::prelude::*;
-use bevy_tree_sitter::arborium;
+use bevy_tree_sitter::grammars;
 use bevy_tree_sitter::ts;
 use bevy_tree_sitter::TreeSitterProvider;
 use ropey::Rope;
@@ -181,64 +181,64 @@ fn canonical_lang(raw: &str) -> Option<&'static str> {
 fn build_cached(slot: &'static str) -> Option<Cached> {
     let (language, query): (ts::Language, &str) = match slot {
         "rust" => (
-            arborium::lang_rust::language().into(),
-            arborium::lang_rust::HIGHLIGHTS_QUERY,
+            grammars::rust::language().into(),
+            grammars::rust::HIGHLIGHTS_QUERY,
         ),
         "typescript" => (
-            arborium::lang_typescript::language().into(),
-            arborium::lang_typescript::HIGHLIGHTS_QUERY.as_str(),
+            grammars::typescript::language().into(),
+            grammars::typescript::HIGHLIGHTS_QUERY.as_str(),
         ),
         "tsx" => (
-            arborium::lang_tsx::language().into(),
-            arborium::lang_tsx::HIGHLIGHTS_QUERY.as_str(),
+            grammars::tsx::language().into(),
+            grammars::tsx::HIGHLIGHTS_QUERY.as_str(),
         ),
         "javascript" => (
-            arborium::lang_javascript::language().into(),
-            arborium::lang_javascript::HIGHLIGHTS_QUERY,
+            grammars::javascript::language().into(),
+            grammars::javascript::HIGHLIGHTS_QUERY,
         ),
         "python" => (
-            arborium::lang_python::language().into(),
-            arborium::lang_python::HIGHLIGHTS_QUERY,
+            grammars::python::language().into(),
+            grammars::python::HIGHLIGHTS_QUERY,
         ),
         "go" => (
-            arborium::lang_go::language().into(),
-            arborium::lang_go::HIGHLIGHTS_QUERY,
+            grammars::go::language().into(),
+            grammars::go::HIGHLIGHTS_QUERY,
         ),
         "c" => (
-            arborium::lang_c::language().into(),
-            arborium::lang_c::HIGHLIGHTS_QUERY,
+            grammars::c::language().into(),
+            grammars::c::HIGHLIGHTS_QUERY,
         ),
         "cpp" => (
-            arborium::lang_cpp::language().into(),
-            arborium::lang_cpp::HIGHLIGHTS_QUERY.as_str(),
+            grammars::cpp::language().into(),
+            grammars::cpp::HIGHLIGHTS_QUERY.as_str(),
         ),
         "json" => (
-            arborium::lang_json::language().into(),
-            arborium::lang_json::HIGHLIGHTS_QUERY,
+            grammars::json::language().into(),
+            grammars::json::HIGHLIGHTS_QUERY,
         ),
         "toml" => (
-            arborium::lang_toml::language().into(),
-            arborium::lang_toml::HIGHLIGHTS_QUERY,
+            grammars::toml::language().into(),
+            grammars::toml::HIGHLIGHTS_QUERY,
         ),
         "yaml" => (
-            arborium::lang_yaml::language().into(),
-            arborium::lang_yaml::HIGHLIGHTS_QUERY,
+            grammars::yaml::language().into(),
+            grammars::yaml::HIGHLIGHTS_QUERY,
         ),
         "bash" => (
-            arborium::lang_bash::language().into(),
-            arborium::lang_bash::HIGHLIGHTS_QUERY,
+            grammars::bash::language().into(),
+            grammars::bash::HIGHLIGHTS_QUERY,
         ),
         "html" => (
-            arborium::lang_html::language().into(),
-            arborium::lang_html::HIGHLIGHTS_QUERY,
+            grammars::html::language().into(),
+            grammars::html::HIGHLIGHTS_QUERY,
         ),
         "css" => (
-            arborium::lang_css::language().into(),
-            arborium::lang_css::HIGHLIGHTS_QUERY,
+            grammars::css::language().into(),
+            grammars::css::HIGHLIGHTS_QUERY,
         ),
         "markdown" => (
-            arborium::lang_markdown::language().into(),
-            arborium::lang_markdown::HIGHLIGHTS_QUERY,
+            grammars::markdown::language().into(),
+            grammars::markdown::HIGHLIGHTS_QUERY,
         ),
         _ => return None,
     };

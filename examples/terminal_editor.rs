@@ -219,8 +219,8 @@ fn setup(mut commands: Commands) {
     }
 
     commands.entity(entity).insert(TreeSitterGrammar::new(
-        bevy_tree_sitter::arborium::lang_rust::language().into(),
-        bevy_tree_sitter::arborium::lang_rust::HIGHLIGHTS_QUERY,
+        bevy_tree_sitter::grammars::rust::language().into(),
+        bevy_tree_sitter::grammars::rust::HIGHLIGHTS_QUERY,
     ));
 }
 
