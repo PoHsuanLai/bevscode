@@ -45,8 +45,8 @@ pub fn terminal(config: TerminalConfig) -> impl Scene {
     }
 }
 
-/// Colours [`ThemedTerminal`]s. Needs `bevscode::BevscodePlugin` (or at
-/// least a [`UiTheme`]) and the terminal's plugins.
+/// Colours [`ThemedTerminal`]s from the app's [`UiTheme`] (with none, they
+/// keep their own colours). Needs the terminal's plugins.
 pub struct BevscodeTerminalPlugin;
 
 impl Plugin for BevscodeTerminalPlugin {
@@ -55,7 +55,9 @@ impl Plugin for BevscodeTerminalPlugin {
             Update,
             // Before the grid snapshot, so a new terminal's first frame is
             // already themed.
-            theme_terminals.before(TerminalSnapshotSet),
+            theme_terminals
+                .run_if(resource_exists::<UiTheme>)
+                .before(TerminalSnapshotSet),
         );
     }
 }

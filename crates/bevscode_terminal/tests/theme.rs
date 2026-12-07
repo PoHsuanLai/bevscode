@@ -131,3 +131,19 @@ fn the_scene_is_a_themed_terminal() {
     assert_eq!(node.height, px(200));
     assert_eq!(node.padding, UiRect::axes(px(12), px(6)));
 }
+
+/// Review of #73: the plugin in an app with no theme leaves terminals alone
+/// rather than failing every frame.
+#[test]
+fn the_plugin_without_a_theme_does_nothing() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevscode_terminal::BevscodeTerminalPlugin));
+    let terminal = app.world_mut().spawn((TerminalView, ThemedTerminal)).id();
+    let own = app.world().get::<BackgroundColor>(terminal).map(|b| b.0);
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(terminal).map(|b| b.0),
+        own
+    );
+}

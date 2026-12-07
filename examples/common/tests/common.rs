@@ -1,7 +1,5 @@
-//! `ExamplePlugins` meets every prerequisite; with the `terminal` feature,
-//! the theme's terminal colours reach a terminal (the app-side copy in
-//! `examples_common::terminal`), and bevscode's dark ANSI defaults are the
-//! terminal's own.
+//! `ExamplePlugins` meets every prerequisite. (The terminal's theme colours
+//! are tested in `crates/bevscode_terminal/tests/theme.rs`.)
 
 use bevy::prelude::*;
 use bevy::render::settings::{RenderCreation, WgpuSettings};

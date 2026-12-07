@@ -70,6 +70,9 @@ fn layout_panes(
     .editor;
     input_focus.set(editor, bevy::input_focus::FocusCause::Navigated);
 
+    // `bevscode_terminal::terminal(config)` is the scene form; spawned with
+    // a bundle here because the font (`TextFont` with a loaded handle, and
+    // its faces) isn't a scene value.
     commands.spawn((
         TerminalView,
         bevscode_terminal::ThemedTerminal,

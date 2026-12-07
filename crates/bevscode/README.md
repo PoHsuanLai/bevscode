@@ -28,8 +28,9 @@ App::new()
   `bevscode.terminal.*`, in Feathers' token namespace.
 - **Terminal colours**: `terminal_colors(&theme, surface)` reads the
   terminal tokens. bevscode doesn't depend on the (unpublished)
-  `bevy_terminal_emulator`, so the app copies them into its terminals; see
-  `examples/common/src/terminal.rs`.
+  `bevy_terminal_emulator`; `bevscode_terminal` in the repository applies
+  them (`ThemedTerminal`, `BevscodeTerminalPlugin`) and has a
+  `terminal(config)` scene.
 - **Dark theme**: `extend_dark_theme(&mut props)` adds dark defaults for
   them to a dark theme, keeping tokens it already has (a light theme sets
   its own syntax tokens, or none, and the editor picks its light preset). `dark_theme()` is Feathers' dark theme
