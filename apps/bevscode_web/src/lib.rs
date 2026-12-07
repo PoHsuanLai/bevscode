@@ -323,8 +323,11 @@ fn mount(
         let font = world
             .resource::<AssetServer>()
             .load(bevy::feathers::constants::fonts::MONO);
-        if let Some(mut text_font) = world.get_mut::<TextFont>(editor_entity) {
-            text_font.font = font.into();
+        match world.get_mut::<TextFont>(editor_entity) {
+            Some(mut text_font) => text_font.font = font.into(),
+            None => {
+                warn!("bevscode_web: editor {editor_entity} has no TextFont; Fira Mono not set")
+            }
         }
     });
     let mut entity = commands.entity(editor.editor);

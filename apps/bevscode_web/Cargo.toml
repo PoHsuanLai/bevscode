@@ -25,6 +25,8 @@ bevy = { workspace = true, features = [
     "bevy_core_pipeline",
     "bevy_asset",
     "bevy_text",
+    # Feathers' fonts.
+    "bevy_feathers",
     "default_font",
     "bevy_sprite",
     "bevy_sprite_render",

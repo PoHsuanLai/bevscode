@@ -313,3 +313,21 @@ fn the_page_gets_every_bundled_language() {
         );
     }
 }
+
+/// A mounted editor draws in Feathers' Fira Mono (Bevy's default font is a
+/// subset without `…` or box drawing).
+#[test]
+fn a_mounted_editor_is_in_feathers_fira_mono() {
+    let (mut app, bridge) = app();
+    mount(&bridge, 1, "fn main() {}\n", None);
+    update(&mut app, 3);
+    let editor = editor(&mut app, 1).expect("an editor");
+    let mono: Handle<bevy::text::Font> = app
+        .world()
+        .resource::<AssetServer>()
+        .load(bevy::feathers::constants::fonts::MONO);
+    assert_eq!(
+        app.world().get::<TextFont>(editor).unwrap().font,
+        bevy::text::FontSource::Handle(mono)
+    );
+}

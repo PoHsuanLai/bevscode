@@ -1920,8 +1920,9 @@ of a Fira Mono that Bevy already ships.
   (`group_code_actions`), not the server's.
 - `bevscode_app::layout::APP_FONT` is gone: use
   `bevy::feathers::constants::fonts::MONO`, which `FeathersPlugins`
-  registers. `WidgetPlugins` adds `FeathersPlugins` (and with it
-  `CursorIconPlugin` and `TabNavigationPlugin`): an app adding either
+  registers. `WidgetPlugins`, `bevscode_web::EditorPlugins` and
+  `examples_common::ExamplePlugins` add `FeathersPlugins` (and with it
+  `CursorIconPlugin` and `TabNavigationPlugin`): a host adding any of those
   itself drops it.
 - An app using bevscode's `code_editor` or `terminal` scene adds
   `bevy::feathers::FeathersPlugins`, or its text has no font.

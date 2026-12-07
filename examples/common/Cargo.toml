@@ -12,6 +12,8 @@ bevy = { workspace = true, features = [
     "bevy_input_focus",
     "bevy_picking",
     "bevy_text",
+    # Feathers' fonts.
+    "bevy_feathers",
     # The perf overlay's text.
     "default_font",
     "bevy_ui",

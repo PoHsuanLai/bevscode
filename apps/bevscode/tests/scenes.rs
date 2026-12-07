@@ -219,3 +219,30 @@ fn the_layout_fits_the_window_whatever_the_file() {
         "the status bar ends at {bottom}, not the window's bottom"
     );
 }
+
+/// The app's layout patches only the editor's and terminal's font size:
+/// both keep the scenes' Feathers Fira Mono.
+#[test]
+fn the_layouts_editor_and_terminal_are_in_feathers_fira_mono() {
+    let mut app = app();
+    app.world_mut()
+        .spawn_scene(bevscode_app::ide_layout(TerminalConfig {
+            shell: Some("/bin/sh".into()),
+            ..default()
+        }))
+        .unwrap();
+    update(&mut app, 2);
+    let mono: Handle<bevy::text::Font> = app
+        .world()
+        .resource::<AssetServer>()
+        .load(bevy::feathers::constants::fonts::MONO);
+    for entity in [
+        all::<With<CodeEditor>>(&mut app)[0],
+        all::<With<TerminalView>>(&mut app)[0],
+    ] {
+        assert_eq!(
+            app.world().get::<TextFont>(entity).unwrap().font,
+            bevy::text::FontSource::Handle(mono.clone())
+        );
+    }
+}
