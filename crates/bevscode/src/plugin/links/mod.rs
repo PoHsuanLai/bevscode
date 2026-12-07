@@ -3,9 +3,9 @@
 //!
 //! - [`detection`]: the scan state machine ([`find_urls`]), a port of
 //!   Monaco's `linkComputer.ts` (no regex dep).
-//! - [`overlay`]: [`update_link_overlays`], the visible-window producer
-//!   of per-URL hit-test ranges ([`LinkRanges`]) and the hovered link's
-//!   underline span.
+//! - [`overlay`]: [`scan_visible_urls`], the built-in provider of
+//!   [`LinkRanges`] (the visible window's URLs, while `Misc::links`), and
+//!   [`underline_hovered_link`], the hovered link's underline.
 //! - [`input`]: the hover and ctrl/cmd-click observers.
 //!
 //! The data components ([`LinkRange`], [`LinkRanges`], [`HoveredLink`]) live here so all three submodules can share them.
@@ -15,7 +15,7 @@ mod input;
 mod overlay;
 
 pub use input::{on_ctrl_click_open_url, on_pointer_move_for_link_hover, OpenLinkRequested};
-pub(crate) use overlay::update_link_overlays;
+pub(crate) use overlay::{scan_visible_urls, underline_hovered_link, ScannedUrls};
 
 use bevy::prelude::*;
 
@@ -33,8 +33,11 @@ pub struct LinkRange {
     pub url: String,
 }
 
-/// Per-URL hit-test data — written by `update_link_overlays`, read by the
-/// link input observers.
+/// An editor's links (design D15): where they are and where they go. The
+/// built-in URL scanner fills them while `Misc::links` is on; turn it off
+/// to fill them from another provider (a language server's
+/// `documentLink`, a host). The hover and ctrl-click observers and the
+/// underline read them.
 #[derive(Component, Default, Clone, Reflect)]
 #[reflect(Component, Default)]
 pub struct LinkRanges(pub Vec<LinkRange>);

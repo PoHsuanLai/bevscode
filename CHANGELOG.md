@@ -775,6 +775,22 @@ the way span decorations are.
 - Range highlights are drawn on every row a wrapped line takes, not just
   its first.
 
+### Highlight spans and links as provider inputs
+
+- New `bevy_tree_sitter::HighlightSpans` (capture names over byte ranges,
+  re-exported from the bevscode prelude with `HighlightRange`) and
+  `overlay_highlights`: a provider's highlights for an editor (a host
+  lexer, a language server's semantic tokens) are laid over tree-sitter's
+  and coloured by the same `SyntaxColors`; an editor without a grammar is
+  coloured by them alone (design D15). Copy-as-HTML uses them too. Edits
+  move their byte ranges with the text.
+- `LinkRanges` is a provider input: the URL scanner fills it while
+  `Misc::links` is on and clears only what it found when turned off; the
+  hovered-link underline and the hover/ctrl-click observers read whatever
+  is there, so a host or a `documentLink` provider can fill it with the
+  scanner off; edits move a provider's links, and turning the scanner
+  off leaves links that are no longer the ones it found.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -900,3 +916,5 @@ the way span decorations are.
   is split into `InlineAnnotationStyle` (`type_color`, `parameter_color`,
   `other_color`, `font_scale`) and `RangeHighlightColors` (`read`,
   `write`), both on the editor.
+- `EditorSyntaxState::highlight_lines` takes `Option<&SyntaxTree>` and
+  `Option<&HighlightSpans>`.

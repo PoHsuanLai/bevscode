@@ -33,6 +33,7 @@ type CopyHighlightQuery<'w, 's> = Query<
         &'static bevy::text::TextColor,
         &'static BackgroundColor,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
+        Option<&'static bevy_tree_sitter::HighlightSpans>,
         &'static mut EditorSyntaxState,
     ),
     With<CodeEditor>,
@@ -55,6 +56,7 @@ pub(crate) fn handle_copy_with_highlighting(
         text_color,
         background,
         syntax_tree,
+        highlight_spans,
         mut syntax_state,
     )) = q.get_inner(entity)
     else {
@@ -72,10 +74,10 @@ pub(crate) fn handle_copy_with_highlighting(
         return;
     }
     let plain = buffer.slice(start..end).to_string();
-    let Some(syntax_tree) = syntax_tree else {
-        return;
-    };
-    if !syntax_state.is_available() {
+    // Something to colour by: a parsed tree with a highlighter, or
+    // provided spans.
+    let from_tree = syntax_tree.is_some() && syntax_state.is_available();
+    if !from_tree && highlight_spans.is_none_or(|s| s.0.is_empty()) {
         return;
     }
 
@@ -93,6 +95,7 @@ pub(crate) fn handle_copy_with_highlighting(
     let styled = syntax_state.highlight_lines(
         &line_inputs,
         syntax_tree,
+        highlight_spans,
         buffer.rope(),
         syntax_colors.unwrap_or_else(|| SyntaxColors::for_background(background.0)),
         text_color.0,

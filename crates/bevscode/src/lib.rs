@@ -234,4 +234,5 @@ pub mod prelude {
     };
     #[cfg(feature = "lsp")]
     pub use crate::settings::{LspConfig, Suggest};
+    pub use bevy_tree_sitter::{HighlightRange, HighlightSpans};
 }
