@@ -72,13 +72,26 @@ insert your own, made with `TerminalScreen::new`.
 | `TerminalScrollFollow` | Whether the view is pinned to the bottom. |
 | `TerminalColorPalette` | 16 ANSI colors — mutate to retheme at runtime. |
 
-## Messages
+## Events
 
-A PTY or shell that fails to start writes `TerminalSpawnFailed` and leaves
+Each event names the terminal it is about (`entity`). Outbound ones are
+triggered on the terminal; observe them globally or on the entity:
+
+```rust,ignore
+app.add_observer(|ev: On<TerminalTitleChanged>| info!("{:?}: {}", ev.entity, ev.title));
+```
+
+Inbound ones are commands to one terminal:
+
+```rust,ignore
+commands.trigger(TerminalRunCommand { entity, command: "ls".into() });
+```
+
+A PTY or shell that fails to start triggers `TerminalSpawnFailed` and leaves
 `TerminalSessionFailed { error }` on the entity; remove it to try again.
 
-- **Outbound:** `TerminalReady`, `TerminalSpawnFailed`, `TerminalExited` (with the exit code), `TerminalTitleChanged`, `TerminalBell`, `TerminalCwdChanged`, `TerminalBlockFinished`.
-- **Inbound:** `TerminalWriteBytes`, `TerminalRunCommand`, `TerminalResize`, `TerminalScrollTo`, `TerminalClear`, `TerminalCopySelection`, `TerminalPaste`.
+- **Outbound:** `TerminalReady`, `TerminalSpawnFailed`, `TerminalExited` (with the exit code), `TerminalTitleChanged`, `TerminalBell`, `TerminalCwdChanged`, `TerminalBlockFinished`, `TerminalBlockSelected`, `TerminalScrollFollowChanged`.
+- **Inbound:** `TerminalWriteBytes`, `TerminalRunCommand`, `TerminalResize`, `TerminalScrollTo`, `TerminalScrollToTop`, `TerminalScrollToBottom`, `TerminalClear`, `TerminalCopySelection`, `TerminalPaste`, `TerminalKeyInput`, `TerminalSendSignal`, `TerminalFocus`.
 
 ## License
 

@@ -36,7 +36,20 @@ fn main() {
     >::default())
     .add_plugins(TerminalPlugins)
     .add_systems(Startup, (setup_camera, spawn_terminal))
-    .add_systems(Update, log_events);
+    .add_observer(focus_when_ready)
+    .add_observer(|ev: On<TerminalTitleChanged>| info!("title({:?}): {:?}", ev.entity, ev.title))
+    .add_observer(|ev: On<TerminalBell>| info!("bell({:?})", ev.entity))
+    .add_observer(|ev: On<TerminalExited>| info!("exit: {:?}", ev.event()))
+    .add_observer(|ev: On<TerminalCwdChanged>| info!("cwd({:?}): {}", ev.entity, ev.cwd))
+    .add_observer(|ev: On<TerminalBlockFinished>| {
+        info!(
+            "block_finished({:?}): id={} exit={:?}",
+            ev.entity, ev.block_id, ev.exit_code
+        )
+    })
+    .add_observer(|ev: On<TerminalBlockSelected>| {
+        info!("block_selected({:?}): id={}", ev.entity, ev.block_id)
+    });
 
     #[cfg(feature = "profile")]
     app.add_plugins(FrameTimeDiagnosticsPlugin::default())
@@ -75,41 +88,10 @@ fn spawn_terminal(mut commands: Commands, asset_server: Res<AssetServer>, window
     info!("Spawned TerminalView");
 }
 
-fn log_events(
-    mut ready: MessageReader<TerminalReady>,
-    mut titles: MessageReader<TerminalTitleChanged>,
-    mut bells: MessageReader<TerminalBell>,
-    mut exits: MessageReader<TerminalExited>,
-    mut cwd: MessageReader<TerminalCwdChanged>,
-    mut finished: MessageReader<TerminalBlockFinished>,
-    mut selected: MessageReader<TerminalBlockSelected>,
-    mut input_focus: ResMut<bevy::input_focus::InputFocus>,
-) {
-    for ev in ready.read() {
-        info!("ready({:?}): {}x{}", ev.entity, ev.cols, ev.rows);
-        input_focus.set(ev.entity, bevy::input_focus::FocusCause::Pressed);
-    }
-    for ev in titles.read() {
-        info!("title({:?}): {:?}", ev.entity, ev.title);
-    }
-    for ev in bells.read() {
-        info!("bell({:?})", ev.entity);
-    }
-    for ev in exits.read() {
-        info!("exit: {:?}", ev);
-    }
-    for ev in cwd.read() {
-        info!("cwd({:?}): {}", ev.entity, ev.cwd);
-    }
-    for ev in finished.read() {
-        info!(
-            "block_finished({:?}): id={} exit={:?}",
-            ev.entity, ev.block_id, ev.exit_code
-        );
-    }
-    for ev in selected.read() {
-        info!("block_selected({:?}): id={}", ev.entity, ev.block_id);
-    }
+/// Focus the terminal once its shell is up.
+fn focus_when_ready(ev: On<TerminalReady>, mut input_focus: ResMut<bevy::input_focus::InputFocus>) {
+    info!("ready({:?}): {}x{}", ev.entity, ev.cols, ev.rows);
+    input_focus.set(ev.entity, bevy::input_focus::FocusCause::Pressed);
 }
 
 #[cfg(feature = "profile")]
