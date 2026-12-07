@@ -3,8 +3,14 @@
 //! Each [`Block`] becomes a flex child of the markdown root. Inline
 //! runs become `TextSpan` children of a parent `Text` entity (how
 //! `bevy_text` composes multi-style paragraphs).
+//!
+//! Sizes follow the view's `TextFont`: text is a multiple of its
+//! `font_size` (in whatever unit it has), and every node carries the
+//! `TextFont` of its scale so its margins and padding, in `Val::Em`, are
+//! relative to it. Hairlines (borders, rules) stay in pixels.
 
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 
 use crate::blocks::{
     CodeBlock, Heading, ImageBlock, List, ListItem, Paragraph, Quote, Rule, Table, TableCell,
@@ -12,11 +18,14 @@ use crate::blocks::{
 };
 use crate::highlight::{code_spans, CodeStyle, MarkdownHighlighter, PendingHighlight};
 use crate::parse::{Block, ColumnAlignment, Inline, InlineStyle, ListEntry};
-use crate::theme::{MarkdownFonts, MarkdownTheme};
+use crate::theme::{MarkdownTheme, HEADING_SCALES, INLINE_CODE_SCALE};
 
 /// Href marker on link [`TextSpan`]s for click-handler systems.
 #[derive(Component, Clone, Debug)]
 pub struct MarkdownLink(pub String);
+
+/// The gap below a block, in ems of its own font.
+const BLOCK_GAP: Val = Val::Em(0.6);
 
 /// Spawns `blocks` under `parent`, drawn with `theme`; fenced code is
 /// highlighted by `highlighter`, through its cache.
@@ -54,34 +63,31 @@ fn spawn_block(
     }
 }
 
+/// A `Text` node: its text (empty when spans follow), font, colour and
+/// line height.
+fn text_node(theme: &MarkdownTheme<'_>, text: Text, font: TextFont) -> impl Bundle {
+    (text, font, TextColor(theme.colors.text), theme.line_height)
+}
+
 fn spawn_heading(
     parent: &mut ChildSpawnerCommands<'_>,
     level: u8,
     inlines: &[Inline],
     theme: &MarkdownTheme<'_>,
 ) {
-    let scale = theme.scales.0[(level.clamp(1, 6) as usize) - 1];
-    let size = theme.spacing.base_font_size * scale;
+    let scale = HEADING_SCALES[(level.clamp(1, 6) as usize) - 1];
     parent
         .spawn((
             Heading { level },
-            Text::default(),
-            TextFont {
-                font: FontSource::Handle(
-                    theme
-                        .fonts
-                        .bold
-                        .clone()
-                        .unwrap_or_else(|| theme.fonts.body.clone()),
-                ),
-                font_size: bevy::text::FontSize::Px(size),
-                ..default()
-            },
-            TextColor(theme.colors.text),
+            text_node(
+                theme,
+                Text::default(),
+                theme.face(InlineStyle::default(), true, scale),
+            ),
             Node {
                 margin: UiRect {
-                    top: Val::Px(theme.spacing.block_gap * 1.5),
-                    bottom: Val::Px(theme.spacing.block_gap * 0.5),
+                    top: Val::Em(0.6),
+                    bottom: Val::Em(0.25),
                     ..default()
                 },
                 ..default()
@@ -89,7 +95,7 @@ fn spawn_heading(
         ))
         .with_children(|text_parent| {
             for inline in inlines {
-                spawn_inline_span(text_parent, inline, theme, size, true);
+                spawn_inline_span(text_parent, inline, theme, scale, true);
             }
         });
 }
@@ -103,28 +109,18 @@ fn spawn_paragraph(
         spawn_images(parent, inlines, theme);
         return;
     }
-    let size = theme.spacing.base_font_size;
     parent
         .spawn((
             Paragraph,
-            Text::default(),
-            TextFont {
-                font: FontSource::Handle(theme.fonts.body.clone()),
-                font_size: bevy::text::FontSize::Px(size),
-                ..default()
-            },
-            TextColor(theme.colors.text),
+            text_node(theme, Text::default(), theme.body(1.0)),
             Node {
-                margin: UiRect {
-                    bottom: Val::Px(theme.spacing.block_gap),
-                    ..default()
-                },
+                margin: UiRect::bottom(BLOCK_GAP),
                 ..default()
             },
         ))
         .with_children(|text_parent| {
             for inline in inlines {
-                spawn_inline_span(text_parent, inline, theme, size, false);
+                spawn_inline_span(text_parent, inline, theme, 1.0, false);
             }
         });
 }
@@ -138,11 +134,7 @@ fn spawn_code_block(
 ) {
     let border_visible = theme.colors.code_border.alpha() > 0.0;
     let style = CodeStyle {
-        font: TextFont {
-            font: FontSource::Handle(theme.fonts.mono.clone()),
-            font_size: bevy::text::FontSize::Px(theme.spacing.base_font_size),
-            ..default()
-        },
+        font: theme.mono(1.0),
         text: theme.colors.text,
         colors: theme.code.clone(),
     };
@@ -154,11 +146,12 @@ fn spawn_code_block(
             CodeBlock {
                 lang: lang.map(str::to_owned),
             },
+            theme.mono(1.0),
             Node {
-                padding: theme.spacing.code_padding,
+                padding: UiRect::axes(Val::Em(0.7), Val::Em(0.55)),
                 margin: UiRect {
-                    top: Val::Px(theme.spacing.block_gap * 0.5),
-                    bottom: Val::Px(theme.spacing.block_gap),
+                    top: Val::Em(0.3),
+                    bottom: BLOCK_GAP,
                     ..default()
                 },
                 width: Val::Percent(100.0),
@@ -167,18 +160,14 @@ fn spawn_code_block(
                 } else {
                     UiRect::ZERO
                 },
-                border_radius: BorderRadius::all(Val::Px(theme.spacing.code_corner_radius)),
+                border_radius: BorderRadius::all(Val::Em(0.3)),
                 ..default()
             },
             BackgroundColor(theme.colors.code_bg),
             BorderColor::all(theme.colors.code_border),
         ))
         .with_children(|outer| {
-            let mut code = outer.spawn((
-                Text::default(),
-                style.font.clone(),
-                TextColor(theme.colors.text),
-            ));
+            let mut code = outer.spawn(text_node(theme, Text::default(), style.font.clone()));
             code.with_children(|t| {
                 for span in code_spans(text, cached.as_deref().unwrap_or_default(), &style) {
                     t.spawn(span);
@@ -202,16 +191,13 @@ fn spawn_list(
     theme: &MarkdownTheme<'_>,
     highlighter: &MarkdownHighlighter,
 ) {
-    let size = theme.spacing.base_font_size;
     parent
         .spawn((
             List { start },
+            theme.body(1.0),
             Node {
                 flex_direction: FlexDirection::Column,
-                margin: UiRect {
-                    bottom: Val::Px(theme.spacing.block_gap),
-                    ..default()
-                },
+                margin: UiRect::bottom(BLOCK_GAP),
                 ..default()
             },
         ))
@@ -221,20 +207,15 @@ fn spawn_list(
                     ListItem {
                         checked: item.checked,
                     },
+                    theme.body(1.0),
                     Node {
                         flex_direction: FlexDirection::Row,
-                        margin: UiRect {
-                            left: Val::Px(theme.spacing.list_indent),
-                            ..default()
-                        },
+                        margin: UiRect::left(Val::Em(1.4)),
                         ..default()
                     },
                 ))
                 .with_children(|row| {
-                    let gap = UiRect {
-                        right: Val::Px(size * 0.4),
-                        ..default()
-                    };
+                    let gap = UiRect::right(Val::Em(0.4));
                     if let Some(checked) = item.checked {
                         spawn_checkbox(row, checked, theme, gap);
                     } else {
@@ -243,29 +224,26 @@ fn spawn_list(
                             None => "•".to_string(),
                         };
                         row.spawn((
-                            Text::new(marker),
-                            TextFont {
-                                font: FontSource::Handle(theme.fonts.body.clone()),
-                                font_size: bevy::text::FontSize::Px(size),
-                                ..default()
-                            },
-                            TextColor(theme.colors.text),
+                            text_node(theme, Text::new(marker), theme.body(1.0)),
                             Node {
                                 margin: gap,
                                 ..default()
                             },
                         ));
                     }
-                    row.spawn((Node {
-                        flex_direction: FlexDirection::Column,
-                        flex_grow: 1.0,
-                        ..default()
-                    },))
-                        .with_children(|content| {
-                            for block in &item.blocks {
-                                spawn_block(content, block, theme, highlighter);
-                            }
-                        });
+                    row.spawn((
+                        theme.body(1.0),
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            flex_grow: 1.0,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|content| {
+                        for block in &item.blocks {
+                            spawn_block(content, block, theme, highlighter);
+                        }
+                    });
                 });
             }
         });
@@ -279,19 +257,22 @@ fn spawn_checkbox(
     theme: &MarkdownTheme<'_>,
     mut margin: UiRect,
 ) {
-    let size = theme.spacing.base_font_size;
-    let side = (size * 0.75).round();
+    const SIDE: f32 = 0.75;
     // Centre the box on the first line of text.
-    margin.top = Val::Px(((size * theme.spacing.line_height_mul - side) / 2.0).max(0.0));
+    margin.top = match theme.line_height {
+        LineHeight::RelativeToFont(line) => Val::Em(((line - SIDE) / 2.0).max(0.0)),
+        LineHeight::Px(_) => Val::Em(0.25),
+    };
     let mut checkbox = row.spawn((
         TaskCheckbox,
+        theme.body(1.0),
         Node {
-            width: Val::Px(side),
-            height: Val::Px(side),
+            width: Val::Em(SIDE),
+            height: Val::Em(SIDE),
             flex_shrink: 0.0,
             margin,
             border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Px(side * 0.2)),
+            border_radius: BorderRadius::all(Val::Em(SIDE * 0.2)),
             ..default()
         },
         BorderColor::all(theme.colors.text),
@@ -309,24 +290,16 @@ fn spawn_blockquote(
 ) {
     parent
         .spawn((
+            Quote,
+            theme.body(1.0),
             Node {
                 flex_direction: FlexDirection::Row,
-                border: UiRect {
-                    left: Val::Px(theme.spacing.blockquote_border_width),
-                    ..default()
-                },
-                padding: UiRect {
-                    left: Val::Px(theme.spacing.block_gap),
-                    ..default()
-                },
-                margin: UiRect {
-                    bottom: Val::Px(theme.spacing.block_gap),
-                    ..default()
-                },
+                border: UiRect::left(Val::Px(3.0)),
+                padding: UiRect::left(Val::Em(0.6)),
+                margin: UiRect::bottom(BLOCK_GAP),
                 ..default()
             },
             BorderColor::all(theme.colors.blockquote_border),
-            Quote,
         ))
         .with_children(|q| {
             q.spawn((Node {
@@ -345,10 +318,11 @@ fn spawn_blockquote(
 fn spawn_rule(parent: &mut ChildSpawnerCommands<'_>, theme: &MarkdownTheme<'_>) {
     parent.spawn((
         Rule,
+        theme.body(1.0),
         Node {
             height: Val::Px(1.0),
             width: Val::Percent(100.0),
-            margin: UiRect::vertical(Val::Px(theme.spacing.block_gap)),
+            margin: UiRect::vertical(BLOCK_GAP),
             ..default()
         },
         BackgroundColor(theme.colors.hr),
@@ -369,11 +343,11 @@ fn spawn_table(
     if columns == 0 {
         return;
     }
-    let size = theme.spacing.base_font_size;
     let border = theme.colors.code_border;
     parent
         .spawn((
             Table { columns },
+            theme.body(1.0),
             Node {
                 display: Display::Grid,
                 grid_template_columns: vec![RepeatedGridTrack::auto(
@@ -382,10 +356,7 @@ fn spawn_table(
                 align_self: AlignSelf::Start,
                 // Wider than its parent, cells wrap instead.
                 max_width: Val::Percent(100.0),
-                margin: UiRect {
-                    bottom: Val::Px(theme.spacing.block_gap),
-                    ..default()
-                },
+                margin: UiRect::bottom(BLOCK_GAP),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
@@ -409,9 +380,10 @@ fn spawn_table(
                             column,
                             header,
                         },
+                        theme.body(1.0),
                         Node {
                             justify_content: justify,
-                            padding: UiRect::axes(Val::Px(size * 0.6), Val::Px(size * 0.3)),
+                            padding: UiRect::axes(Val::Em(0.6), Val::Em(0.3)),
                             border: UiRect::all(Val::Px(0.5)),
                             ..default()
                         },
@@ -423,18 +395,14 @@ fn spawn_table(
                         }),
                     ))
                     .with_children(|cell| {
-                        cell.spawn((
+                        cell.spawn(text_node(
+                            theme,
                             Text::default(),
-                            TextFont {
-                                font: FontSource::Handle(theme.fonts.body.clone()),
-                                font_size: bevy::text::FontSize::Px(size),
-                                ..default()
-                            },
-                            TextColor(theme.colors.text),
+                            theme.face(InlineStyle::default(), header, 1.0),
                         ))
                         .with_children(|text| {
                             for inline in inlines {
-                                spawn_inline_span(text, inline, theme, size, header);
+                                spawn_inline_span(text, inline, theme, 1.0, header);
                             }
                         });
                     });
@@ -473,6 +441,10 @@ fn spawn_images(
         Inline::Link { href, children } => children.iter().map(|c| (c, Some(href))).collect(),
         _ => Vec::new(),
     });
+    let italic = InlineStyle {
+        italic: true,
+        ..default()
+    };
     for (image, href) in images {
         let Inline::Image { src, title, alt } = image else {
             continue;
@@ -485,25 +457,13 @@ fn spawn_images(
                 title: title.clone(),
                 alt: alt.clone(),
             },
-            Text::new(alt.clone()),
-            TextFont {
-                font: pick_face(
-                    InlineStyle {
-                        italic: true,
-                        ..default()
-                    },
-                    theme.fonts,
-                    false,
-                ),
-                font_size: bevy::text::FontSize::Px(theme.spacing.base_font_size),
-                ..default()
-            },
-            TextColor(theme.colors.text),
+            text_node(
+                theme,
+                Text::new(alt.clone()),
+                theme.face(italic, false, 1.0),
+            ),
             Node {
-                margin: UiRect {
-                    bottom: Val::Px(theme.spacing.block_gap),
-                    ..default()
-                },
+                margin: UiRect::bottom(BLOCK_GAP),
                 ..default()
             },
         ));
@@ -514,83 +474,55 @@ fn spawn_images(
     }
 }
 
+/// Spawns one inline run as `TextSpan`s; `scale` is the enclosing text's
+/// size as a multiple of the body size.
 fn spawn_inline_span(
     parent: &mut ChildSpawnerCommands<'_>,
     inline: &Inline,
     theme: &MarkdownTheme<'_>,
-    size: f32,
+    scale: f32,
     heading: bool,
 ) {
+    let text = TextColor(theme.colors.text);
     match inline {
-        Inline::Text { text, style } => {
+        Inline::Text { text: run, style } => {
             parent.spawn((
-                TextSpan::new(text.clone()),
-                TextFont {
-                    font: pick_face(*style, theme.fonts, heading),
-                    font_size: bevy::text::FontSize::Px(size),
-                    ..default()
-                },
-                TextColor(theme.colors.text),
+                TextSpan::new(run.clone()),
+                theme.face(*style, heading, scale),
+                text,
             ));
         }
         Inline::Code(code) => {
-            // `TextSpan` has no per-span background in Bevy 0.18, so
-            // inline code uses mono font + `inline_code_bg` as foreground.
+            // Mono, with `inline_code_bg` as its colour until item 9's
+            // `TextBackgroundColor`.
             parent.spawn((
                 TextSpan::new(code.clone()),
-                TextFont {
-                    font: FontSource::Handle(theme.fonts.mono.clone()),
-                    font_size: bevy::text::FontSize::Px(size * 0.92),
-                    ..default()
-                },
+                theme.mono(scale * INLINE_CODE_SCALE),
                 TextColor(theme.colors.inline_code_bg),
             ));
         }
         Inline::Link { href, children } => {
             for child in children {
-                spawn_link_child(parent, child, theme, size, heading, href);
+                spawn_link_child(parent, child, theme, scale, heading, href);
             }
         }
         Inline::Image { alt, .. } => {
             // Among text an image is its alt text, in italics.
+            let italic = InlineStyle {
+                italic: true,
+                ..default()
+            };
             parent.spawn((
                 TextSpan::new(alt.clone()),
-                TextFont {
-                    font: pick_face(
-                        InlineStyle {
-                            italic: true,
-                            ..default()
-                        },
-                        theme.fonts,
-                        heading,
-                    ),
-                    font_size: bevy::text::FontSize::Px(size),
-                    ..default()
-                },
-                TextColor(theme.colors.text),
+                theme.face(italic, heading, scale),
+                text,
             ));
         }
         Inline::SoftBreak => {
-            parent.spawn((
-                TextSpan::new(" ".to_string()),
-                TextFont {
-                    font: FontSource::Handle(theme.fonts.body.clone()),
-                    font_size: bevy::text::FontSize::Px(size),
-                    ..default()
-                },
-                TextColor(theme.colors.text),
-            ));
+            parent.spawn((TextSpan::new(" "), theme.body(scale), text));
         }
         Inline::HardBreak => {
-            parent.spawn((
-                TextSpan::new("\n".to_string()),
-                TextFont {
-                    font: FontSource::Handle(theme.fonts.body.clone()),
-                    font_size: bevy::text::FontSize::Px(size),
-                    ..default()
-                },
-                TextColor(theme.colors.text),
-            ));
+            parent.spawn((TextSpan::new("\n"), theme.body(scale), text));
         }
     }
 }
@@ -599,33 +531,24 @@ fn spawn_link_child(
     parent: &mut ChildSpawnerCommands<'_>,
     inline: &Inline,
     theme: &MarkdownTheme<'_>,
-    size: f32,
+    scale: f32,
     heading: bool,
     href: &str,
 ) {
+    let link = (TextColor(theme.colors.link), MarkdownLink(href.to_string()));
     match inline {
         Inline::Text { text, style } => {
             parent.spawn((
                 TextSpan::new(text.clone()),
-                TextFont {
-                    font: pick_face(*style, theme.fonts, heading),
-                    font_size: bevy::text::FontSize::Px(size),
-                    ..default()
-                },
-                TextColor(theme.colors.link),
-                MarkdownLink(href.to_string()),
+                theme.face(*style, heading, scale),
+                link,
             ));
         }
         Inline::Code(code) => {
             parent.spawn((
                 TextSpan::new(code.clone()),
-                TextFont {
-                    font: FontSource::Handle(theme.fonts.mono.clone()),
-                    font_size: bevy::text::FontSize::Px(size * 0.92),
-                    ..default()
-                },
-                TextColor(theme.colors.link),
-                MarkdownLink(href.to_string()),
+                theme.mono(scale * INLINE_CODE_SCALE),
+                link,
             ));
         }
         Inline::Link { .. } => {
@@ -634,45 +557,12 @@ fn spawn_link_child(
         Inline::Image { alt, .. } => {
             parent.spawn((
                 TextSpan::new(alt.clone()),
-                TextFont {
-                    font: pick_face(InlineStyle::default(), theme.fonts, heading),
-                    font_size: bevy::text::FontSize::Px(size),
-                    ..default()
-                },
-                TextColor(theme.colors.link),
-                MarkdownLink(href.to_string()),
+                theme.face(InlineStyle::default(), heading, scale),
+                link,
             ));
         }
         Inline::SoftBreak | Inline::HardBreak => {
-            spawn_inline_span(parent, inline, theme, size, heading);
+            spawn_inline_span(parent, inline, theme, scale, heading);
         }
     }
-}
-
-fn pick_face(style: InlineStyle, fonts: &MarkdownFonts, heading: bool) -> FontSource {
-    FontSource::Handle(pick_face_handle(style, fonts, heading))
-}
-
-fn pick_face_handle(style: InlineStyle, fonts: &MarkdownFonts, heading: bool) -> Handle<Font> {
-    if style.bold && style.italic {
-        if let Some(h) = fonts.bold_italic.clone() {
-            return h;
-        }
-    }
-    if style.bold {
-        if let Some(h) = fonts.bold.clone() {
-            return h;
-        }
-    }
-    if style.italic {
-        if let Some(h) = fonts.italic.clone() {
-            return h;
-        }
-    }
-    if heading {
-        if let Some(h) = fonts.bold.clone() {
-            return h;
-        }
-    }
-    fonts.body.clone()
 }

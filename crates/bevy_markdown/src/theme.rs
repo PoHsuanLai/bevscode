@@ -1,18 +1,31 @@
 //! Theme components controlling markdown rendering.
 //!
-//! Split into four independent `Component`s so callers can override one
-//! axis without restating the others. All four are `#[require]`d by
-//! [`crate::Markdown`] and fall back to `Default` when not inserted.
+//! Sizes come from the view's own `TextFont` (the body font and size) and
+//! `LineHeight`: headings are multiples of that size ([`HEADING_SCALES`]),
+//! and gaps are `Val::Em`, so one `font_size` scales the whole document.
+//! [`MarkdownFonts`] adds the faces the body font doesn't cover, and
+//! [`MarkdownColors`] the colours. Each is `#[require]`d by
+//! [`crate::Markdown`] and defaults on its own.
 
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 
 use crate::highlight::CodeColors;
+use crate::parse::InlineStyle;
 
-/// Font handles. `bold`/`italic`/`bold_italic` fall back to `body` when `None`.
+/// H1 to H6 sizes, as multiples of the view's `TextFont::font_size`.
+pub const HEADING_SCALES: [f32; 6] = [2.0, 1.5, 1.25, 1.0, 0.9, 0.85];
+
+/// Inline code size, as a multiple of the surrounding text's.
+pub const INLINE_CODE_SCALE: f32 = 0.92;
+
+/// Faces beyond the body font (the view's `TextFont::font`): `mono` for
+/// code, and optional `bold`/`italic`/`bold_italic` faces, falling back to
+/// the body font when `None`.
 #[derive(Component, Clone, Debug, Default)]
 pub struct MarkdownFonts {
-    pub body: Handle<Font>,
-    pub mono: Handle<Font>,
+    /// Bevy's default font (a monospace subset of Fira Mono) by default.
+    pub mono: FontSource,
     pub bold: Option<Handle<Font>>,
     pub italic: Option<Handle<Font>>,
     pub bold_italic: Option<Handle<Font>>,
@@ -44,49 +57,56 @@ impl Default for MarkdownColors {
     }
 }
 
-#[derive(Component, Clone, Debug)]
-pub struct MarkdownSpacing {
-    pub base_font_size: f32,
-    pub line_height_mul: f32,
-    pub block_gap: f32,
-    pub list_indent: f32,
-    pub code_padding: UiRect,
-    /// Border radius for fenced code blocks (`0.0` for sharp corners).
-    pub code_corner_radius: f32,
-    pub blockquote_border_width: f32,
-}
-
-impl Default for MarkdownSpacing {
-    fn default() -> Self {
-        Self {
-            base_font_size: 14.0,
-            line_height_mul: 1.4,
-            block_gap: 8.0,
-            list_indent: 20.0,
-            code_padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
-            code_corner_radius: 4.0,
-            blockquote_border_width: 3.0,
-        }
-    }
-}
-
-/// H1..H6 size multipliers applied to [`MarkdownSpacing::base_font_size`].
-#[derive(Component, Clone, Debug)]
-pub struct MarkdownScales(pub [f32; 6]);
-
-impl Default for MarkdownScales {
-    fn default() -> Self {
-        Self([2.0, 1.5, 1.25, 1.0, 0.9, 0.85])
-    }
-}
-
-/// A view's theme components, borrowed together for
+/// A view's theme, borrowed together for
 /// [`spawn_markdown`](crate::spawn_markdown).
 #[derive(Clone, Copy)]
 pub struct MarkdownTheme<'a> {
+    /// The body font and size: the view's `TextFont`.
+    pub text: &'a TextFont,
+    /// The view's `LineHeight`.
+    pub line_height: LineHeight,
     pub fonts: &'a MarkdownFonts,
     pub colors: &'a MarkdownColors,
-    pub spacing: &'a MarkdownSpacing,
-    pub scales: &'a MarkdownScales,
     pub code: &'a CodeColors,
+}
+
+impl MarkdownTheme<'_> {
+    /// The body font, `scale` times the body size, with `source` as face.
+    pub(crate) fn font(&self, source: FontSource, scale: f32) -> TextFont {
+        TextFont {
+            font: source,
+            font_size: self.text.font_size * scale,
+            ..self.text.clone()
+        }
+    }
+
+    /// The body face at `scale` times the body size.
+    pub(crate) fn body(&self, scale: f32) -> TextFont {
+        self.font(self.text.font.clone(), scale)
+    }
+
+    /// The code face at `scale` times the body size.
+    pub(crate) fn mono(&self, scale: f32) -> TextFont {
+        self.font(self.fonts.mono.clone(), scale)
+    }
+
+    /// The face for a run's style (headings bold), at `scale`.
+    pub(crate) fn face(&self, style: InlineStyle, heading: bool, scale: f32) -> TextFont {
+        let fonts = self.fonts;
+        let bold = style.bold || heading;
+        let handle = match (bold, style.italic) {
+            (true, true) => fonts
+                .bold_italic
+                .clone()
+                .or_else(|| fonts.bold.clone())
+                .or_else(|| fonts.italic.clone()),
+            (true, false) => fonts.bold.clone(),
+            (false, true) => fonts.italic.clone(),
+            (false, false) => None,
+        };
+        match handle {
+            Some(handle) => self.font(FontSource::Handle(handle), scale),
+            None => self.body(scale),
+        }
+    }
 }
