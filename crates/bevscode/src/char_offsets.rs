@@ -2,7 +2,8 @@
 //! through edits: [`crate::diagnostics::Diagnostics`],
 //! [`crate::annotations::InlineAnnotations`] and
 //! [`crate::highlights::RangeHighlights`] move with the text an edit
-//! leaves in place, so they stay on it until their provider replaces them.
+//! leaves in place, so they stay on it until their provider replaces them;
+//! so do the byte ranges of [`bevy_tree_sitter::HighlightSpans`].
 
 use std::ops::Range;
 
@@ -29,16 +30,33 @@ pub fn shift_range(range: &Range<usize>, edit: &ByteEdit) -> Range<usize> {
     start..end.max(start)
 }
 
+/// [`shift_range`] for a byte range.
+pub fn shift_byte_range(range: &Range<usize>, edit: &ByteEdit) -> Range<usize> {
+    let map = |offset: usize, end: bool| {
+        if offset < edit.start_byte || (offset == edit.start_byte && !end) {
+            offset
+        } else if offset >= edit.old_end_byte {
+            offset - edit.old_end_byte + edit.new_end_byte
+        } else if end {
+            edit.new_end_byte
+        } else {
+            edit.start_byte
+        }
+    };
+    let start = map(range.start, true);
+    start..map(range.end, false).max(start)
+}
+
+type ModelsQuery<'a> = (
+    Option<&'a mut Diagnostics>,
+    Option<&'a mut InlineAnnotations>,
+    Option<&'a mut RangeHighlights>,
+    Option<&'a mut bevy_tree_sitter::HighlightSpans>,
+);
+
 /// Move every model's offsets through an editor's edits.
-pub(crate) fn shift_models_on_edit(
-    edit: On<OnEdit>,
-    mut editors: Query<(
-        Option<&mut Diagnostics>,
-        Option<&mut InlineAnnotations>,
-        Option<&mut RangeHighlights>,
-    )>,
-) {
-    let Ok((diagnostics, annotations, highlights)) = editors.get_mut(edit.entity) else {
+pub(crate) fn shift_models_on_edit(edit: On<OnEdit>, mut editors: Query<ModelsQuery>) {
+    let Ok((diagnostics, annotations, highlights, spans)) = editors.get_mut(edit.entity) else {
         return;
     };
     let edits = &edit.edits;
@@ -55,6 +73,14 @@ pub(crate) fn shift_models_on_edit(
                 a.offset = shift_offset(a.offset, e);
             }
         }
+    }
+    if let Some(mut spans) = spans.filter(|s| !s.0.is_empty()) {
+        for span in spans.0.iter_mut() {
+            for e in edits {
+                span.byte_range = shift_byte_range(&span.byte_range, e);
+            }
+        }
+        spans.0.retain(|s| !s.byte_range.is_empty());
     }
     if let Some(mut highlights) = highlights.filter(|h| !h.is_empty()) {
         for h in highlights.iter_mut() {
@@ -113,5 +139,7 @@ mod tests {
             "typing at its start"
         );
         assert_eq!(shift_range(&(4..7), &edit(3, 8, 0)), 3..3);
+        assert_eq!(shift_byte_range(&(4..7), &edit(0, 0, 2)), 6..9);
+        assert_eq!(shift_byte_range(&(4..7), &edit(7, 7, 2)), 4..7);
     }
 }

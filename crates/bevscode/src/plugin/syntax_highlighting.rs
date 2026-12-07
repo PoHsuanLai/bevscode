@@ -113,10 +113,15 @@ impl EditorSyntaxState {
     /// hidden / folded lines: each visible line maps to its true position
     /// in the rope, so tree-sitter highlight ranges align even when the
     /// caller skipped buffer rows in between.
+    ///
+    /// The tree's highlights (when there is a tree and a provider) are
+    /// overlaid with the editor's [`bevy_tree_sitter::HighlightSpans`], if
+    /// any; with neither, the lines are plain.
     pub fn highlight_lines(
         &mut self,
         lines: &[(usize, &str)],
-        syntax_tree: &bevy_tree_sitter::SyntaxTree,
+        syntax_tree: Option<&bevy_tree_sitter::SyntaxTree>,
+        spans: Option<&bevy_tree_sitter::HighlightSpans>,
         rope: &ropey::Rope,
         theme: &crate::settings::SyntaxColors,
         default_color: Color,
@@ -128,15 +133,20 @@ impl EditorSyntaxState {
         }) else {
             return Vec::new();
         };
-        let Some(provider) = &mut self.provider else {
-            return plain_lines(lines, default_color);
+        let window = first_byte..last_byte;
+        let tree = syntax_tree.and_then(|t| t.tree.as_ref());
+        let base = match (&mut self.provider, tree) {
+            (Some(provider), Some(tree)) => provider.highlight_range(tree, rope, window.clone()),
+            _ => None,
         };
-        let Some(tree) = syntax_tree.tree.as_ref() else {
-            return plain_lines(lines, default_color);
-        };
-        match provider.highlight_range(tree, rope, first_byte..last_byte) {
-            Some(highlights) => lines_to_segments(lines, &highlights, theme, default_color),
-            None => plain_lines(lines, default_color),
+        let top = spans.map(|s| s.within(window)).unwrap_or_default();
+        match (base, top.is_empty()) {
+            (None, true) => plain_lines(lines, default_color),
+            (Some(base), true) => lines_to_segments(lines, &base, theme, default_color),
+            (base, false) => {
+                let merged = bevy_tree_sitter::overlay_highlights(&base.unwrap_or_default(), &top);
+                lines_to_segments(lines, &merged, theme, default_color)
+            }
         }
     }
 }
@@ -440,6 +450,50 @@ impl Plugin for SyntaxPlugin {
             app,
             "SyntaxPlugin",
             "`bevy_tree_sitter::TreeSitterPlugin`",
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provided_spans_colour_lines_without_a_tree() {
+        use bevy_tree_sitter::{HighlightRange, HighlightSpans};
+        let text = "let x = 1;\nfn y\n";
+        let rope = ropey::Rope::from_str(text);
+        let theme = crate::settings::SyntaxColors::default();
+        let keyword = crate::syntax::map_highlight_color(Some("keyword"), &theme, Color::WHITE);
+        let spans = HighlightSpans(vec![
+            HighlightRange {
+                byte_range: 0..3,
+                capture_name: "keyword".into(),
+            },
+            HighlightRange {
+                byte_range: 11..13,
+                capture_name: "keyword".into(),
+            },
+        ]);
+        let lines = [(0, "let x = 1;\n"), (11, "fn y\n")];
+        let styled = EditorSyntaxState::new().highlight_lines(
+            &lines,
+            None,
+            Some(&spans),
+            &rope,
+            &theme,
+            Color::WHITE,
+        );
+        let runs: Vec<Vec<(&str, Color)>> = styled
+            .iter()
+            .map(|line| line.iter().map(|s| (s.text.as_str(), s.color)).collect())
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                vec![("let", keyword), (" x = 1;", Color::WHITE)],
+                vec![("fn", keyword), (" y", Color::WHITE)],
+            ]
         );
     }
 }

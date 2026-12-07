@@ -141,6 +141,7 @@ type ProduceLineStylesEditors<'w, 's> = Query<
         Option<&'static HiddenLines>,
         &'static mut EditorSyntaxState,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
+        Option<&'static bevy_tree_sitter::HighlightSpans>,
         &'static mut super::decorations::SyntaxLineStyles,
         &'static bevy::text::TextColor,
         &'static BackgroundColor,
@@ -163,6 +164,7 @@ type FullRebuildChangedQuery<'w, 's> = Query<
             Changed<bevy::text::TextColor>,
             Changed<BackgroundColor>,
             Changed<SyntaxColors>,
+            Changed<bevy_tree_sitter::HighlightSpans>,
         )>,
     ),
 >;
@@ -270,6 +272,7 @@ pub(crate) fn produce_line_styles(
         hidden,
         mut syntax,
         syntax_tree,
+        highlight_spans,
         mut line_styles,
         text_color,
         background,
@@ -416,10 +419,11 @@ pub(crate) fn produce_line_styles(
                 .collect();
 
             let _hl_span = bevy::prelude::info_span!("highlight_line").entered();
-            let per_line_segs = if let Some(st) = syntax_tree {
+            let per_line_segs = if syntax_tree.is_some() || highlight_spans.is_some() {
                 syntax.highlight_lines(
                     &line_inputs,
-                    st,
+                    syntax_tree,
+                    highlight_spans,
                     rv.buffer.rope(),
                     syntax_colors.unwrap_or_else(|| SyntaxColors::for_background(background.0)),
                     text_color.0,

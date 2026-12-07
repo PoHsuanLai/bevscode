@@ -10,7 +10,7 @@ use super::gutter_decorations::{
     drive_chevron_rotation, setup_icon_atlas, sync_fold_chevron_icons, sync_gutter_decoration_bars,
     sync_gutter_icons,
 };
-use super::links::update_link_overlays;
+use super::links::{scan_visible_urls, underline_hovered_link};
 use super::{
     update_cursor_line_highlight, update_fold_highlights, update_indent_guides, update_rulers,
     update_selection_highlight, update_whitespace_markers,
@@ -73,7 +73,9 @@ impl Plugin for EditorUiPlugin {
         app.add_systems(PostUpdate, update_font_metrics.in_set(super::RenderingSet));
         app.add_systems(
             PostUpdate,
-            update_link_overlays.in_set(crate::display_map::DecorationSystems),
+            (scan_visible_urls, underline_hovered_link)
+                .chain()
+                .in_set(crate::display_map::DecorationSystems),
         );
 
         app.add_systems(
