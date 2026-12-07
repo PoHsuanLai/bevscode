@@ -27,6 +27,10 @@ bevy_lsp = { path = "../../crates/bevy_lsp", optional = true }
 lsp-types = { workspace = true, optional = true }
 bevy_terminal_emulator = { path = "../../crates/bevy_terminal_emulator", optional = true }
 
+# The headless screenshots: winit to disable, the GPU readback, PNG output.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { workspace = true, features = ["bevy_render", "bevy_winit", "custom_cursor", "x11", "png"] }
+
 [features]
 # `terminal` by default, so `cargo test -p examples_common` runs the
 # terminal-colour tests; `wasm_lsp` turns it off.

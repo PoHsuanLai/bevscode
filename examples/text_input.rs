@@ -14,39 +14,46 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::text::TextFont;
 use bevy_instanced_text::prelude::*;
-use bevy_instanced_text_editor::{InstancedTextEditPlugin, TextEditor};
+use bevy_instanced_text_editor::{InstancedTextEditPlugin, RopeBuffer, TextEditor};
 
 fn main() {
     App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "bevy_instanced_text_editor — simple text input".to_string(),
-                        resolution: (800u32, 400u32).into(),
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(bevy::asset::AssetPlugin {
-                    file_path: "assets".into(),
-                    ..default()
-                }),
-        )
+        .add_plugins(examples_common::default_plugins(
+            "bevy_instanced_text_editor — simple text input",
+            (800, 400),
+        ))
         .add_plugins(InstancedTextPlugins)
         .add_plugins(InstancedTextEditPlugin)
         .add_systems(Startup, setup)
         .run();
 }
 
-fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
+fn setup(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut focus: ResMut<bevy::input_focus::InputFocus>,
+) {
     commands.spawn(Camera2d);
 
-    commands.spawn((
-        TextEditor,
-        TextFont::from_font_size(20.0).with_font(asset_server.load("fonts/FiraMono-Regular.ttf")),
-        LineHeight::RelativeToFont(1.4),
-        MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf")),
-        Name::new("simple-text-input"),
-    ));
+    let field = commands
+        .spawn((
+            TextEditor,
+            InstancedText::<RopeBuffer>::new(RopeBuffer::new(
+                "Type here. Arrows move, Shift+arrows select, drag to select.\n",
+            )),
+            TextFont::from_font_size(20.0)
+                .with_font(asset_server.load("fonts/FiraMono-Regular.ttf")),
+            LineHeight::RelativeToFont(1.4),
+            MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf")),
+            // A TextEditor is a UI node; without a size it lays out empty.
+            Node {
+                width: percent(100),
+                height: percent(100),
+                padding: UiRect::all(px(16)),
+                ..default()
+            },
+            Name::new("simple-text-input"),
+        ))
+        .id();
+    focus.set(field, bevy::input_focus::FocusCause::Navigated);
 }

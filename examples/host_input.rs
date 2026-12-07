@@ -41,9 +41,12 @@ fn setup(asset_server: Res<AssetServer>, mut commands: Commands) {
     commands.spawn((
         Owner,
         Text::new(""),
+        TextLayout::justify(Justify::Right),
+        // In the right half, beside the editor rather than under it.
         Node {
             position_type: PositionType::Absolute,
             bottom: px(12),
+            left: percent(50),
             right: px(12),
             ..default()
         },

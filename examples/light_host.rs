@@ -1,8 +1,11 @@
-//! bevscode under a light theme that knows nothing of bevscode. The theme
-//! sets Feathers' surfaces and text light and has none of bevscode's tokens,
-//! so the editor falls back to colours derived from its background and
-//! text: what an app gets with its own theme before it adds bevscode's
-//! tokens (`bevscode::extend_dark_theme` adds the dark ones).
+//! bevscode under a light theme written without bevscode. The theme sets
+//! Feathers' surfaces and text light and adds only two of bevscode's
+//! tokens: the editor's background and text, pointed at its own pane
+//! surface and text. Everything else follows from those: the editor picks
+//! its light syntax preset by background and derives its decorations
+//! (line numbers, current line, guides) from background and text. A theme
+//! that leaves even those two out gets the editor's own dark colours
+//! (`bevscode::extend_dark_theme` adds a dark theme's full set).
 //!
 //! Run: `cargo run --example light_host`
 
@@ -30,8 +33,8 @@ fn main() {
         .run();
 }
 
-/// Feathers' dark theme with light surfaces and dark text, and no
-/// per-surface overrides.
+/// Feathers' dark theme with light surfaces and dark text, no per-surface
+/// overrides, and the editor's background and text on those.
 fn light_theme() -> ThemeProps {
     let mut props = create_dark_theme();
     let light = Color::srgb(0.97, 0.97, 0.96);
@@ -48,6 +51,12 @@ fn light_theme() -> ThemeProps {
         props.semantic_base.insert(token, color);
     }
     props.semantic_overrides.clear();
+    props
+        .token_assignments
+        .insert(bevscode::tokens::EDITOR_BG, semantic::SURFACE_PANE_BODY);
+    props
+        .token_assignments
+        .insert(bevscode::tokens::EDITOR_TEXT, semantic::TEXT_DEFAULT);
     props
 }
 
@@ -70,6 +79,27 @@ fn setup(mut commands: Commands) {
     });
 }
 
-fn focus_new_editor(added: On<Add<CodeEditor>>, mut focus: ResMut<InputFocus>) {
+const SAMPLE: &str = "// Light syntax colours, picked by background.
+fn greet(name: &str) -> String {
+    let greeting = format!(\"Hello, {name}!\");
+    greeting
+}
+";
+
+/// Focus the scene's editor and give it some Rust to colour.
+fn focus_new_editor(
+    added: On<Add<CodeEditor>>,
+    mut focus: ResMut<InputFocus>,
+    mut commands: Commands,
+) {
     focus.set(added.entity, FocusCause::Navigated);
+    commands.entity(added.entity).insert((
+        bevy_code_editor::text_view::InstancedText::<bevy_instanced_text_editor::RopeBuffer>::new(
+            bevy_instanced_text_editor::RopeBuffer::new(SAMPLE),
+        ),
+        bevy_tree_sitter::TreeSitterGrammar::new(
+            bevy_tree_sitter::grammars::rust::language().into(),
+            bevy_tree_sitter::grammars::rust::HIGHLIGHTS_QUERY,
+        ),
+    ));
 }

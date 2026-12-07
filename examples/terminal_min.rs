@@ -10,7 +10,11 @@ use bevy_terminal_emulator::prelude::*;
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins)
+        // `headless_from_env` is only for headless screenshots
+        // (`BEVSCODE_SCREENSHOT`); an app adds `DefaultPlugins` itself.
+        .add_plugins(examples_common::screenshot::headless_from_env(
+            DefaultPlugins,
+        ))
         // The terminal adds no other crate's plugins: these are what it needs.
         .add_plugins((
             bevy_instanced_text::InstancedTextPlugins,
