@@ -6,57 +6,41 @@
 
 use bevy::prelude::*;
 
-use crate::highlight::{CodeHighlighter, MarkdownHighlighter, NoHighlight};
+use crate::highlight::{code_spans, CodeStyle, MarkdownHighlighter, PendingHighlight};
 use crate::parse::{Block, Inline, InlineStyle};
-use crate::theme::{MarkdownColors, MarkdownFonts, MarkdownScales, MarkdownSpacing, ThemeRef};
+use crate::theme::{MarkdownFonts, MarkdownTheme};
 
 /// Href marker on link [`TextSpan`]s for click-handler systems.
 #[derive(Component, Clone, Debug)]
 pub struct MarkdownLink(pub String);
 
-/// `highlighter` defaults to [`NoHighlight`] when `None`.
+/// Spawns `blocks` under `parent`, drawn with `theme`; fenced code is
+/// highlighted by `highlighter`, through its cache.
 pub fn spawn_markdown(
     parent: &mut ChildSpawnerCommands<'_>,
     blocks: &[Block],
-    fonts: &MarkdownFonts,
-    colors: &MarkdownColors,
-    spacing: &MarkdownSpacing,
-    scales: &MarkdownScales,
-    highlighter: Option<&MarkdownHighlighter>,
+    theme: &MarkdownTheme<'_>,
+    highlighter: &MarkdownHighlighter,
 ) {
-    let theme = ThemeRef {
-        fonts,
-        colors,
-        spacing,
-        scales,
-    };
-    let fallback;
-    let hl: &dyn CodeHighlighter = match highlighter {
-        Some(h) => &*h.0,
-        None => {
-            fallback = NoHighlight;
-            &fallback
-        }
-    };
     for block in blocks {
-        spawn_block(parent, block, &theme, hl);
+        spawn_block(parent, block, theme, highlighter);
     }
 }
 
 fn spawn_block(
     parent: &mut ChildSpawnerCommands<'_>,
     block: &Block,
-    theme: &ThemeRef<'_>,
-    hl: &dyn CodeHighlighter,
+    theme: &MarkdownTheme<'_>,
+    highlighter: &MarkdownHighlighter,
 ) {
     match block {
         Block::Heading { level, inlines } => spawn_heading(parent, *level, inlines, theme),
         Block::Paragraph(inlines) => spawn_paragraph(parent, inlines, theme),
         Block::CodeBlock { lang, text } => {
-            spawn_code_block(parent, lang.as_deref(), text, theme, hl)
+            spawn_code_block(parent, lang.as_deref(), text, theme, highlighter)
         }
-        Block::List { ordered, items } => spawn_list(parent, *ordered, items, theme, hl),
-        Block::Blockquote(children) => spawn_blockquote(parent, children, theme, hl),
+        Block::List { ordered, items } => spawn_list(parent, *ordered, items, theme, highlighter),
+        Block::Blockquote(children) => spawn_blockquote(parent, children, theme, highlighter),
         Block::Rule => spawn_rule(parent, theme),
     }
 }
@@ -65,7 +49,7 @@ fn spawn_heading(
     parent: &mut ChildSpawnerCommands<'_>,
     level: u8,
     inlines: &[Inline],
-    theme: &ThemeRef<'_>,
+    theme: &MarkdownTheme<'_>,
 ) {
     let scale = theme.scales.0[(level.clamp(1, 6) as usize) - 1];
     let size = theme.spacing.base_font_size * scale;
@@ -103,7 +87,7 @@ fn spawn_heading(
 fn spawn_paragraph(
     parent: &mut ChildSpawnerCommands<'_>,
     inlines: &[Inline],
-    theme: &ThemeRef<'_>,
+    theme: &MarkdownTheme<'_>,
 ) {
     let size = theme.spacing.base_font_size;
     parent
@@ -134,11 +118,22 @@ fn spawn_code_block(
     parent: &mut ChildSpawnerCommands<'_>,
     lang: Option<&str>,
     text: &str,
-    theme: &ThemeRef<'_>,
-    hl: &dyn CodeHighlighter,
+    theme: &MarkdownTheme<'_>,
+    highlighter: &MarkdownHighlighter,
 ) {
-    let size = theme.spacing.base_font_size;
     let border_visible = theme.colors.code_border.alpha() > 0.0;
+    let style = CodeStyle {
+        font: TextFont {
+            font: FontSource::Handle(theme.fonts.mono.clone()),
+            font_size: bevy::text::FontSize::Px(theme.spacing.base_font_size),
+            ..default()
+        },
+        text: theme.colors.text,
+        colors: theme.code.clone(),
+    };
+    // A block highlighted before is coloured now; any other is drawn plain
+    // and recoloured when its highlight task finishes.
+    let cached = highlighter.cached(lang, text);
     parent
         .spawn((
             Node {
@@ -161,71 +156,25 @@ fn spawn_code_block(
             BorderColor::all(theme.colors.code_border),
         ))
         .with_children(|outer| {
-            outer
-                .spawn((
-                    Text::default(),
-                    TextFont {
-                        font: FontSource::Handle(theme.fonts.mono.clone()),
-                        font_size: bevy::text::FontSize::Px(size),
-                        ..default()
-                    },
-                    TextColor(theme.colors.text),
-                ))
-                .with_children(|t| {
-                    let ranges = hl.highlight(lang, text);
-                    if ranges.is_empty() {
-                        t.spawn((
-                            TextSpan::new(text.to_string()),
-                            TextFont {
-                                font: FontSource::Handle(theme.fonts.mono.clone()),
-                                font_size: bevy::text::FontSize::Px(size),
-                                ..default()
-                            },
-                            TextColor(theme.colors.text),
-                        ));
-                        return;
-                    }
-                    let mut cursor = 0usize;
-                    for (range, color) in ranges {
-                        let start = range.start.min(text.len()).max(cursor);
-                        let end = range.end.min(text.len()).max(start);
-                        if start >= end {
-                            continue;
-                        }
-                        if cursor < start {
-                            t.spawn((
-                                TextSpan::new(text[cursor..start].to_string()),
-                                TextFont {
-                                    font: FontSource::Handle(theme.fonts.mono.clone()),
-                                    font_size: bevy::text::FontSize::Px(size),
-                                    ..default()
-                                },
-                                TextColor(theme.colors.text),
-                            ));
-                        }
-                        t.spawn((
-                            TextSpan::new(text[start..end].to_string()),
-                            TextFont {
-                                font: FontSource::Handle(theme.fonts.mono.clone()),
-                                font_size: bevy::text::FontSize::Px(size),
-                                ..default()
-                            },
-                            TextColor(color),
-                        ));
-                        cursor = end;
-                    }
-                    if cursor < text.len() {
-                        t.spawn((
-                            TextSpan::new(text[cursor..].to_string()),
-                            TextFont {
-                                font: FontSource::Handle(theme.fonts.mono.clone()),
-                                font_size: bevy::text::FontSize::Px(size),
-                                ..default()
-                            },
-                            TextColor(theme.colors.text),
-                        ));
-                    }
+            let mut code = outer.spawn((
+                Text::default(),
+                style.font.clone(),
+                TextColor(theme.colors.text),
+            ));
+            code.with_children(|t| {
+                for span in code_spans(text, cached.as_deref().unwrap_or_default(), &style) {
+                    t.spawn(span);
+                }
+            });
+            if cached.is_none() {
+                code.insert(PendingHighlight {
+                    lang: lang.map(str::to_owned),
+                    code: text.to_owned(),
+                    highlighter: highlighter.clone(),
+                    style,
+                    task: None,
                 });
+            }
         });
 }
 
@@ -233,8 +182,8 @@ fn spawn_list(
     parent: &mut ChildSpawnerCommands<'_>,
     ordered: bool,
     items: &[Vec<Block>],
-    theme: &ThemeRef<'_>,
-    hl: &dyn CodeHighlighter,
+    theme: &MarkdownTheme<'_>,
+    highlighter: &MarkdownHighlighter,
 ) {
     parent
         .spawn((Node {
@@ -284,7 +233,7 @@ fn spawn_list(
                         },))
                             .with_children(|content| {
                                 for block in item_blocks {
-                                    spawn_block(content, block, theme, hl);
+                                    spawn_block(content, block, theme, highlighter);
                                 }
                             });
                     });
@@ -295,8 +244,8 @@ fn spawn_list(
 fn spawn_blockquote(
     parent: &mut ChildSpawnerCommands<'_>,
     children: &[Block],
-    theme: &ThemeRef<'_>,
-    hl: &dyn CodeHighlighter,
+    theme: &MarkdownTheme<'_>,
+    highlighter: &MarkdownHighlighter,
 ) {
     parent
         .spawn((
@@ -326,13 +275,13 @@ fn spawn_blockquote(
             },))
                 .with_children(|inner| {
                     for block in children {
-                        spawn_block(inner, block, theme, hl);
+                        spawn_block(inner, block, theme, highlighter);
                     }
                 });
         });
 }
 
-fn spawn_rule(parent: &mut ChildSpawnerCommands<'_>, theme: &ThemeRef<'_>) {
+fn spawn_rule(parent: &mut ChildSpawnerCommands<'_>, theme: &MarkdownTheme<'_>) {
     parent.spawn((
         Node {
             height: Val::Px(1.0),
@@ -347,7 +296,7 @@ fn spawn_rule(parent: &mut ChildSpawnerCommands<'_>, theme: &ThemeRef<'_>) {
 fn spawn_inline_span(
     parent: &mut ChildSpawnerCommands<'_>,
     inline: &Inline,
-    theme: &ThemeRef<'_>,
+    theme: &MarkdownTheme<'_>,
     size: f32,
     heading: bool,
 ) {
@@ -409,7 +358,7 @@ fn spawn_inline_span(
 fn spawn_link_child(
     parent: &mut ChildSpawnerCommands<'_>,
     inline: &Inline,
-    theme: &ThemeRef<'_>,
+    theme: &MarkdownTheme<'_>,
     size: f32,
     heading: bool,
     href: &str,

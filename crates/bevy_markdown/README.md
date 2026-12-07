@@ -86,27 +86,27 @@ commands.spawn((
 
 ## Code highlighting
 
-Fenced code blocks are highlighted by the `MarkdownHighlighter` resource, which wraps any `CodeHighlighter`:
+Each view's `MarkdownHighlighter` component names the tokens of its fenced code blocks, and its `CodeColors` component colours them. With the default `syntect` feature, the highlighter is [syntect](https://crates.io/crates/syntect)'s bundled grammars, chosen by the fence's language tag (`rust`, `py`, `ts`, ...). It is pure Rust, so no C toolchain is needed.
+
+Highlighting runs off the main thread. A block is drawn plain, then recoloured when its highlight finishes. Results are cached, so rebuilding a view (a theme change, a re-inserted document) colours it at once.
+
+To use your own highlighter (your editor's tree-sitter grammars, say), implement `CodeHighlighter` and put it on the view:
 
 ```rust
 pub trait CodeHighlighter: Send + Sync + 'static {
-    /// Byte ranges into `code` and their colours, sorted by start.
-    fn highlight(&self, lang: Option<&str>, code: &str) -> Vec<(Range<usize>, Color)>;
+    /// Tokens of `code` (byte range + name such as `keyword` or
+    /// `function.method`), sorted by start, not overlapping.
+    fn highlight(&self, lang: Option<&str>, code: &str) -> Vec<CodeSpan>;
 }
+
+commands.spawn((
+    MarkdownSource::from(doc),
+    MarkdownHighlighter::new(MyHighlighter::default()),
+    CodeColors { keyword: Color::srgb(0.8, 0.4, 0.9), ..default() },
+));
 ```
 
-With no resource, code is drawn unhighlighted (`NoHighlight`). With the `tree-sitter` feature, `tree_sitter::TreeSitterHighlighter` maps the fence's language tag (`rs`, `py`, `ts`, ...) to a bundled grammar:
-
-```rust
-use std::sync::Arc;
-use bevy_markdown::tree_sitter::TreeSitterHighlighter;
-
-app.insert_resource(MarkdownHighlighter(Arc::new(
-    TreeSitterHighlighter::with_default_colors(),
-)));
-```
-
-To use another highlighter, such as syntect or your editor's theme, implement `CodeHighlighter` for it.
+`CodeColors` maps a token by its first segment (`function.method` is a `function`). Text outside every span keeps the text colour. `NoHighlight` leaves blocks plain.
 
 ## Links
 
@@ -116,13 +116,12 @@ Each link's text span has a `MarkdownLink(href)` component. Clicks are not handl
 
 | Feature | Default | What it adds |
 |---|---|---|
-| `tree-sitter` | yes | `TreeSitterHighlighter` for fenced code blocks. |
-| `lang-*` | yes, all | One bundled grammar each: `lang-rust`, `lang-typescript`, `lang-tsx`, `lang-javascript`, `lang-python`, `lang-go`, `lang-c`, `lang-cpp`, `lang-json`, `lang-toml`, `lang-yaml`, `lang-bash`, `lang-html`, `lang-css`, `lang-markdown`. Each one turns on `tree-sitter`. |
+| `syntect` | yes | `syntect::SyntectHighlighter`, the default highlighter for code blocks. |
 
-To trim the build, use `default-features = false` and turn on only the languages you need, or none:
+Without `syntect`, code blocks stay plain unless a view has a `MarkdownHighlighter` of your own:
 
 ```toml
-bevy_markdown = { version = "0.2", default-features = false, features = ["lang-rust", "lang-toml"] }
+bevy_markdown = { version = "0.2", default-features = false }
 ```
 
 The crate enables only the Bevy features it uses (`bevy_ui`, `bevy_text`, `bevy_color` and `bevy_asset`): no renderer and no font. To see anything, your app needs Bevy's UI rendering (`bevy_ui_render`, part of the `ui` feature and of the defaults) and a font (Bevy's `default_font` feature, or `MarkdownFonts`).

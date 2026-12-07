@@ -882,6 +882,25 @@ the way span decorations are.
 - `Block`, `Inline` and `InlineStyle` are `Reflect`; the new components are
   registered by `BevyMarkdownPlugin`. `spawn_markdown` takes `&[Block]`.
 
+### Markdown code highlighting without tree-sitter
+
+- `bevy_markdown` no longer depends on `bevy_tree_sitter`. Fenced code
+  blocks are highlighted by `syntect` (pure Rust, the default `syntect`
+  feature), or by any `CodeHighlighter` the host plugs in.
+- `CodeHighlighter::highlight` returns `CodeSpan { range, token }`: token
+  names (`keyword`, `string`, `function.method`, ...), not colours. The
+  view's `CodeColors` component maps them to colours by their first segment.
+- `MarkdownHighlighter` is a component on each view (required by
+  `Markdown`), not a resource. It wraps a highlighter and caches its
+  results; the default is a shared `SyntectHighlighter`, or `NoHighlight`
+  without the feature.
+- Highlighting runs on the `AsyncComputeTaskPool`. A block not yet in the
+  cache is drawn plain and recoloured when its task finishes, in the new
+  `MarkdownSystems::Highlight` set. A rebuilt view (a theme change, a
+  re-inserted document) is coloured at once from the cache.
+- `spawn_markdown(parent, blocks, &MarkdownTheme, &MarkdownHighlighter)`:
+  `MarkdownTheme` borrows the five theme components together.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1032,3 +1051,9 @@ the way span decorations are.
   `Markdown { source: text }`, and insert a new `MarkdownSource` instead of
   mutating `Markdown::source`. Pass parsed blocks (`parse(text)`) to
   `spawn_markdown`.
+- `bevy_markdown`: the `tree-sitter` and `lang-*` features and the
+  `tree_sitter` module are gone; code blocks are highlighted by the default
+  `syntect` feature. Replace `insert_resource(MarkdownHighlighter(..))` with
+  a `MarkdownHighlighter::new(..)` component on the view, and make a custom
+  `CodeHighlighter` return `CodeSpan` token names (colours come from the
+  view's `CodeColors`).
