@@ -1,0 +1,41 @@
+[package]
+name = "examples_common"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "What the bevscode examples share: their keymap, plugin set, window, and the app-side jobs (opening links, starting a language server, the terminal's shell and colours)."
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "bevy_asset",
+    "bevy_camera",
+    "bevy_input_focus",
+    "bevy_picking",
+    "bevy_text",
+    # The perf overlay's text.
+    "default_font",
+    "bevy_ui",
+    "bevy_window",
+] }
+bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
+bevscode = { path = "../../crates/bevscode" }
+bevy_code_editor = { path = "../../crates/bevy_code_editor", default-features = false }
+bevy_instanced_text_editor = { path = "../../crates/bevy_instanced_text_editor" }
+bevy_tree_sitter = { path = "../../crates/bevy_tree_sitter" }
+bevy_code_editor_lsp = { path = "../../crates/bevy_code_editor_lsp", optional = true }
+bevy_lsp = { path = "../../crates/bevy_lsp", optional = true }
+lsp-types = { workspace = true, optional = true }
+bevy_terminal_emulator = { path = "../../crates/bevy_terminal_emulator", optional = true }
+
+[features]
+# `terminal` by default, so `cargo test -p examples_common` runs the
+# terminal-colour tests; `wasm_lsp` turns it off.
+default = ["terminal"]
+# The language-server adapter, its keys, and starting a server.
+lsp = ["dep:bevy_code_editor_lsp", "dep:bevy_lsp", "dep:lsp-types", "bevscode/lsp"]
+# The terminal's shell and colours (not on the web).
+terminal = ["dep:bevy_terminal_emulator"]
+
+[dev-dependencies]
+# The startup test runs `DefaultPlugins` without winit and a GPU.
+bevy = { workspace = true, features = ["bevy_render", "bevy_winit", "custom_cursor", "x11"] }

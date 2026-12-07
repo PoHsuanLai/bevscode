@@ -29,7 +29,7 @@ App::new()
 - **Terminal colours**: `terminal_colors(&theme, surface)` reads the
   terminal tokens. bevscode doesn't depend on the (unpublished)
   `bevy_terminal_emulator`, so the app copies them into its terminals; see
-  `examples/support/terminal_theme.rs`.
+  `examples/common/src/terminal.rs`.
 - **Dark theme**: `extend_dark_theme(&mut props)` adds dark defaults for
   them to a dark theme, keeping tokens it already has (a light theme sets
   its own syntax tokens, or none, and the editor picks its light preset). `dark_theme()` is Feathers' dark theme

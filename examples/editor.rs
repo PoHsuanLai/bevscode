@@ -16,67 +16,21 @@
 use bevy::prelude::*;
 use bevy_code_editor::prelude::*;
 
-#[path = "support/editor_keymap.rs"]
-mod editor_keymap;
-#[cfg(feature = "lsp")]
-#[path = "support/editor_lsp_keymap.rs"]
-mod editor_lsp_keymap;
-#[path = "support/open_link.rs"]
-mod open_link;
-
 fn main() {
     App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Bevy Code Editor".to_string(),
-                        resolution: (1400, 900).into(),
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(bevy::asset::AssetPlugin {
-                    file_path: "assets".into(),
-                    ..default()
-                }),
+        .add_plugins(examples_common::default_plugins(
+            "Bevy Code Editor",
+            (1400, 900),
+        ))
+        .add_plugins(examples_common::ExamplePlugins {
+            lsp: cfg!(feature = "lsp"),
+        })
+        .add_systems(
+            Startup,
+            (examples_common::spawn_camera, examples_common::spawn_editor),
         )
-        // bevy_code_editor adds no other crate's plugins: these are what it needs.
-        .add_plugins(bevy_instanced_text::InstancedTextPlugins)
-        .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
-        .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-        .add_plugins(bevy::picking::cursor::CursorIconPlugin)
-        .add_observer(editor_keymap::editor_keymap)
-        .add_observer(open_link::open_link)
-        .add_plugins(CodeEditorPlugins)
-        // Draws the gutter's icons and fold chevrons.
-        .add_plugins(bevscode::BevscodePlugin)
-        .add_plugins(lsp_prerequisites)
-        .add_systems(Startup, (setup_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor)
         .run();
-}
-
-fn spawn_editor(mut commands: Commands) {
-    bevy_code_editor::gutter::spawn_code_editor(
-        &mut commands,
-        Node {
-            width: percent(100),
-            height: percent(100),
-            ..default()
-        },
-        CodeEditor,
-    );
-}
-
-fn setup_camera(mut commands: Commands) {
-    commands.spawn((
-        Camera2d,
-        Camera {
-            clear_color: ClearColorConfig::Custom(bevy_code_editor::settings::DEFAULT_BACKGROUND),
-            ..default()
-        },
-    ));
 }
 
 fn setup_editor(
@@ -91,8 +45,7 @@ fn setup_editor(
     };
 
     commands.entity(entity).insert((
-        TextFont::from_font_size(14.0).with_font(asset_server.load("fonts/FiraMono-Regular.ttf")),
-        MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf")),
+        examples_common::fira_mono(&asset_server, 14.0),
         bevy::text::LineHeight::Px(20.0),
     ));
 
@@ -151,12 +104,4 @@ if __name__ == "__main__":
     if let Ok(mut queue) = edit_queues.get_mut(entity) {
         queue.push(CodeEdit::SetText(initial_text.to_string()));
     }
-}
-
-/// With the examples' `lsp` feature: the language-server adapter and its
-/// keys (inert until an editor is attached to a server).
-fn lsp_prerequisites(_app: &mut App) {
-    #[cfg(feature = "lsp")]
-    _app.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
-        .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 }

@@ -1,6 +1,6 @@
 //! Opening a ctrl-clicked link is the app's job: bevy_code_editor only triggers
 //! `OpenLinkRequested`. The examples hand the URL to the platform's
-//! default handler, never through a shell. Shared through `#[path]`.
+//! default handler, never through a shell. Not on the web.
 
 use bevy::prelude::*;
 use bevy_code_editor::plugin::links::OpenLinkRequested;

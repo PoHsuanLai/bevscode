@@ -1265,6 +1265,23 @@ crates leave to an app:
 `WidgetPlugins` adds the widgets, `PolicyPlugin` the policy with no layout,
 and `IdePlugin` both plus the layout.
 
+### Examples share `examples_common`
+
+The examples' shared code is a crate, `examples/common` (`examples_common`),
+instead of files included through `#[path]`:
+
+- `ExamplePlugins` (the editor, its prerequisites, bevscode's gutter visuals
+  and the examples' keys; with the `lsp` feature, the language-server
+  adapter and its keys), `default_plugins(title, size)`, `spawn_camera`,
+  `spawn_editor`, `fira_mono` and `PerfOverlayPlugin`.
+- `keymap`, `lsp_keymap` (`lsp`), `open_link` (not on the web),
+  `language_service` (`lsp`, not on the web) and `terminal::{user_shell,
+  theme_terminals}` (`terminal`).
+
+`wasm_lsp` uses it too. `editor_perf_screenshot` is merged into `editor_perf`,
+as `--screenshot [PATH]`. The examples no longer depend on `bevy_egui` and
+`armas`, which none of them used.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1507,3 +1524,4 @@ and `IdePlugin` both plus the layout.
   `TerminalBlockFinished`/`TerminalBlockSelected` you observe.
   `TerminalColorPalette` → `TerminalPalette`. A spawn that listed
   `TerminalBlockState` explicitly keeps working once renamed.
+- `cargo run --example editor_perf_screenshot -- PATH` is now `cargo run --example editor_perf -- --screenshot PATH`.

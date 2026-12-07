@@ -33,6 +33,7 @@ bevy_camera = { workspace = true }
 
 bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 bevscode = { path = "../crates/bevscode" }
+examples_common = { path = "common" }
 bevy_code_editor = { path = "../crates/bevy_code_editor" }
 bevy_code_editor_lsp = { path = "../crates/bevy_code_editor_lsp", optional = true }
 bevy_instanced_text_editor = { path = "../crates/bevy_instanced_text_editor" }
@@ -41,8 +42,6 @@ bevy_tree_sitter = { path = "../crates/bevy_tree_sitter", features = ["lang-rust
 bevy_lsp = { path = "../crates/bevy_lsp", optional = true }
 
 # Used by editor_lsp.
-bevy_egui = { version = "0.39", features = ["picking"], optional = true }
-armas = { git = "https://github.com/PoHsuanLai/Armas.git", default-features = false, features = ["basic"], optional = true }
 lsp-types = { workspace = true, optional = true }
 
 [features]
@@ -51,12 +50,11 @@ default = []
 # LSP example. Requires `rust-analyzer` on PATH at run time.
 lsp = [
     "dep:bevy_lsp",
-    "dep:bevy_egui",
-    "dep:armas",
     "dep:lsp-types",
     "dep:bevy_code_editor_lsp",
     # The popup views.
     "bevscode/lsp",
+    "examples_common/lsp",
 ]
 
 # Tracy-based performance profiling with named system spans
@@ -80,10 +78,6 @@ path = "editor.rs"
 [[example]]
 name = "editor_perf"
 path = "editor_perf.rs"
-
-[[example]]
-name = "editor_perf_screenshot"
-path = "editor_perf_screenshot.rs"
 
 [[example]]
 name = "editor_multi"
@@ -110,6 +104,3 @@ path = "terminal_editor.rs"
 name = "text_input"
 path = "text_input.rs"
 
-[[test]]
-name = "terminal_theme"
-path = "tests/terminal_theme.rs"

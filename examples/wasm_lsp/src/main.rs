@@ -9,13 +9,6 @@ fn main() {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[path = "../../support/editor_keymap.rs"]
-mod editor_keymap;
-#[cfg(target_arch = "wasm32")]
-#[path = "../../support/editor_lsp_keymap.rs"]
-mod editor_lsp_keymap;
-
-#[cfg(target_arch = "wasm32")]
 fn main() {
     use bevy::prelude::*;
     use bevy_code_editor::prelude::*;
@@ -42,45 +35,14 @@ fn main() {
                     ..default()
                 }),
         )
-        // bevy_code_editor adds no other crate's plugins: these are what it needs.
-        .add_plugins(bevy_instanced_text::InstancedTextPlugins)
-        .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
-        .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-        .add_plugins(bevy::picking::cursor::CursorIconPlugin)
-        .add_plugins(bevy_lsp::LspPlugin)
-        .add_plugins(CodeEditorPlugins)
-        .add_plugins(bevy_code_editor_lsp::EditorLspPlugin)
-        // Draws the gutter's icons and fold chevrons.
-        .add_plugins(bevscode::BevscodePlugin)
-        .add_observer(editor_keymap::editor_keymap)
-        .add_observer(editor_lsp_keymap::editor_lsp_keymap)
-        .add_systems(Startup, (setup_camera, spawn_editor))
+        // The editor, the language-server adapter and the examples' keys.
+        .add_plugins(examples_common::ExamplePlugins { lsp: true })
+        .add_systems(
+            Startup,
+            (examples_common::spawn_camera, examples_common::spawn_editor),
+        )
         .add_systems(PostStartup, setup_editor)
         .run();
-
-    fn spawn_editor(mut commands: Commands) {
-        bevy_code_editor::gutter::spawn_code_editor(
-            &mut commands,
-            Node {
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            CodeEditor,
-        );
-    }
-
-    fn setup_camera(mut commands: Commands) {
-        commands.spawn((
-            Camera2d,
-            Camera {
-                clear_color: ClearColorConfig::Custom(
-                    bevy_code_editor::settings::DEFAULT_BACKGROUND,
-                ),
-                ..default()
-            },
-        ));
-    }
 
     fn setup_editor(
         mut commands: Commands,
@@ -94,11 +56,9 @@ fn main() {
             return;
         };
 
-        commands.entity(entity).insert((
-            TextFont::from_font_size(14.0)
-                .with_font(asset_server.load("fonts/FiraMono-Regular.ttf")),
-            MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf")),
-        ));
+        commands
+            .entity(entity)
+            .insert(examples_common::fira_mono(&asset_server, 14.0));
         input_focus.set(entity, bevy::input_focus::FocusCause::Navigated);
 
         let initial_text = include_str!("sample.rs").to_string();
