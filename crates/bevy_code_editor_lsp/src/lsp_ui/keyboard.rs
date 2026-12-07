@@ -179,7 +179,7 @@ type CompleteAfterTypingQuery<'w, 's> = Query<
         &'static CursorState,
         &'static bevy_code_editor::text_view::InstancedText<RopeBuffer>,
         Option<&'static bevy_lsp::LspServerCapabilities>,
-        Option<&'static crate::completion::CompletionMenu>,
+        Option<&'static bevy_code_editor::completion::CompletionMenu>,
         Option<&'static bevy_tree_sitter::SyntaxTree>,
         &'static LspConfig,
         Option<&'static crate::settings::Suggest>,
@@ -234,7 +234,7 @@ pub fn complete_after_typing(
             suggest,
         ) {
             opened.push(entity);
-            commands.trigger(crate::commands::RequestCompletion { entity });
+            commands.trigger(bevy_code_editor::input::commands::RequestCompletion { entity });
         }
     }
 }
@@ -247,7 +247,7 @@ fn opens_completion(
     cursor: &CursorState,
     buffer: &bevy_code_editor::text_view::InstancedText<RopeBuffer>,
     capabilities: Option<&bevy_lsp::LspServerCapabilities>,
-    menu: &crate::completion::CompletionMenu,
+    menu: &bevy_code_editor::completion::CompletionMenu,
     syntax_tree: Option<&bevy_tree_sitter::SyntaxTree>,
     lsp: &LspConfig,
     suggest: Option<&crate::settings::Suggest>,
@@ -284,9 +284,9 @@ fn opens_completion(
     if is_trigger {
         return true;
     }
-    if menu.is_open() || !crate::completion::is_word_char(c) {
+    if menu.is_open() || !bevy_code_editor::completion::is_word_char(c) {
         return false;
     }
-    let word_start = crate::completion::word_start(buffer, caret);
+    let word_start = bevy_code_editor::completion::word_start(buffer, caret);
     caret - word_start >= lsp.completion.min_word_length
 }

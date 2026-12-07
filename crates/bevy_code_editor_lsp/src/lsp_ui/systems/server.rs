@@ -12,7 +12,7 @@ use super::super::state::{
     LspSignatureHelpPopup, RenameLifecycle, SignatureLifecycle,
 };
 use super::diagnostics::LspDiagnostics;
-use crate::completion::CompletionMenu;
+use bevy_code_editor::completion::CompletionMenu;
 use bevy_lsp::{
     LspAttachedDocuments, LspMethod, LspRequestFailed, LspServerCrashed, LspServerInitFailed,
     LspServerInitialized, LspServerShutdown,

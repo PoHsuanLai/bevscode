@@ -3,7 +3,7 @@
 //! [`bevy_lsp`] speaks the protocol; this crate connects it to editors.
 //! Edits become `didChange`. Responses fill the editor's models:
 //! `Diagnostics`, `InlineAnnotations` from inlay hints, `RangeHighlights`
-//! from document highlights, `FoldRanges`, the completion menu, and the
+//! from document highlights, `FoldRanges`, the editor's completion menu, and the
 //! hover, signature-help, code-action and rename popups. Workspace edits
 //! are applied through the editor's edit queue.
 //!
@@ -26,7 +26,6 @@
 //! crate has no process or file policy.
 
 pub mod commands;
-pub mod completion;
 pub mod lsp_ui;
 mod plugin;
 pub mod settings;
@@ -36,7 +35,6 @@ pub use plugin::EditorLspPlugin;
 /// The adapter's common types.
 pub mod prelude {
     pub use crate::commands::*;
-    pub use crate::completion::{CompletionFilter, CompletionMenu, WordCompletion};
     pub use crate::lsp_ui::prelude::*;
     pub use crate::settings::{LspConfig, Suggest};
     pub use crate::EditorLspPlugin;

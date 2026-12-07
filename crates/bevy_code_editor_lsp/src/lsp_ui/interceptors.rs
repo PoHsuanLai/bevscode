@@ -12,10 +12,11 @@ use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue, TextEditQueue};
 
 use bevy_code_editor::input::queue_filter::EscapePressed;
 
-use crate::commands::{ApplyCodeAction, ApplyCompletion, DismissCodeActions};
-use crate::completion::{CompletionKind, CompletionMenu};
+use crate::commands::{ApplyCodeAction, DismissCodeActions};
 use crate::lsp_ui::state::LspCodeActionsPopup;
 use crate::settings::{AcceptSuggestionOnEnter, LspConfig, Suggest, TabCompletion};
+use bevy_code_editor::completion::{CompletionKind, CompletionMenu};
+use bevy_code_editor::input::commands::ApplyCompletion;
 
 /// A key an open menu may take from the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

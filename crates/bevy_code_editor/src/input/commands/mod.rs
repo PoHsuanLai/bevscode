@@ -105,6 +105,38 @@ pub struct ToggleGotoLine {
     pub entity: Entity,
 }
 
+/// Open the [`CompletionMenu`](crate::completion::CompletionMenu) for the
+/// word at the primary caret, asking its providers for entries. The editor
+/// doesn't trigger it on its own: an app key does, or a provider after
+/// typing (the language-server adapter does). Ignored when the editor is
+/// read-only.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct RequestCompletion {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
+/// Accept the entry at position `item_index` of the completion menu's
+/// [`visible`](crate::completion::CompletionMenu::visible) entries. Enter,
+/// Tab, a commit character and a click on a row all accept through this.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct ApplyCompletion {
+    /// The editor the command is for.
+    pub entity: Entity,
+    /// Position in the menu's visible entries.
+    pub item_index: usize,
+}
+
+/// Close the completion menu without accepting an entry.
+#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Clone, Debug, PartialEq)]
+pub struct DismissCompletion {
+    /// The editor the command is for.
+    pub entity: Entity,
+}
+
 pub(crate) fn register(app: &mut App) {
     app.register_type::<ToggleFold>()
         .register_type::<Fold>()
@@ -115,5 +147,8 @@ pub(crate) fn register(app: &mut App) {
         .register_type::<AddCursorAbove>()
         .register_type::<AddCursorBelow>()
         .register_type::<ClearSecondaryCursors>()
-        .register_type::<ToggleGotoLine>();
+        .register_type::<ToggleGotoLine>()
+        .register_type::<RequestCompletion>()
+        .register_type::<ApplyCompletion>()
+        .register_type::<DismissCompletion>();
 }

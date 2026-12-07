@@ -111,7 +111,7 @@ pub(crate) fn init_lsp_components_on_document_of(
         crate::lsp_ui::systems::LspDiagnostics::default(),
         crate::settings::Suggest::default(),
         crate::settings::LspConfig::default(),
-        crate::completion::CompletionMenu::default(),
+        bevy_code_editor::completion::CompletionMenu::default(),
         crate::lsp_ui::completion::LspCompletionItems::default(),
         crate::lsp_ui::state::LspHoverPopup::default(),
         crate::lsp_ui::state::LspSignatureHelpPopup::default(),

@@ -24,10 +24,11 @@ use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::OverrideClip;
 use bevy::ui_widgets::popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide};
+use bevy_code_editor::completion::CompletionMenu;
+use bevy_code_editor::input::commands::ApplyCompletion;
 use bevy_code_editor::popup::TextAnchor;
 use bevy_code_editor::prelude::{CodeEditor, CursorState};
-use bevy_code_editor_lsp::commands::{ApplyCodeAction, ApplyCompletion};
-use bevy_code_editor_lsp::completion::CompletionMenu;
+use bevy_code_editor_lsp::commands::ApplyCodeAction;
 use bevy_code_editor_lsp::lsp_ui::{
     HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup,
 };

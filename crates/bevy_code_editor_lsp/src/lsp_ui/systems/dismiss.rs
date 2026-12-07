@@ -43,7 +43,7 @@ impl DismissiblePopup for LspHoverPopup {
     }
 }
 
-impl DismissiblePopup for crate::completion::CompletionMenu {
+impl DismissiblePopup for bevy_code_editor::completion::CompletionMenu {
     fn dismiss(&mut self) {
         self.close();
     }
