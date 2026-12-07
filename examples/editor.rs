@@ -46,12 +46,12 @@ fn main() {
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
         .add_plugins(bevy::picking::cursor::CursorIconPlugin)
-        .add_plugins(lsp_prerequisites)
         .add_observer(editor_keymap::editor_keymap)
         .add_observer(open_link::open_link)
         .add_plugins(CodeEditorPlugins)
         // Draws the gutter's icons and fold chevrons.
         .add_plugins(bevscode::BevscodePlugin)
+        .add_plugins(lsp_prerequisites)
         .add_systems(Startup, (setup_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor)
         .run();

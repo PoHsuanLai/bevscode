@@ -1,8 +1,6 @@
 //! IntelliSense / suggestions / hover / inlay hints — Monaco
 //! `quickSuggestions*`, `suggestOnTriggerCharacters`, `acceptSuggestionOn*`,
 //! `tabCompletion`, `parameterHints`, `hover`, `inlayHints`.
-//!
-//! Cfg-gated on the `lsp` feature.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};

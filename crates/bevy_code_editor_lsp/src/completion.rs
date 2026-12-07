@@ -10,8 +10,9 @@
 //! a key or a click asked, which edits the text once
 //! ([`CodeEdit::Complete`]) and starts the snippet's tabstops.
 //!
-//! Nothing here reads LSP types. It is behind the `lsp` feature only until
-//! the adapter becomes its own crate (PR 21).
+//! Nothing here reads LSP types. It lives in this crate for now because it
+//! starts the LSP snippet's tabstop session and reads `LspConfig`; moving
+//! the provider-agnostic menu into `bevy_code_editor` is a follow-up.
 
 use std::ops::Range;
 use std::sync::Arc;

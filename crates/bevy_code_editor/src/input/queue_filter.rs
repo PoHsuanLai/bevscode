@@ -70,7 +70,10 @@ pub struct QueueFilterSet;
 
 /// The focused editor's queue filter, inside [`QueueFilterSet`]: a part
 /// that claims keys first (a popup) runs before it, one that acts on what
-/// it lets through runs after it.
+/// it lets through runs after it. It holds only the filter itself; the
+/// editor's editing-policy sync (read-only, modal parts) runs earlier in
+/// [`QueueFilterSet`], so a part ordered before this set is not ordered
+/// against that sync.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FocusedQueueFilter;
 

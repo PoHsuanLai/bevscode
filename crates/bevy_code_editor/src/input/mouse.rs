@@ -52,13 +52,13 @@ type ClickPastEolQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-/// Convert a Bevy picking [`HitData`] position to viewport-local pixel
+/// Convert a Bevy picking [`HitData`](bevy::picking::backend::HitData) position to viewport-local pixel
 /// coordinates. The UI picking backend reports `hit.position` as a
 /// `(-0.5, -0.5)..(0.5, 0.5)` Vec3 normalized to the node's center;
 /// editor observers want top-left-origin logical pixels. Returns `None`
 /// when the hit didn't carry a position (touch begin without coords, etc.).
 ///
-/// Mirrors [`bevy_instanced_text::RowMetrics::pick_row_from_hit`]'s
+/// Mirrors `bevy_instanced_text::RowMetrics::pick_row_from_hit`'s
 /// normalization step so every observer in this module agrees on the
 /// coordinate space before hit-testing.
 pub fn hit_to_local_px(

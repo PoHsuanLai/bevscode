@@ -1,4 +1,4 @@
-//! (`lsp` feature) Per-event keyboard observer for what the editor itself
+//! Per-event keyboard observer for what the editor itself
 //! doesn't handle:
 //! the LSP rename popup's text field, and noting typed characters so
 //! completion can react once the editor has inserted them.

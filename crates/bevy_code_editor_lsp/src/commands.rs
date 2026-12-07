@@ -1,4 +1,4 @@
-//! The commands of the LSP-backed parts (`lsp` feature): completion, hover,
+//! The commands of the LSP-backed parts (this crate's): completion, hover,
 //! signature help, rename, navigation, formatting and code actions.
 
 use bevy::prelude::*;
