@@ -250,19 +250,8 @@ fn flush_document_changes(
         // Bypass change detection when draining the internal change queue so
         // taking `pending_changes` does not re-trigger `Changed<LspDocument>`
         // for a redundant pass on the following frame.
-        let doc_inner = doc.bypass_change_detection();
-        let Some((version, changes)) = doc_inner.take_changes() else {
-            continue;
-        };
-        let client = document_of.map(|s| s.0).unwrap_or(entity);
-        lsp_requests.write(LspRequest::direct(
-            client,
-            LspOutbound::DidChange {
-                uri: doc_inner.uri.clone(),
-                version,
-                changes,
-            },
-        ));
+        doc.bypass_change_detection()
+            .send_changes(entity, document_of, &mut lsp_requests);
     }
 }
 

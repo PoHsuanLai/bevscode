@@ -172,6 +172,26 @@ pub struct RenameOwnedKeys(pub(crate) Vec<Entity>);
 #[derive(Resource, Default)]
 pub struct TypedChars(pub(crate) Vec<(Entity, char)>);
 
+/// Signature help to ask for, for a trigger character typed this frame:
+/// the editor and the caret. Asked for once the edits went out
+/// ([`request_signature_help_after_typing`]).
+#[derive(Resource, Default)]
+pub struct SignatureTriggers(pub(crate) Vec<(Entity, usize)>);
+
+/// Ask for the signature help [`complete_after_typing`] noted. Runs after
+/// the editor emitted this frame's edits (`EditorSystems::Emit`), so the
+/// edits are in the document's change batch and go out first: asked for
+/// earlier, the request reached the server before the `(` it's about, and
+/// the server had nothing to show.
+pub fn request_signature_help_after_typing(
+    mut triggers: ResMut<SignatureTriggers>,
+    mut commands: Commands,
+) {
+    for (entity, char_index) in triggers.0.drain(..) {
+        commands.trigger(crate::commands::RequestSignatureHelp { entity, char_index });
+    }
+}
+
 type CompleteAfterTypingQuery<'w, 's> = Query<
     'w,
     's,
@@ -193,6 +213,7 @@ type CompleteAfterTypingQuery<'w, 's> = Query<
 /// the typing itself (`completion::follow_completion_query`).
 pub fn complete_after_typing(
     mut typed: ResMut<TypedChars>,
+    mut signature_triggers: ResMut<SignatureTriggers>,
     editors: CompleteAfterTypingQuery,
     mut commands: Commands,
 ) {
@@ -211,10 +232,7 @@ pub fn complete_after_typing(
                 .iter()
                 .any(|t| t == typed_str)
             {
-                commands.trigger(crate::commands::RequestSignatureHelp {
-                    entity,
-                    char_index: cursor.position.0,
-                });
+                signature_triggers.0.push((entity, cursor.position.0));
             }
         }
         let Some(menu) = menu else {

@@ -36,6 +36,7 @@ impl Plugin for WidgetPlugins {
             bevy_lsp::LspPlugin,
             bevy_code_editor::prelude::CodeEditorPlugins,
             bevy_code_editor_lsp::EditorLspPlugin,
+            bevy_markdown::BevyMarkdownPlugin,
             bevscode::BevscodePlugin,
             bevy_terminal_emulator::prelude::TerminalPlugins,
             bevscode_terminal::BevscodeTerminalPlugin,

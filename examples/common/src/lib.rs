@@ -47,6 +47,8 @@ impl Plugin for ExamplePlugins {
             bevy_tree_sitter::TreeSitterPlugin,
             bevy::picking::cursor::CursorIconPlugin,
             CodeEditorPlugins,
+            // Markdown views: hover cards, and bevscode's `markdown` scene.
+            bevy_markdown::BevyMarkdownPlugin,
             // Draws the gutter's icons and fold chevrons.
             bevscode::BevscodePlugin,
         ))

@@ -51,6 +51,7 @@ impl Plugin for EditorLspPlugin {
         // The keys the LSP parts take, and the language server's side of
         // completion (the menu itself is bevy_code_editor's).
         app.init_resource::<crate::lsp_ui::keyboard::TypedChars>()
+            .init_resource::<crate::lsp_ui::keyboard::SignatureTriggers>()
             .init_resource::<crate::lsp_ui::keyboard::RenameOwnedKeys>()
             // The keys read the menu's row count from it.
             .register_required_components::<
@@ -191,9 +192,19 @@ impl Plugin for EditorLspPlugin {
             (
                 crate::lsp_ui::completion::log_edits_for_completion,
                 crate::lsp_ui::commands::dismiss_code_actions_on_move,
-                crate::lsp_ui::event_listeners::follow_signature_help,
             )
                 .in_set(bevy_code_editor::input::queue_filter::AfterEditSet),
+        );
+        // Signature help asks once this frame's edits are emitted, so they
+        // go out ahead of it.
+        app.add_systems(
+            PostUpdate,
+            (
+                crate::lsp_ui::keyboard::request_signature_help_after_typing,
+                crate::lsp_ui::event_listeners::follow_signature_help,
+            )
+                .chain()
+                .after(bevy_instanced_text_editor::EditorSystems::Emit),
         );
         app.add_observer(listen_text_edit_events);
         app.add_systems(

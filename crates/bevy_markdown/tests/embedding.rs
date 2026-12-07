@@ -1032,3 +1032,23 @@ fn a_primary_click_on_a_link_span_fires_link_clicked_once() {
         [(view, span, "https://a.example".to_string())]
     );
 }
+
+/// A view spawned without a `Node` stacks its blocks, as a document reads;
+/// one with the host's `Node` keeps it.
+#[test]
+fn a_view_stacks_its_blocks_unless_the_host_lays_it_out() {
+    let mut app = host_app();
+    let view = app.world_mut().spawn(MarkdownSource::from("a\n\nb")).id();
+    assert_eq!(
+        app.world().get::<Node>(view).unwrap().flex_direction,
+        FlexDirection::Column
+    );
+    let row = app
+        .world_mut()
+        .spawn((MarkdownSource::from("a"), Node::default()))
+        .id();
+    assert_eq!(
+        app.world().get::<Node>(row).unwrap().flex_direction,
+        FlexDirection::Row
+    );
+}

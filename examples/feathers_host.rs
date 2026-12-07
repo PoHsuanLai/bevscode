@@ -30,6 +30,7 @@ fn main() {
             bevy_instanced_text_editor::InstancedTextEditPlugin,
             bevy_tree_sitter::TreeSitterPlugin,
             CodeEditorPlugins,
+            bevy_markdown::BevyMarkdownPlugin,
             bevscode::BevscodePlugin,
         ))
         .add_observer(examples_common::keymap::editor_keymap)

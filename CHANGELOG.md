@@ -1417,6 +1417,43 @@ Compared with VS Code, Zed and CodeMirror 6 in headless screenshots.
   renders on SwiftShader's Vulkan, counts Bevy's `ERROR` log lines as page
   errors, and checks typing in both builds and into a second editor.
 
+### Language server interaction
+
+Found by driving an editor against rust-analyzer headlessly, step by step
+(diagnostics, completion, signature help, hover, code actions, rename).
+
+- Every file opened into an editor with a server was in the server's copy
+  twice. Hosts queue the file's `SetText` and call `attach_lsp` with the
+  same text in one frame (the app, `editor_lsp`); the edit lands after
+  `didOpen` and went out as an insertion of the whole text. An edit that
+  replaces the whole text now goes out as the whole document.
+- Signature help never showed. Asked for on `(` in `PostUpdate`, before the
+  editor emitted the edit, so the request reached the server ahead of the
+  `(`. It's now asked for after `EditorSystems::Emit`, and
+  `LspDidChangeBatcher::flush_before_request` writes the `didChange` itself
+  (new `bevy_lsp::LspDocument::send_changes`) rather than leaving it to the
+  next frame's flush, which a request written outside `Update` went ahead
+  of.
+- Inlay hints were asked for every frame: the range ended one line past
+  the text, the server refused it, and a refused request asked again on
+  the next frame. The range ends where the text does, and a refused
+  request waits for the next change, or two seconds
+  (`INLAY_HINT_RETRY`).
+- Code actions: the client didn't declare `codeActionLiteralSupport`, and
+  rust-analyzer answers such clients with nothing.
+- Hover cards were empty boxes: no app added `BevyMarkdownPlugin`.
+  `BevscodePlugin` now checks for it when the app starts, and the app, the
+  web editor and the examples add it. An empty answer opened a card that
+  stayed; now it hides the hover. The card shows the diagnostics under the
+  pointer above the answer, as Monaco does.
+- `bevy_markdown`'s view stacks its blocks: `Markdown` requires a column
+  `Node` (`Markdown::node()`); it was a row, so a hover's code blocks and
+  paragraphs sat side by side.
+- Popup cards are as tall as what they show. Under a caret-wide anchor, a
+  card's height was worked out with its text wrapped as narrow as it goes;
+  the card is now in a frame as wide as a card may get (480 px), which
+  `Popover` places.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1684,3 +1721,13 @@ Compared with VS Code, Zed and CodeMirror 6 in headless screenshots.
   0.35)`; a host that assigns those tokens itself keeps its own.
 - `bevscode::code_editor` sets `LineHeight` to `bevscode::LINE_HEIGHT`; put
   a `LineHeight` in the editor's scene for another.
+- `BevscodePlugin` needs `bevy_markdown::BevyMarkdownPlugin`: add it to
+  the app (it panics at start-up, naming it, otherwise).
+- `LspDidChangeBatcher::flush_before_request` takes the editor, its
+  `LspDocumentOf` and a `MessageWriter<LspRequest>`, and sends the changes.
+- `bevscode::popups::PopupCard`'s parent is a frame (with the `Popover`),
+  whose parent is the `TextAnchor`.
+- A `Markdown` view spawned without a `Node` lays out as a column; one
+  with a `Node` of the host's keeps it.
+- `HoverContentView` has a `diagnostics` field (the diagnostics under the
+  pointer); a struct literal adds `diagnostics: Vec::new()`.

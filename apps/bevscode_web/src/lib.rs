@@ -160,6 +160,7 @@ impl Plugin for EditorPlugins {
             bevy_tree_sitter::TreeSitterPlugin,
             bevy::picking::cursor::CursorIconPlugin,
             CodeEditorPlugins,
+            bevy_markdown::BevyMarkdownPlugin,
             bevscode::BevscodePlugin,
         ));
     }

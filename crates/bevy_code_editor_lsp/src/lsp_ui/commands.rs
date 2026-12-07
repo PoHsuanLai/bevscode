@@ -46,7 +46,13 @@ impl RequestTargetItem<'_, '_> {
     /// Send `outbound` after the edits still in the change debounce.
     fn send(&mut self, requests: &mut MessageWriter<LspRequest>, outbound: LspOutbound) {
         if let Some(batcher) = self.batcher.as_mut() {
-            batcher.flush_before_request(&mut self.document, self.buffer.rope());
+            batcher.flush_before_request(
+                self.entity,
+                &mut self.document,
+                self.document_of,
+                self.buffer.rope(),
+                requests,
+            );
         }
         requests.write(LspRequest::routed(self.entity, self.document_of, outbound));
     }

@@ -75,4 +75,6 @@ defaults): Feathers turns on custom cursors in `bevy_window`, and
 `bevy_winit` doesn't build without the matching feature.
 
 `BevscodePlugin` adds no other crate's plugins. Add Feathers and the
-widgets' plugins yourself.
+widgets' plugins yourself; it checks for `bevy_markdown::BevyMarkdownPlugin`
+(and, with `lsp`, Bevy's `PopoverPlugin`) when the app starts, and names
+what's missing.
