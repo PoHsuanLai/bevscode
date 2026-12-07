@@ -3,10 +3,7 @@
 pub mod capabilities;
 pub mod commands;
 pub mod completion;
-pub mod components;
-pub mod document_highlights_view;
 pub mod event_listeners;
-pub mod inlay_text;
 pub mod interceptors;
 pub mod keyboard;
 pub mod lifecycle;
@@ -38,9 +35,6 @@ pub mod prelude {
         LspHoverPopup, LspInlayHints, LspRenamePopup, LspSignatureHelpPopup, PendingLspRequest,
     };
 
-    pub use super::components::{
-        DocumentHighlightData, InlayHintData, InlayHintKind, InlineDecorationsTheme,
-    };
     pub use super::event_listeners::{
         listen_text_edit_events, on_request_hover, on_request_signature_help,
     };
@@ -59,7 +53,6 @@ pub use bevy_lsp::{
 };
 pub use capabilities::client_capabilities;
 pub use completion::LspCompletionItems;
-pub use components::InlineDecorationsTheme;
 pub use interceptors::LspPopupsPresented;
 pub use lifecycle::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,

@@ -1,82 +1,92 @@
 use bevy::prelude::*;
+use bevy_instanced_text_editor::RopeBuffer;
+use bevy_lsp::LspServerCapabilities;
 
+use crate::annotations::{AnnotationKind, InlineAnnotation, InlineAnnotations};
 use crate::settings::Suggest;
+use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
 
-use super::super::components::{InlayHintData, InlayHintKind};
 use super::super::state::LspInlayHints;
-use super::despawn_all;
+use super::position_to_char;
 
 type InlayHintSyncQuery<'w, 's> = Query<
     'w,
     's,
     (
-        Entity,
         Ref<'static, LspInlayHints>,
+        Ref<'static, InstancedText<RopeBuffer>>,
+        Option<Ref<'static, LspServerCapabilities>>,
         Option<Ref<'static, Suggest>>,
+        &'static mut InlineAnnotations,
     ),
     With<CodeEditor>,
 >;
 
-/// Sync per-editor inlay hints to [`InlayHintData`] entities scoped to each editor.
-pub fn sync_inlay_hints(
-    mut commands: Commands,
-    query: InlayHintSyncQuery,
-    existing: Query<(Entity, &InlayHintData)>,
-) {
-    for (editor, hint_state, suggest) in &query {
-        let suggest_changed = suggest.as_ref().is_some_and(|s| s.is_changed());
-        if !hint_state.is_changed() && !suggest_changed {
-            continue;
-        }
-
-        let stale = existing
-            .iter()
-            .filter(|(_, h)| h.editor == editor)
-            .map(|(e, _)| e);
-        despawn_all(&mut commands, stale);
-
-        let hints = hint_state.hints();
-        if hints.is_empty() {
-            continue;
-        }
-
-        let max_len = suggest.map(|s| s.inlay_hints.maximum_length as usize);
-
-        for hint in hints {
-            let mut label_text = match &hint.label {
-                lsp_types::InlayHintLabel::String(s) => s.clone(),
-                lsp_types::InlayHintLabel::LabelParts(parts) => parts
-                    .iter()
-                    .map(|p| p.value.as_str())
-                    .collect::<Vec<_>>()
-                    .join(""),
-            };
-
-            if let Some(max) = max_len {
-                if max > 0 && label_text.chars().count() > max {
-                    let keep = max.saturating_sub(1);
-                    let truncated: String = label_text.chars().take(keep).collect();
-                    label_text = format!("{truncated}\u{2026}");
-                }
+/// Fill each editor's [`InlineAnnotations`] from its server's inlay hints
+/// (labels cut to `Suggest::inlay_hints.maximum_length`) when the server
+/// sends new ones; between answers, edits move them
+/// ([`crate::char_offsets`]). Cleared while the editor has no server.
+pub fn sync_inlay_hints(mut editors: InlayHintSyncQuery) {
+    for (hint_state, buffer, caps, suggest, mut annotations) in &mut editors {
+        let Some(caps) = caps else {
+            if !annotations.is_empty() {
+                annotations.clear();
             }
-
-            let kind = match hint.kind {
-                Some(lsp_types::InlayHintKind::TYPE) => InlayHintKind::Type,
-                Some(lsp_types::InlayHintKind::PARAMETER) => InlayHintKind::Parameter,
-                _ => InlayHintKind::Other,
-            };
-
-            commands.spawn((
-                InlayHintData {
-                    editor,
-                    label: label_text,
-                    kind,
-                    line: hint.position.line,
-                    character: hint.position.character,
-                },
-                Name::new("InlayHint"),
-            ));
+            continue;
+        };
+        let suggest_changed = suggest.as_ref().is_some_and(|s| s.is_changed());
+        if !hint_state.is_changed() && !caps.is_changed() && !suggest_changed {
+            continue;
         }
+        let max_len = suggest.map_or(0, |s| s.inlay_hints.maximum_length as usize);
+        let rope = buffer.rope();
+        let next: Vec<InlineAnnotation> = hint_state
+            .hints()
+            .iter()
+            .filter(|hint| (hint.position.line as usize) < rope.len_lines())
+            .map(|hint| InlineAnnotation {
+                offset: position_to_char(rope, &caps, hint.position),
+                label: truncate(label(&hint.label), max_len),
+                kind: match hint.kind {
+                    Some(lsp_types::InlayHintKind::TYPE) => AnnotationKind::Type,
+                    Some(lsp_types::InlayHintKind::PARAMETER) => AnnotationKind::Parameter,
+                    _ => AnnotationKind::Other,
+                },
+            })
+            .collect();
+        if annotations.0 != next {
+            annotations.0 = next;
+        }
+    }
+}
+
+fn label(label: &lsp_types::InlayHintLabel) -> String {
+    match label {
+        lsp_types::InlayHintLabel::String(s) => s.clone(),
+        lsp_types::InlayHintLabel::LabelParts(parts) => {
+            parts.iter().map(|p| p.value.as_str()).collect()
+        }
+    }
+}
+
+/// `text` cut to `max` chars with an ellipsis (`0` = no limit).
+fn truncate(text: String, max: usize) -> String {
+    if max == 0 || text.chars().count() <= max {
+        return text;
+    }
+    let kept: String = text.chars().take(max - 1).collect();
+    format!("{kept}\u{2026}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_labels_are_cut_with_an_ellipsis() {
+        assert_eq!(truncate("abcdef".into(), 4), "abc\u{2026}");
+        assert_eq!(truncate("abc".into(), 4), "abc");
+        assert_eq!(truncate("abcdef".into(), 0), "abcdef");
     }
 }
