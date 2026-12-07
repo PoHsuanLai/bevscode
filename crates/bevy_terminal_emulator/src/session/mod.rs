@@ -20,9 +20,10 @@ use crate::text::{
 use crate::viewport::{cells_from_viewport, MIN_COLS, MIN_ROWS};
 
 /// The native PTY behind a terminal: the child, its threads and the PTY
-/// master. Dropping it (the terminal despawned, or its view removed) kills
-/// the child and joins nothing, so a child that ignores the hang-up can't
-/// stall the frame (B7).
+/// master. Dropping it (the terminal despawned, or its view removed) hangs
+/// up on the child from a detached thread, which kills it if it hasn't
+/// exited within [`KILL_GRACE`]. Nothing is joined, so a child that ignores
+/// the hang-up can't stall the frame (B7).
 #[derive(Component)]
 pub(crate) struct PtyHandle {
     /// Reads the PTY into the session's output. Never joined: a background
@@ -36,20 +37,65 @@ pub(crate) struct PtyHandle {
     /// Whether [`TerminalExited`](crate::messages::TerminalExited) was
     /// written, so a finished handle isn't polled again.
     pub exit_reported: bool,
-    pub killer: Box<dyn ChildKiller + Send + Sync>,
+    /// Taken by `Drop`.
+    pub killer: Option<Box<dyn ChildKiller + Send + Sync>>,
+    /// The child's pid, for the kill after the grace period.
+    pub pid: Option<u32>,
     pub pty_master: Mutex<Box<dyn MasterPty + Send>>,
 }
 
+/// How long a hung-up child has to exit before it is killed.
+pub(crate) const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl Drop for PtyHandle {
     fn drop(&mut self) {
-        if let Err(e) = self.killer.kill() {
-            if e.kind() != std::io::ErrorKind::InvalidInput
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                warn!("bevy_terminal: killing the shell failed: {e}");
-            }
+        // Already exited (and reaped by the waiter): its pid may belong to
+        // another process by now, so signal nothing.
+        if self.exit_reported || self.exited.try_recv().is_ok() {
+            return;
+        }
+        let Some(mut killer) = self.killer.take() else {
+            return;
+        };
+        let exited = self.exited.clone();
+        let pid = self.pid;
+        let reaper = std::thread::Builder::new()
+            .name("bevy_terminal_reaper".into())
+            .spawn(move || {
+                // `kill` is a hang-up (SIGHUP) on Unix and a termination on
+                // Windows.
+                if let Err(e) = killer.kill() {
+                    if e.kind() != std::io::ErrorKind::InvalidInput
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        warn!("bevy_terminal: hanging up on the shell failed: {e}");
+                    }
+                }
+                // The waiter sends once the child is reaped; until then
+                // the pid is still the child's.
+                if exited.recv_timeout(KILL_GRACE).is_err() {
+                    force_kill(pid);
+                }
+            });
+        if let Err(e) = reaper {
+            warn!("bevy_terminal: couldn't start the reaper thread: {e}");
         }
     }
+}
+
+#[cfg(unix)]
+fn force_kill(pid: Option<u32>) {
+    if let Some(pid) = pid {
+        // SAFETY: plain syscall; the waiter hasn't reaped `pid` yet.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn force_kill(_pid: Option<u32>) {
+    // `ChildKiller::kill` already terminated the process.
 }
 
 /// On a terminal whose PTY or shell failed to start, with the error. The
@@ -181,6 +227,7 @@ fn build_session(
 
     let mut child = pty_pair.slave.spawn_command(cmd).map_err(io_error)?;
     let killer = child.clone_killer();
+    let pid = child.process_id();
 
     let mut reader = pty_pair.master.try_clone_reader().map_err(io_error)?;
 
@@ -218,7 +265,8 @@ fn build_session(
             _waiter: waiter,
             exited,
             exit_reported: false,
-            killer,
+            killer: Some(killer),
+            pid,
             pty_master: Mutex::new(pty_pair.master),
         },
     ))
@@ -243,7 +291,10 @@ fn io_error<E: std::fmt::Display>(e: E) -> std::io::Error {
 /// missing `cwd` is the app's own working directory, as with
 /// `std::process::Command` (portable-pty would pick `$HOME`).
 fn build_command(config: Option<&TerminalConfig>) -> std::io::Result<CommandBuilder> {
-    let Some((config, shell)) = config.and_then(|c| Some((c, c.shell.clone()?))) else {
+    let shell = config
+        .and_then(|c| c.shell.as_deref())
+        .filter(|s| !s.trim().is_empty());
+    let (Some(config), Some(shell)) = (config, shell) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "no shell: set `TerminalConfig::shell` on the terminal",
@@ -256,11 +307,9 @@ fn build_command(config: Option<&TerminalConfig>) -> std::io::Result<CommandBuil
     }
     match &config.cwd {
         Some(cwd) => cmd.cwd(cwd),
-        None => {
-            if let Ok(cwd) = std::env::current_dir() {
-                cmd.cwd(cwd);
-            }
-        }
+        // Unreadable (deleted, say): fail rather than let portable-pty
+        // fall back to `$HOME`.
+        None => cmd.cwd(std::env::current_dir()?),
     }
     Ok(cmd)
 }
@@ -428,6 +477,44 @@ mod tests {
             start.elapsed() < Duration::from_secs(2),
             "despawn blocked for {:?}",
             start.elapsed()
+        );
+    }
+
+    /// Review of #63: the hang-up was all a child got, so one that ignores
+    /// it kept running after the terminal was gone.
+    #[test]
+    fn a_shell_that_ignores_the_hang_up_is_killed_after_the_grace_period() {
+        let mut app = app();
+        let entity = terminal(&mut app, "/bin/sh", &["-c", "trap '' HUP; sleep 10"]);
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        app.world_mut().flush();
+        let pid = app.world().get::<PtyHandle>(entity).unwrap().pid.unwrap() as libc::pid_t;
+        std::thread::sleep(Duration::from_millis(200));
+        app.world_mut().despawn(entity);
+        let deadline = Instant::now() + KILL_GRACE + Duration::from_secs(3);
+        // Gone once the waiter has reaped it.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < deadline, "the shell is still running");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Review of #63: an empty shell went on to an obscure spawn error.
+    #[test]
+    fn an_empty_shell_is_no_shell() {
+        let mut app = app();
+        let entity = terminal(&mut app, "  ", &[]);
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        app.world_mut().flush();
+        let failed = app.world().get::<TerminalSessionFailed>(entity).unwrap();
+        assert!(
+            failed.error.contains("TerminalConfig::shell"),
+            "{}",
+            failed.error
         );
     }
 

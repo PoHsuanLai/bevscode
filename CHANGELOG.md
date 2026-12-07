@@ -1167,11 +1167,15 @@ the way span decorations are.
 - **Fixed:** despawning a terminal no longer waits for its shell to exit.
   The hang-up portable-pty sends is only `SIGHUP`, and the waiter thread
   was joined on the main thread, so a shell that ignores it (or a child
-  that traps it) stalled the frame until it exited. (B7)
+  that traps it) stalled the frame until it exited. Now a detached thread
+  hangs up and, if the shell hasn't exited a second later, kills it
+  (`SIGKILL`); a shell that already exited isn't signalled. (B7)
 - No default shell (design D9): `TerminalConfig::shell` is the app's
   choice. Without one the PTY doesn't open, and the terminal gets
   `TerminalSpawnFailed` and `TerminalSessionFailed` saying to set it. An
-  unset `cwd` is the app's working directory (it was `$HOME`).
+  unset `cwd` is the app's working directory (it was `$HOME`); an empty
+  shell counts as none, and an unreadable working directory fails the
+  spawn rather than falling back to `$HOME`.
 - Per-terminal caches are components instead of systems' `Local` maps.
   **Fixed:** `TerminalScrollFollowChanged` could be written again for an
   unchanged value (the old map forgot terminals that didn't change that
@@ -1404,4 +1408,8 @@ the way span decorations are.
   `CursorIconPlugin` (Feathers adds it).
 - Set `TerminalConfig::shell` on every PTY terminal; there is no default
   (`$SHELL` / `powershell.exe` before). An unset `cwd` is now the app's
-  working directory, not `$HOME`. `TerminalEventLoopRegistry` is gone.
+  working directory, not `$HOME`. `TerminalEventLoopRegistry` is gone, and
+  the systems `session::{sync_pty_size, handle_send_signal,
+  on_terminal_removed}` and `clipboard::emit_scroll_follow_changed` are
+  crate-private: order against `TerminalApplyStateSet` /
+  `TerminalSnapshotSet` instead.

@@ -254,5 +254,7 @@ pub(crate) struct ScrollFollowState {
     pub(crate) last_applied_target: f32,
     /// The `stick_to_bottom` last reported in
     /// [`TerminalScrollFollowChanged`](crate::messages::TerminalScrollFollowChanged).
+    /// Not reflected, so a cloned or loaded terminal reports its own.
+    #[reflect(ignore)]
     pub(crate) reported: Option<bool>,
 }
