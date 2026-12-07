@@ -519,12 +519,11 @@ fn spawn_inline_span(
             ));
         }
         Inline::Code(code) => {
-            // Mono, with `inline_code_bg` as its colour until item 9's
-            // `TextBackgroundColor`.
             parent.spawn((
                 TextSpan::new(code.clone()),
                 theme.mono(scale * INLINE_CODE_SCALE),
-                TextColor(theme.colors.inline_code_bg),
+                text,
+                TextBackgroundColor(theme.colors.inline_code_bg),
             ));
         }
         Inline::Link { href, children } => {
@@ -575,6 +574,7 @@ fn spawn_link_child(
                 TextSpan::new(code.clone()),
                 theme.mono(scale * INLINE_CODE_SCALE),
                 link,
+                TextBackgroundColor(theme.colors.inline_code_bg),
             ));
         }
         Inline::Link { .. } => {

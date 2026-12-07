@@ -208,6 +208,10 @@ impl Default for MarkdownHighlighter {
 
 /// Colours of code tokens by name: the first segment of a [`CodeSpan`]'s
 /// token picks the field (`function.method` is a `function`).
+///
+/// Optional on a view: without one, [`CodeColors::dark`] or
+/// [`CodeColors::light`] applies, picked by the view's `TextColor`
+/// ([`CodeColors::for_text`]). `Default` is the dark preset.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct CodeColors {
     pub keyword: Color,
@@ -228,6 +232,13 @@ pub struct CodeColors {
 
 impl Default for CodeColors {
     fn default() -> Self {
+        Self::dark()
+    }
+}
+
+impl CodeColors {
+    /// For light text on a dark background.
+    pub fn dark() -> Self {
         Self {
             keyword: Color::srgb(0.78, 0.55, 0.92),
             function: Color::srgb(0.40, 0.70, 1.00),
@@ -245,9 +256,41 @@ impl Default for CodeColors {
             embedded: Color::srgb(0.85, 0.55, 0.62),
         }
     }
-}
 
-impl CodeColors {
+    /// For dark text on a light background.
+    pub fn light() -> Self {
+        let keyword = Color::srgb(0.0, 0.0, 1.0);
+        let type_name = Color::srgb(0.149, 0.498, 0.600);
+        let variable = Color::srgb(0.0, 0.063, 0.502);
+        let plain = Color::srgb(0.2, 0.2, 0.2);
+        Self {
+            keyword,
+            function: Color::srgb(0.475, 0.369, 0.149),
+            type_name,
+            variable,
+            constant: Color::srgb(0.035, 0.525, 0.345),
+            string: Color::srgb(0.639, 0.082, 0.082),
+            comment: Color::srgb(0.0, 0.502, 0.0),
+            operator: plain,
+            punctuation: plain,
+            property: variable,
+            constructor: type_name,
+            label: keyword,
+            escape: Color::srgb(0.933, 0.0, 0.0),
+            embedded: Color::srgb(0.686, 0.0, 0.859),
+        }
+    }
+
+    /// The preset for `text`: [`Self::dark`] for light text, [`Self::light`]
+    /// for dark.
+    pub fn for_text(text: Color) -> Self {
+        if crate::theme::is_light(text) {
+            Self::dark()
+        } else {
+            Self::light()
+        }
+    }
+
     /// The colour for a token name, or `None` to keep the text colour.
     pub fn color_for(&self, token: &str) -> Option<Color> {
         let base = token.split('.').next().unwrap_or(token);

@@ -4,7 +4,8 @@
 //! `LineHeight`: headings are multiples of that size ([`HEADING_SCALES`]),
 //! and gaps are `Val::Em`, so one `font_size` scales the whole document.
 //! [`MarkdownFonts`] adds the faces the body font doesn't cover, and
-//! [`MarkdownColors`] the colours. Each is `#[require]`d by
+//! the view's `TextColor` the colours, from which [`MarkdownColors`] and
+//! [`CodeColors`] derive what isn't set. Each is `#[require]`d by
 //! [`crate::Markdown`] and defaults on its own.
 
 use bevy::prelude::*;
@@ -34,28 +35,62 @@ pub struct MarkdownFonts {
     pub bold_italic: Option<Handle<Font>>,
 }
 
-#[derive(Component, Clone, Debug)]
+/// Colours of a view's decorations. `None` (the default) derives the
+/// colour from the view's `TextColor`, so a view restyles from one colour
+/// and reads on a light or dark host alike; see [`MarkdownPalette`].
+#[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Component, Default, Debug, PartialEq, Clone)]
 pub struct MarkdownColors {
+    /// Link text. Hue-bearing, so its default is a blue for the text's
+    /// lightness rather than a tint.
+    pub link: Option<Color>,
+    /// Code-block and table-header background.
+    pub code_bg: Option<Color>,
+    /// Code-block and table border; transparent by default, so code blocks
+    /// have none.
+    pub code_border: Option<Color>,
+    /// Background behind inline code.
+    pub inline_code_bg: Option<Color>,
+    pub blockquote_border: Option<Color>,
+    /// Horizontal rules.
+    pub hr: Option<Color>,
+}
+
+/// [`MarkdownColors`] with every colour resolved against the text colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkdownPalette {
     pub text: Color,
     pub link: Color,
     pub code_bg: Color,
-    /// `Color::NONE` (default) draws no border around code blocks.
     pub code_border: Color,
     pub inline_code_bg: Color,
     pub blockquote_border: Color,
     pub hr: Color,
 }
 
-impl Default for MarkdownColors {
-    fn default() -> Self {
-        Self {
-            text: Color::srgb(0.90, 0.90, 0.92),
-            link: Color::srgb(0.40, 0.70, 1.00),
-            code_bg: Color::srgba(0.10, 0.11, 0.14, 0.85),
-            code_border: Color::NONE,
-            inline_code_bg: Color::srgba(0.18, 0.20, 0.24, 0.85),
-            blockquote_border: Color::srgb(0.45, 0.48, 0.55),
-            hr: Color::srgb(0.30, 0.32, 0.38),
+/// Whether `text` is light (so the host's background is dark): its Oklab
+/// lightness is above 0.6, about a 50% grey. The rule the editor uses.
+pub fn is_light(text: Color) -> bool {
+    bevy::color::Oklaba::from(text).lightness > 0.6
+}
+
+impl MarkdownColors {
+    /// Resolve every colour against the view's text colour.
+    pub fn resolve(&self, text: Color) -> MarkdownPalette {
+        let tint = |alpha: f32| text.with_alpha(text.alpha() * alpha);
+        let link = if is_light(text) {
+            Color::srgb(0.40, 0.70, 1.00)
+        } else {
+            Color::srgb(0.05, 0.36, 0.80)
+        };
+        MarkdownPalette {
+            text,
+            link: self.link.unwrap_or(link),
+            code_bg: self.code_bg.unwrap_or_else(|| tint(0.07)),
+            code_border: self.code_border.unwrap_or(Color::NONE),
+            inline_code_bg: self.inline_code_bg.unwrap_or_else(|| tint(0.12)),
+            blockquote_border: self.blockquote_border.unwrap_or_else(|| tint(0.35)),
+            hr: self.hr.unwrap_or_else(|| tint(0.2)),
         }
     }
 }
@@ -69,7 +104,7 @@ pub struct MarkdownTheme<'a> {
     /// The view's `LineHeight`.
     pub line_height: LineHeight,
     pub fonts: &'a MarkdownFonts,
-    pub colors: &'a MarkdownColors,
+    pub colors: MarkdownPalette,
     pub code: &'a CodeColors,
 }
 

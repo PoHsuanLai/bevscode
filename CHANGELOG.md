@@ -940,6 +940,20 @@ the way span decorations are.
   block through its marker instead. `MarkdownFonts` loses `body` (now the
   view's `TextFont::font`), and `mono` is a `FontSource`.
 
+### Markdown colours from the view's `TextColor`
+
+- The dark palette is gone. A `Markdown` view requires Bevy's `TextColor`
+  and derives its colours from it: `MarkdownColors` fields are
+  `Option<Color>` overrides, and unset ones are tints of the text colour
+  (`MarkdownColors::resolve(text) -> MarkdownPalette`); the link is a blue
+  for the text's lightness.
+- `CodeColors` is optional: without it, `CodeColors::dark()` or
+  `CodeColors::light()` applies, picked by the text colour's Oklab
+  lightness (the editor's rule). Removing it rebuilds the view.
+- Changing the view's `TextColor` restyles it.
+- Inline code keeps the text colour on a `TextBackgroundColor`, instead
+  of drawing its text in the background colour.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1109,3 +1123,7 @@ the way span decorations are.
   from an `On<Add<..>>` observer on its marker (`CodeBlock`, `Heading`, ...).
   `MarkdownTheme` borrows `text: &TextFont` and `line_height` instead of
   `spacing` and `scales`.
+- `bevy_markdown`: set the text colour with the view's `TextColor` instead
+  of `MarkdownColors::text`. `MarkdownColors` fields are `Option<Color>`
+  (`code_bg: Some(colour)`); leave the rest `None` to derive them.
+  `MarkdownTheme::colors` is a resolved `MarkdownPalette`.
