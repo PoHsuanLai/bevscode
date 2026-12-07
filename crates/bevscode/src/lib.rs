@@ -42,11 +42,13 @@ pub mod gutter;
 pub mod popups;
 mod scenes;
 mod sync;
+mod terminal;
 mod theme;
 pub mod tokens;
 
 pub use scenes::{code_editor, markdown};
 pub use sync::{ThemedBackground, ThemedBorder, ThemedEditor, ThemedMarkdown, ThemedText};
+pub use terminal::{terminal_colors, TerminalColors};
 pub use theme::{dark_theme, extend_dark_theme, theme_color};
 
 /// Where the theme is written into the widgets.

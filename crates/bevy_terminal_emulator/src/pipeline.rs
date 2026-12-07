@@ -43,9 +43,9 @@ type SnapshotQuery<'w, 's> = Query<
         &'static ComputedNode,
         crate::metrics::CellMetrics,
         &'static mut ScrollPosition,
-        &'static TerminalPalette,
-        &'static TextColor,
-        &'static TerminalDefaultBackground,
+        Ref<'static, TerminalPalette>,
+        Ref<'static, TextColor>,
+        Ref<'static, TerminalDefaultBackground>,
         &'static mut TerminalGridSnapshot,
         &'static mut TerminalScrollFollow,
         &'static mut crate::text::ScrollFollowState,
@@ -84,7 +84,10 @@ pub(crate) fn sync_grid_snapshot(
         let total_lines = grid.scrollback_rows();
         let scrollback_offset = total_lines.saturating_sub(rows);
         let seqno = term.current_seqno();
-        let needs_rebuild = cache_entry.last_seqno != Some(seqno) || cache_entry.last_rows != rows;
+        // New colours restyle every line, the cached ones included.
+        let recolored = palette.is_changed() || fg_color.is_changed() || bg_color.is_changed();
+        let needs_rebuild =
+            recolored || cache_entry.last_seqno != Some(seqno) || cache_entry.last_rows != rows;
 
         if !needs_rebuild {
             anchor_scroll_to_bottom(
@@ -98,7 +101,8 @@ pub(crate) fn sync_grid_snapshot(
             continue;
         }
 
-        let cache_valid = cache_entry.last_seqno.is_some()
+        let cache_valid = !recolored
+            && cache_entry.last_seqno.is_some()
             && cache_entry.last_cols == cols
             && cache_entry.last_total_lines == total_lines
             && cache_entry.lines.len() == total_lines;
@@ -119,7 +123,7 @@ pub(crate) fn sync_grid_snapshot(
                 return;
             }
 
-            let (line_text, runs) = shape_phys_line(line, cols, palette, fg_color, bg_color);
+            let (line_text, runs) = shape_phys_line(line, cols, &palette, &fg_color, &bg_color);
             text.push_str(&line_text);
             text.push('\n');
             by_line.insert(BufferLine(phys_y as u32), runs.clone());

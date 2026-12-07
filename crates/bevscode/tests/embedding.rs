@@ -614,3 +614,19 @@ fn a_default_chevron_turn_is_settled() {
     let turn = bevscode::gutter::ChevronTurn::default();
     assert_eq!(turn.angle(), 0.0);
 }
+
+/// A theme without bevscode's terminal tokens leaves every terminal colour
+/// to the terminal; the dark theme sets them all.
+#[test]
+fn terminal_colors_come_only_from_the_theme() {
+    use bevy::feathers::theme::UiTheme;
+    let none = bevscode::terminal_colors(
+        &UiTheme(bevy::feathers::dark_theme::create_dark_theme()),
+        Default::default(),
+    );
+    assert_eq!(none, bevscode::TerminalColors::default());
+    let dark = bevscode::terminal_colors(&UiTheme(bevscode::dark_theme()), Default::default());
+    assert!(dark.background.is_some() && dark.text.is_some());
+    assert!(dark.caret.is_some() && dark.selection.is_some());
+    assert!(dark.ansi.iter().all(Option::is_some));
+}

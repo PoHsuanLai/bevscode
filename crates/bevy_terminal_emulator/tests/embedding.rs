@@ -320,3 +320,34 @@ fn a_read_only_view_still_copies() {
     app.world_mut().flush();
     assert_eq!(app.world().resource::<Copies>().0, 1);
 }
+
+/// Review of #66: the grid's styled lines were cached by the screen's
+/// sequence number alone, so a new palette left visible text in the old
+/// colours until the screen changed.
+#[test]
+fn a_new_palette_recolours_visible_text() {
+    let mut app = host_app();
+    let (entity, tx) = spawn_terminal(&mut app);
+    tx.send(b"\x1b[31mred".to_vec()).unwrap();
+    app.update();
+    let red_of = |app: &App| {
+        app.world()
+            .get::<bevy_instanced_text::LineStyles>(entity)
+            .unwrap()
+            .get(0u32)
+            .unwrap()
+            .iter()
+            .find(|span| span.text.starts_with("red"))
+            .unwrap()
+            .style
+            .fg
+    };
+    assert_eq!(red_of(&app), TerminalPalette::default().ansi[1]);
+    let new_red = Color::srgb(0.9, 0.3, 0.3);
+    app.world_mut()
+        .get_mut::<TerminalPalette>(entity)
+        .unwrap()
+        .ansi[1] = new_red;
+    app.update();
+    assert_eq!(red_of(&app), new_red);
+}

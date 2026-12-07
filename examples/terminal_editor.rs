@@ -21,6 +21,8 @@ mod editor_keymap;
 mod editor_lsp_keymap;
 #[path = "support/open_link.rs"]
 mod open_link;
+#[path = "support/terminal_theme.rs"]
+mod terminal_theme;
 
 fn main() {
     App::new()
@@ -55,6 +57,12 @@ fn main() {
             String,
         >::default())
         .add_plugins(TerminalPlugins)
+        // bevscode's dark theme; the terminal takes its colours from it.
+        .insert_resource(bevy::feathers::theme::UiTheme(bevscode::dark_theme()))
+        .add_systems(
+            Update,
+            terminal_theme::theme_terminals.before(TerminalSnapshotSet),
+        )
         .add_systems(Startup, layout_panes)
         .add_systems(PostStartup, setup_editor_content)
         .run();
