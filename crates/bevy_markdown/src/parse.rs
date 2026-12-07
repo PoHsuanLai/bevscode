@@ -8,9 +8,10 @@
 //! Tables, images, footnotes, task-list markers, HTML, and math collapse
 //! to plain text.
 
+use bevy::reflect::Reflect;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Reflect)]
 pub enum Block {
     Heading {
         level: u8,
@@ -29,7 +30,7 @@ pub enum Block {
     Rule,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Reflect)]
 pub enum Inline {
     Text { text: String, style: InlineStyle },
     Code(String),
@@ -38,7 +39,7 @@ pub enum Inline {
     HardBreak,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Reflect)]
 pub struct InlineStyle {
     pub bold: bool,
     pub italic: bool,

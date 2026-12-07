@@ -1,7 +1,10 @@
 //! CommonMark renderer for `bevy_ui` + `bevy_text`.
 //!
-//! Spawn a [`Markdown`] component on a UI [`Node`]; the plugin rebuilds
-//! children whenever the source string or any theme component changes.
+//! Put a [`MarkdownSource`] on an entity: it is parsed into a
+//! [`MarkdownDocument`] (the model) and drawn by the [`Markdown`] view as
+//! UI children, rebuilt whenever the document is replaced or a theme
+//! component changes. A provider can insert a [`MarkdownDocument`]
+//! directly.
 //!
 //! ```rust,no_run
 //! use bevy::prelude::*;
@@ -10,7 +13,7 @@
 //! fn setup(mut commands: Commands, assets: Res<AssetServer>) {
 //!     commands.spawn(Camera2d);
 //!     commands.spawn((
-//!         Markdown { source: "# Hello\n\nSome **bold** text.".into() },
+//!         MarkdownSource::from("# Hello\n\nSome **bold** text."),
 //!         MarkdownFonts {
 //!             body: assets.load("fonts/Inter.ttf"),
 //!             mono: assets.load("fonts/FiraMono.ttf"),
@@ -51,7 +54,6 @@ pub mod theme;
 #[cfg(feature = "tree-sitter")]
 pub mod tree_sitter;
 
-use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 
 pub use highlight::{CodeHighlighter, MarkdownHighlighter, NoHighlight};
@@ -59,98 +61,151 @@ pub use parse::{parse, Block, Inline, InlineStyle};
 pub use spawn::{spawn_markdown, MarkdownLink};
 pub use theme::{MarkdownColors, MarkdownFonts, MarkdownScales, MarkdownSpacing};
 
-/// Source string to render. Children are rebuilt whenever this
-/// component or any required theme component changes.
-#[derive(Component, Clone, Debug)]
-#[require(Node, MarkdownFonts, MarkdownColors, MarkdownSpacing, MarkdownScales)]
-pub struct Markdown {
-    pub source: String,
+/// A parsed markdown document: the model a [`Markdown`] view draws.
+///
+/// Fill it from CommonMark with [`MarkdownSource`] or
+/// [`MarkdownDocument::parse`], or build the blocks yourself (a provider
+/// streaming a reply, say). Immutable: insert a new one to change it; each
+/// insert rebuilds the view.
+#[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Component, Default, Debug, PartialEq, Clone)]
+#[component(immutable)]
+pub struct MarkdownDocument(pub Vec<Block>);
+
+impl MarkdownDocument {
+    /// Parses CommonMark.
+    pub fn parse(source: &str) -> Self {
+        Self(parse(source))
+    }
 }
 
+/// CommonMark source: each insert parses it into the entity's
+/// [`MarkdownDocument`]. Immutable: insert a new one to change it.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Component, Default, Debug, PartialEq, Clone)]
+#[component(immutable)]
+#[require(Markdown)]
+pub struct MarkdownSource(pub String);
+
+impl<S: Into<String>> From<S> for MarkdownSource {
+    fn from(source: S) -> Self {
+        Self(source.into())
+    }
+}
+
+/// The view: draws the entity's [`MarkdownDocument`] as `Node`/`Text`/
+/// `TextSpan` children, rebuilt when the document is replaced or a theme
+/// component changes.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
+#[require(
+    Node,
+    MarkdownDocument,
+    MarkdownFonts,
+    MarkdownColors,
+    MarkdownSpacing,
+    MarkdownScales
+)]
+pub struct Markdown;
+
+/// Adds the observers that parse sources and rebuild views, and the system
+/// that rebuilds a view whose theme changed. Adds no other plugin.
 pub struct BevyMarkdownPlugin;
 
 impl Plugin for BevyMarkdownPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, rebuild_markdown);
+        app.register_type::<Markdown>()
+            .register_type::<MarkdownSource>()
+            .register_type::<MarkdownDocument>()
+            .register_type::<Block>()
+            .register_type::<Inline>()
+            .register_type::<InlineStyle>()
+            .add_observer(parse_source)
+            .add_observer(rebuild_on_new_document)
+            .add_systems(Update, rebuild_on_theme_change);
     }
 }
 
-#[derive(QueryData)]
-struct MarkdownRow {
-    entity: Entity,
-    md: &'static Markdown,
-    fonts: &'static MarkdownFonts,
-    colors: &'static MarkdownColors,
-    spacing: &'static MarkdownSpacing,
-    scales: &'static MarkdownScales,
-}
-
-type MarkdownChanged = Or<(
-    Changed<Markdown>,
+type ThemeChanged = Or<(
     Changed<MarkdownFonts>,
     Changed<MarkdownColors>,
     Changed<MarkdownSpacing>,
     Changed<MarkdownScales>,
 )>;
 
-fn rebuild_markdown(
+fn parse_source(
+    inserted: On<Insert<MarkdownSource>>,
+    sources: Query<&MarkdownSource>,
     mut commands: Commands,
-    targets: Query<MarkdownRow, MarkdownChanged>,
-    highlighter: Option<Res<MarkdownHighlighter>>,
 ) {
-    for row in &targets {
-        let (entity, md, fonts, colors, spacing, scales) = (
-            row.entity,
-            row.md,
-            row.fonts,
-            row.colors,
-            row.spacing,
-            row.scales,
-        );
-        // Whole rebuild runs inside `queue_silenced` so if the host
-        // despawns the markdown root between change-detection and
-        // command flush, the closure is skipped atomically — no
-        // orphan children get spawned at viewport (0,0).
-        if commands.get_entity(entity).is_err() {
-            continue;
-        }
-        let highlighter = highlighter
-            .as_ref()
-            .map(|h| MarkdownHighlighter(h.0.clone()));
-        let md_source = md.source.clone();
-        let fonts = fonts.clone();
-        let colors = colors.clone();
-        let spacing = spacing.clone();
-        let scales = scales.clone();
+    let entity = inserted.event().entity;
+    if let Ok(source) = sources.get(entity) {
         commands
             .entity(entity)
-            .queue_silenced(move |mut e: bevy::ecs::world::EntityWorldMut| {
-                e.despawn_related::<bevy::prelude::Children>();
-                let parent_id = e.id();
-                // Need `Commands` for `ChildSpawnerCommands`; flush
-                // keeps despawn-then-spawn atomic within the closure.
-                e.world_scope(|world| {
-                    let mut cmds = world.commands();
-                    cmds.entity(parent_id).with_children(|p| {
-                        spawn::spawn_markdown(
-                            p,
-                            &md_source,
-                            &fonts,
-                            &colors,
-                            &spacing,
-                            &scales,
-                            highlighter.as_ref(),
-                        );
-                    });
-                    world.flush();
-                });
-            });
+            .insert(MarkdownDocument::parse(&source.0));
     }
+}
+
+fn rebuild_on_new_document(
+    inserted: On<Insert<MarkdownDocument>>,
+    views: Query<(), With<Markdown>>,
+    mut commands: Commands,
+) {
+    let entity = inserted.event().entity;
+    if views.contains(entity) {
+        commands.entity(entity).queue_silenced(rebuild_view);
+    }
+}
+
+/// A theme change alone (a new document is handled by its observer).
+fn rebuild_on_theme_change(
+    views: Query<(Entity, Ref<MarkdownDocument>), (With<Markdown>, ThemeChanged)>,
+    mut commands: Commands,
+) {
+    for (entity, document) in &views {
+        if !document.is_changed() {
+            commands.entity(entity).queue_silenced(rebuild_view);
+        }
+    }
+}
+
+/// Replaces a view's children with a fresh build of its document, read when
+/// the command applies (so of several queued rebuilds the last one draws
+/// what is current). Queued per entity: a view despawned before it applies
+/// is skipped, and no orphan children are spawned.
+fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
+    let (Some(document), Some(fonts), Some(colors), Some(spacing), Some(scales)) = (
+        view.get::<MarkdownDocument>().cloned(),
+        view.get::<MarkdownFonts>().cloned(),
+        view.get::<MarkdownColors>().cloned(),
+        view.get::<MarkdownSpacing>().cloned(),
+        view.get::<MarkdownScales>().cloned(),
+    ) else {
+        return;
+    };
+    view.despawn_related::<Children>();
+    let parent = view.id();
+    view.world_scope(|world| {
+        let highlighter = world.get_resource::<MarkdownHighlighter>().cloned();
+        world.commands().entity(parent).with_children(|p| {
+            spawn::spawn_markdown(
+                p,
+                &document.0,
+                &fonts,
+                &colors,
+                &spacing,
+                &scales,
+                highlighter.as_ref(),
+            );
+        });
+        world.flush();
+    });
 }
 
 pub mod prelude {
     pub use crate::{
-        BevyMarkdownPlugin, CodeHighlighter, Markdown, MarkdownColors, MarkdownFonts,
-        MarkdownHighlighter, MarkdownLink, MarkdownScales, MarkdownSpacing, NoHighlight,
+        BevyMarkdownPlugin, CodeHighlighter, Markdown, MarkdownColors, MarkdownDocument,
+        MarkdownFonts, MarkdownHighlighter, MarkdownLink, MarkdownScales, MarkdownSource,
+        MarkdownSpacing, NoHighlight,
     };
 }

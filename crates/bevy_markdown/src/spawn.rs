@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 
 use crate::highlight::{CodeHighlighter, MarkdownHighlighter, NoHighlight};
-use crate::parse::{parse, Block, Inline, InlineStyle};
+use crate::parse::{Block, Inline, InlineStyle};
 use crate::theme::{MarkdownColors, MarkdownFonts, MarkdownScales, MarkdownSpacing, ThemeRef};
 
 /// Href marker on link [`TextSpan`]s for click-handler systems.
@@ -17,7 +17,7 @@ pub struct MarkdownLink(pub String);
 /// `highlighter` defaults to [`NoHighlight`] when `None`.
 pub fn spawn_markdown(
     parent: &mut ChildSpawnerCommands<'_>,
-    source: &str,
+    blocks: &[Block],
     fonts: &MarkdownFonts,
     colors: &MarkdownColors,
     spacing: &MarkdownSpacing,
@@ -38,8 +38,7 @@ pub fn spawn_markdown(
             &fallback
         }
     };
-    let blocks = parse(source);
-    for block in &blocks {
+    for block in blocks {
         spawn_block(parent, block, &theme, hl);
     }
 }

@@ -18,7 +18,7 @@ use bevy_markdown::prelude::*;
 fn setup(mut commands: Commands) {
     commands.spawn(Camera2d);
     commands.spawn((
-        Markdown { source: "# Hello\n\nSome **bold** text and `code`.".into() },
+        MarkdownSource::from("# Hello\n\nSome **bold** text and `code`."),
         Node {
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(Val::Px(16.0)),
@@ -36,7 +36,23 @@ fn main() {
 }
 ```
 
-`BevyMarkdownPlugin` adds no other plugin. Whenever `Markdown` or one of its theme components changes, the entity's children are rebuilt.
+`BevyMarkdownPlugin` adds no other plugin.
+
+## Model and view
+
+| Component | What it is |
+|---|---|
+| **`MarkdownDocument(Vec<Block>)`** | The model: the parsed document. Immutable: insert a new one to change it. `Reflect` and `Clone`. |
+| **`MarkdownSource(String)`** | CommonMark text. Each insert parses it into the entity's `MarkdownDocument`. |
+| **`Markdown`** | The view: draws the entity's document as `Node`/`Text`/`TextSpan` children, rebuilt when the document is replaced or a theme component changes. |
+
+`MarkdownSource` brings `Markdown`, and `Markdown` brings an empty document and the theme components, so one `MarkdownSource` is enough. A provider that already has structure (a language server, a chat stream appending to a reply) can skip CommonMark and insert `MarkdownDocument` blocks directly:
+
+```rust
+commands.spawn((Markdown, MarkdownDocument::parse("Streaming…")));
+// later, as more arrives:
+commands.entity(reply).insert(MarkdownDocument(blocks_so_far));
+```
 
 ## What it renders
 
@@ -51,7 +67,7 @@ Strikethrough, tables, images and task lists are not rendered yet.
 
 ## Theming
 
-`Markdown` requires four theme components. Each one defaults on its own, so override only the one you need:
+The view requires four theme components. Each one defaults on its own, so override only the one you need:
 
 | Component | What it controls |
 |---|---|
@@ -62,7 +78,7 @@ Strikethrough, tables, images and task lists are not rendered yet.
 
 ```rust
 commands.spawn((
-    Markdown { source: doc.into() },
+    MarkdownSource::from(doc),
     MarkdownColors { text: Color::srgb(0.1, 0.1, 0.12), ..default() },
     MarkdownSpacing { base_font_size: 16.0, ..default() },
 ));
@@ -113,7 +129,7 @@ The crate enables only the Bevy features it uses (`bevy_ui`, `bevy_text`, `bevy_
 
 ## Parsing without rendering
 
-`bevy_markdown::parse(source)` returns the document as a `Vec<Block>` of headings, paragraphs, code blocks, lists, blockquotes and rules, with `Inline` runs. Use it to build your own view, or to inspect a document without spawning anything.
+`bevy_markdown::parse(source)` (or `MarkdownDocument::parse`) returns the document as a `Vec<Block>` of headings, paragraphs, code blocks, lists, blockquotes and rules, with `Inline` runs. Use it to build your own view, or to inspect a document without spawning anything.
 
 ## Example
 

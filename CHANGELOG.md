@@ -869,6 +869,18 @@ the way span decorations are.
   `bevy_sprite`, `bevy_sprite_render` or `default_font`, so it pulls in no
   renderer and no font.
 
+### Markdown is a model and a view
+
+- `MarkdownDocument(Vec<Block>)` is the model: the parsed document,
+  immutable, `Reflect` and `Clone`. A provider can insert one directly.
+- `MarkdownSource(String)` is CommonMark text; each insert parses it into
+  the entity's document.
+- `Markdown` is the view, now a marker: it draws the entity's document and
+  is rebuilt by an observer when a new document is inserted (or when a
+  theme component changes).
+- `Block`, `Inline` and `InlineStyle` are `Reflect`; the new components are
+  registered by `BevyMarkdownPlugin`. `spawn_markdown` takes `&[Block]`.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1014,3 +1026,8 @@ the way span decorations are.
   rendering (`bevy_ui_render`, in the `ui` feature) and a font
   (`default_font`, or set `MarkdownFonts`); bevy_markdown no longer turns
   either on.
+
+- `bevy_markdown`: spawn `MarkdownSource::from(text)` instead of
+  `Markdown { source: text }`, and insert a new `MarkdownSource` instead of
+  mutating `Markdown::source`. Pass parsed blocks (`parse(text)`) to
+  `spawn_markdown`.
