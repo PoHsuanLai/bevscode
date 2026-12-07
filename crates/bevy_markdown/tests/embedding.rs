@@ -96,7 +96,9 @@ fn changing_one_document_rebuilds_only_that_one() {
     // A theme change alone rebuilds with the new colour.
     app.world_mut().get_mut::<MarkdownColors>(b).unwrap().text = LIGHT_TEXT;
     app.update();
-    assert!(spans(&mut app, b).iter().all(|(_, c)| *c == LIGHT_TEXT));
+    let rebuilt = spans(&mut app, b);
+    assert_eq!(joined(&rebuilt), "second");
+    assert!(rebuilt.iter().all(|(_, c)| *c == LIGHT_TEXT));
 }
 
 #[test]

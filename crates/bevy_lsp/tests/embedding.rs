@@ -92,11 +92,14 @@ fn two_servers_keep_their_traffic_apart() {
     update_until(&mut app, "both servers' diagnostics", |app| {
         let messages = app.world().resource::<Messages<LspDiagnosticsUpdated>>();
         for m in cursor.read(messages) {
-            seen.push((m.entity, m.diagnostics[0].message.clone()));
+            for d in &m.diagnostics {
+                seen.push((m.entity, d.message.clone()));
+            }
         }
-        seen.len() >= 2
+        [a, b].iter().all(|c| seen.iter().any(|(e, _)| e == c))
     });
     seen.sort_by_key(|(_, m)| m.clone());
+    seen.dedup();
     assert_eq!(seen, vec![(a, "from a".into()), (b, "from b".into())]);
 }
 

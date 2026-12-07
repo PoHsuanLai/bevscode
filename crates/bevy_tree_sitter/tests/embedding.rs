@@ -3,7 +3,6 @@
 //! does, and runs two parse targets side by side. The crate must add no
 //! plugin itself and keep every target's state on its own entity.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,17 +14,20 @@ use bevy_tree_sitter::{
 };
 use ropey::Rope;
 
-/// A host's text: a rope behind a lock and a version it bumps on change.
+/// A host's text: a rope and the version it bumps on change, behind one
+/// lock so a reader never sees one without the other.
 #[derive(Default)]
-struct HostText {
-    version: AtomicU64,
-    rope: Mutex<Rope>,
-}
+struct HostText(Mutex<(u64, Rope)>);
 
 impl HostText {
     fn set(&self, text: &str) {
-        *self.rope.lock().unwrap() = Rope::from_str(text);
-        self.version.fetch_add(1, Ordering::SeqCst);
+        let mut state = self.0.lock().unwrap();
+        state.0 += 1;
+        state.1 = Rope::from_str(text);
+    }
+
+    fn rope(&self) -> Rope {
+        self.0.lock().unwrap().1.clone()
     }
 }
 
@@ -34,11 +36,11 @@ struct Shared(Arc<HostText>);
 
 impl ParseSource for Shared {
     fn content_version(&self) -> u64 {
-        self.0.version.load(Ordering::SeqCst)
+        self.0 .0.lock().unwrap().0
     }
 
     fn snapshot(&self) -> Rope {
-        self.0.rope.lock().unwrap().clone()
+        self.0.rope()
     }
 }
 
@@ -76,7 +78,7 @@ fn spawn_target(app: &mut App, text: &str) -> (Entity, Arc<HostText>) {
 /// Replaces the whole text, editing the cached tree the way a host must
 /// today (item 1 moves this behind `SyntaxTree::edit`).
 fn replace_all(app: &mut App, entity: Entity, host: &HostText, text: &str) {
-    let old = host.rope.lock().unwrap().clone();
+    let old = host.rope();
     let new = Rope::from_str(text);
     let edit = ts::InputEdit {
         start_byte: 0,
@@ -102,7 +104,7 @@ fn replace_all(app: &mut App, entity: Entity, host: &HostText, text: &str) {
 fn parsed_text(app: &App, entity: Entity, host: &HostText) -> Option<String> {
     let tree = app.world().get::<SyntaxTree>(entity)?;
     let root = tree.tree.as_ref()?.root_node();
-    let rope = host.rope.lock().unwrap();
+    let rope = host.rope();
     (root.end_byte() <= rope.len_bytes()).then(|| {
         rope.byte_slice(root.start_byte()..root.end_byte())
             .to_string()
