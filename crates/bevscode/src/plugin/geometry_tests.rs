@@ -817,45 +817,112 @@ fn a_fold_toggle_is_checked_while_its_region_is_expanded() {
     assert!(!app.world().entity(toggle).contains::<bevy::ui::Checked>());
 }
 
+/// Primary press then click on `toggle`, as Bevy's checkbox reports it:
+/// the press is recorded, the click proposes `ValueChange(value)`.
+fn click_toggle(app: &mut App, toggle: Entity, button: PointerButton, value: bool) {
+    let camera = app.world_mut().spawn_empty().id();
+    let window = app.world_mut().spawn(bevy::window::Window::default()).id();
+    let target = bevy::window::WindowRef::Entity(window)
+        .normalize(None)
+        .unwrap();
+    app.world_mut().trigger(PointerPress {
+        entity: toggle,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(target),
+                position: Vec2::ZERO,
+            },
+        ),
+        button,
+        hit: HitData::new(camera, 0.0, Some(Vec3::ZERO), None),
+        count: 1,
+    });
+    app.world_mut().flush();
+    app.world_mut().trigger(bevy::ui_widgets::ValueChange {
+        source: toggle,
+        value,
+        is_final: true,
+    });
+    app.world_mut().flush();
+}
+
 /// The toggle proposes `ValueChange<bool>` (`true` = expanded); the editor
-/// applies it and takes focus back from the pressed checkbox.
+/// applies a primary click's.
 #[test]
 fn a_fold_toggles_value_change_folds_and_unfolds() {
     let mut app = app();
-    app.add_observer(crate::gutter::on_fold_toggle_change);
+    app.add_observer(crate::gutter::on_fold_toggle_change)
+        .add_observer(crate::gutter::on_fold_toggle_press);
+    let (entity, _, toggle) = editor_with_fold_toggle(&mut app);
+    let folded = |app: &App| {
+        app.world()
+            .get::<FoldState>(entity)
+            .unwrap()
+            .is_folded_line(1)
+    };
+
+    click_toggle(&mut app, toggle, PointerButton::Primary, false);
+    assert!(folded(&app));
+    // Already folded: proposing "collapsed" again changes nothing.
+    click_toggle(&mut app, toggle, PointerButton::Primary, false);
+    assert!(folded(&app));
+    click_toggle(&mut app, toggle, PointerButton::Primary, true);
+    assert!(!folded(&app));
+    // Bevy's checkbox reports any button; only the primary one folds.
+    click_toggle(&mut app, toggle, PointerButton::Secondary, false);
+    click_toggle(&mut app, toggle, PointerButton::Middle, false);
+    assert!(!folded(&app));
+}
+
+/// A pressed toggle (which Bevy's checkbox focuses) gives focus straight
+/// back to the editor, click or not.
+#[test]
+fn a_pressed_fold_toggle_returns_focus_to_the_editor() {
+    let mut app = app();
     let (entity, _, toggle) = editor_with_fold_toggle(&mut app);
     app.world_mut()
         .resource_mut::<InputFocus>()
         .set(toggle, FocusCause::Pressed);
-
-    let change = |app: &mut App, value| {
-        app.world_mut().trigger(bevy::ui_widgets::ValueChange {
-            source: toggle,
-            value,
-            is_final: true,
-        });
-        app.world_mut().flush();
-    };
-    change(&mut app, false);
-    assert!(app
-        .world()
-        .get::<FoldState>(entity)
-        .unwrap()
-        .is_folded_line(1));
+    app.world_mut()
+        .run_system_once(crate::gutter::return_focus_from_toggles)
+        .unwrap();
     assert_eq!(app.world().resource::<InputFocus>().get(), Some(entity));
-    // Already folded: proposing "collapsed" again changes nothing.
-    change(&mut app, false);
-    assert!(app
-        .world()
-        .get::<FoldState>(entity)
-        .unwrap()
-        .is_folded_line(1));
-    change(&mut app, true);
-    assert!(!app
-        .world()
-        .get::<FoldState>(entity)
-        .unwrap()
-        .is_folded_line(1));
+}
+
+/// Moving over a toggle hovers its line (the hit is in the toggle's own
+/// coordinates, so it isn't hit-tested against the part).
+#[test]
+fn hovering_a_fold_toggle_hovers_its_line() {
+    use bevy::picking::events::PointerMove;
+    let mut app = app();
+    app.add_observer(crate::gutter::on_part_hover);
+    let (entity, _, toggle) = editor_with_fold_toggle(&mut app);
+    let camera = app.world_mut().spawn_empty().id();
+    let window = app.world_mut().spawn(bevy::window::Window::default()).id();
+    let target = bevy::window::WindowRef::Entity(window)
+        .normalize(None)
+        .unwrap();
+    app.world_mut().trigger(PointerMove {
+        entity: toggle,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(target),
+                position: Vec2::ZERO,
+            },
+        ),
+        hit: HitData::new(camera, 0.0, Some(Vec3::new(-0.5, -0.5, 0.0)), None),
+        delta: Vec2::ZERO,
+    });
+    app.world_mut().flush();
+    assert_eq!(
+        app.world()
+            .get::<crate::types::HoveredGutterLine>(entity)
+            .unwrap()
+            .0,
+        Some(1)
+    );
 }
 
 /// Without Bevy's `CheckboxPlugin` a press on a toggle bubbles to the fold

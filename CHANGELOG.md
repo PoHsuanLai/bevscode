@@ -652,10 +652,12 @@ the way span decorations are.
 ### Fold toggles
 
 - Fold chevrons are Bevy `Checkbox`es (`bevy::ui_widgets`): `Checked`
-  while the region is expanded, with checkbox accessibility and
-  Enter/Space when focused. A click proposes `ValueChange<bool>`
-  (`true` = expanded); the editor applies it to its `FoldState`, hands
-  focus back to the editor, and the toggle's `Checked` follows the state.
+  while the region is expanded, with the checkbox accessibility role. A
+  primary click proposes `ValueChange<bool>` (`true` = expanded); the
+  editor applies it to its `FoldState`, and the toggle's `Checked` follows
+  the state. Other buttons don't fold. A pressed toggle hands focus
+  straight back to the editor. Hovering a toggle sets the editor's
+  `HoveredGutterLine` to its line.
   Needs Bevy's `CheckboxPlugin` (in `DefaultPlugins` and
   `UiWidgetsPlugins`); without it a press on a toggle still reaches the
   fold gutter, which toggles that line.

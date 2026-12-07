@@ -1,8 +1,10 @@
 //! Fold toggles in a [`FoldGutter`]: one per visible fold start, each a
 //! Bevy [`Checkbox`](bevy::ui_widgets::Checkbox) that is
-//! [`Checked`](bevy::ui::Checked) while its region is expanded. Clicking one
-//! (or Enter/Space while it has focus) proposes `ValueChange<bool>`; the
-//! editor applies it to its `FoldState` and the toggle follows the state.
+//! [`Checked`](bevy::ui::Checked) while its region is expanded. A primary
+//! click proposes `ValueChange<bool>`; the editor applies it to its
+//! `FoldState` and the toggle follows the state. Toggles don't keep focus
+//! (the editor takes it back) and stop the presses they get from reaching
+//! the fold gutter.
 //!
 //! A single `chevron-down` handle is used for every chevron; folded
 //! chevrons rotate −90° around the icon centre over [`CHEVRON_ANIM_SECS`]

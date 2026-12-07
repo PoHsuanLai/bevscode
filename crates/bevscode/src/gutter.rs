@@ -355,22 +355,31 @@ type HoverEditors<'w, 's> = Query<
 
 /// Hovering a part sets its editor's [`HoveredGutterLine`] (which
 /// `Folding::show_controls::Mouseover` shows a chevron on).
-pub(crate) fn on_part_hover(trigger: On<PointerMove>, parts: PartHit, mut editors: HoverEditors) {
+pub(crate) fn on_part_hover(
+    trigger: On<PointerMove>,
+    parts: PartHit,
+    toggles: Query<&crate::plugin::gutter_decorations::GutterFoldChevron>,
+    mut editors: HoverEditors,
+) {
     let event = trigger.event();
-    // A move over a child (a fold toggle) is hit-tested in the child.
-    if trigger.original_event_target() != event.entity {
-        return;
-    }
     let Ok((part_of, computed)) = parts.get(event.entity) else {
-        return;
-    };
-    let Some(local) = crate::input::mouse::hit_to_local_px(&event.hit, computed) else {
         return;
     };
     let Ok((visible, scroll, mut hovered)) = editors.get_mut(part_of.0) else {
         return;
     };
-    let line = visible.line_at_y(local.y, scroll.y).map(|l| l as usize);
+    let original = trigger.original_event_target();
+    let line = if original == event.entity {
+        let Some(local) = crate::input::mouse::hit_to_local_px(&event.hit, computed) else {
+            return;
+        };
+        visible.line_at_y(local.y, scroll.y).map(|l| l as usize)
+    } else if let Ok(toggle) = toggles.get(original) {
+        // Over a fold toggle: its line (the hit is measured in the toggle).
+        Some(toggle.line)
+    } else {
+        return;
+    };
     if hovered.0 != line {
         hovered.0 = line;
     }
@@ -481,22 +490,55 @@ pub(crate) fn on_glyph_margin_press(
 type ToggleEditors<'w, 's> =
     Query<'w, 's, (&'static mut FoldState, &'static crate::settings::Folding), With<CodeEditor>>;
 
+/// The press a fold toggle's click will finish: its button and the line
+/// the toggle showed then (pooled toggles move between lines).
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct TogglePress {
+    button: PointerButton,
+    line: usize,
+}
+
+/// Record each press on a fold toggle, so its `ValueChange` can be
+/// checked against it.
+pub(crate) fn on_fold_toggle_press(
+    press: On<PointerPress>,
+    toggles: Query<&crate::plugin::gutter_decorations::GutterFoldChevron>,
+    mut commands: Commands,
+) {
+    if press.original_event_target() != press.entity {
+        return;
+    }
+    if let Ok(toggle) = toggles.get(press.entity) {
+        commands.entity(press.entity).insert(TogglePress {
+            button: press.button,
+            line: toggle.line,
+        });
+    }
+}
+
 /// A fold toggle's `ValueChange<bool>` (`true` = expanded) folds or
-/// unfolds its region, and hands focus back to the editor (a pressed
-/// checkbox takes it). The toggle's `Checked` then follows `FoldState`.
+/// unfolds its region; the toggle's `Checked` then follows `FoldState`.
+/// Only a primary click, on the line the toggle showed when pressed,
+/// counts (Bevy's checkbox reports any button).
 pub(crate) fn on_fold_toggle_change(
     change: On<bevy::ui_widgets::ValueChange<bool>>,
     toggles: Query<(
         &crate::plugin::gutter_decorations::GutterFoldChevron,
         &ChildOf,
+        Option<&TogglePress>,
     )>,
     parts: Query<&EditorPartOf, With<FoldGutter>>,
     mut editors: ToggleEditors,
-    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
 ) {
-    let Ok((toggle, child_of)) = toggles.get(change.source) else {
+    let Ok((toggle, child_of, press)) = toggles.get(change.source) else {
         return;
     };
+    let Some(press) = press else {
+        return;
+    };
+    if press.button != PointerButton::Primary || press.line != toggle.line {
+        return;
+    }
     let Ok(part_of) = parts.get(child_of.parent()) else {
         return;
     };
@@ -509,10 +551,27 @@ pub(crate) fn on_fold_toggle_change(
     {
         folds.toggle_fold_at_line(toggle.line);
     }
-    if let Some(mut focus) = focus {
-        if focus.get() == Some(change.source) {
-            focus.set(part_of.0, bevy::input_focus::FocusCause::Navigated);
-        }
+}
+
+/// A pressed fold toggle takes input focus (Bevy's checkbox does); give it
+/// straight back to the editor, so typing continues whether or not the
+/// press became a click.
+pub(crate) fn return_focus_from_toggles(
+    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
+    toggles: Query<&ChildOf, With<crate::plugin::gutter_decorations::GutterFoldChevron>>,
+    parts: Query<&EditorPartOf>,
+) {
+    let Some(mut focus) = focus else {
+        return;
+    };
+    let Some(focused) = focus.get() else {
+        return;
+    };
+    let Ok(child_of) = toggles.get(focused) else {
+        return;
+    };
+    if let Ok(part_of) = parts.get(child_of.parent()) {
+        focus.set(part_of.0, bevy::input_focus::FocusCause::Navigated);
     }
 }
 
@@ -627,6 +686,10 @@ impl Plugin for GutterPlugin {
                 .before(bevy::ui::UiSystems::Layout),
         );
         app.add_systems(
+            PreUpdate,
+            return_focus_from_toggles.after(bevy::picking::PickingSystems::Last),
+        );
+        app.add_systems(
             PostUpdate,
             crate::plugin::line_numbers::sync_line_numbers
                 .before(bevy::ui::UiSystems::Layout)
@@ -638,6 +701,7 @@ impl Plugin for GutterPlugin {
             .add_observer(on_glyph_margin_press)
             .add_observer(on_line_numbers_press)
             .add_observer(on_fold_toggle_change)
+            .add_observer(on_fold_toggle_press)
             .add_observer(forward_part_scroll)
             .add_observer(on_part_unlinked);
     }
