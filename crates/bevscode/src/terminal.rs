@@ -2,10 +2,10 @@
 //!
 //! bevscode doesn't depend on `bevy_terminal_emulator` (it isn't published:
 //! wezterm's crates aren't on crates.io), so it doesn't write the
-//! terminal's components itself. The app copies [`TerminalColors`] into
-//! them; `examples/common/src/terminal.rs` in the repository is that
-//! system (it follows theme changes, new terminals and their surface
-//! context, like bevscode's own sync).
+//! terminal's components itself. `bevscode_terminal` (in the repository,
+//! unpublished for the same reason) copies [`TerminalColors`] into
+//! terminals marked `ThemedTerminal`, following theme changes, new
+//! terminals and their surface context like bevscode's own sync.
 
 use bevy::feathers::theme::{SurfaceLevel, ThemeToken, UiTheme};
 use bevy::prelude::*;

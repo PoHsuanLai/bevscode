@@ -570,13 +570,12 @@ fn the_app_starts_with_an_editor_showing_the_file_and_a_terminal() {
         .expect("one editor, showing the file");
     assert_eq!(open.0, root.join("Cargo.toml"));
     assert_eq!(text.rope().to_string(), "[package]\nname = \"x\"\n");
-    assert_eq!(
-        world
-            .query_filtered::<(), With<TerminalView>>()
-            .iter(world)
-            .count(),
-        1
-    );
+    let (background, _) = world
+        .query_filtered::<(&BackgroundColor, &TerminalView), With<bevscode_terminal::ThemedTerminal>>()
+        .single(world)
+        .expect("one terminal, themed");
+    let theme = bevscode::terminal_colors(&UiTheme(bevscode::dark_theme()), Default::default());
+    assert_eq!(Some(background.0), theme.background);
     assert_eq!(
         world
             .query_filtered::<(), With<Keymap>>()

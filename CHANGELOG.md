@@ -1360,6 +1360,20 @@ fallback colours).
   placed elsewhere in the tree; a terminal and a text input; markdown
   beside an editor.
 
+### The styled terminal
+
+- New crate `bevscode_terminal` (unpublished, like the terminal):
+  bevscode's styling for `bevy_terminal_emulator`. `ThemedTerminal`
+  colours a terminal from the theme's `bevscode.terminal.*` tokens in its
+  surface context, through `BevscodeTerminalPlugin`, and
+  `terminal(config)` is a themed terminal scene. A published `bevscode`
+  can't depend on the terminal, whose wezterm crates aren't on crates.io.
+- The theme-to-terminal system it holds replaces the two copies in the
+  app and `examples_common`. It colours only terminals marked
+  `ThemedTerminal`; the app's terminal comes from the scene.
+- The layering test lists the styled crates (`bevscode`,
+  `bevscode_terminal`) that may depend on Feathers.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1612,3 +1626,6 @@ fallback colours).
   `bevscode::code_editor(())` for none, or
   `bevscode::code_editor(bsn! { TextSource("…") GrammarName("rust") })`.
   Its editor is named `CodeEditor` (it was `editor`).
+- `examples_common::terminal::theme_terminals` is gone: add
+  `bevscode_terminal::BevscodeTerminalPlugin` and mark terminals
+  `ThemedTerminal` (or spawn `bevscode_terminal::terminal(config)`).

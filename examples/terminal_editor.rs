@@ -26,13 +26,9 @@ fn main() {
         .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<
             String,
         >::default())
-        .add_plugins(TerminalPlugins)
-        // bevscode's dark theme; the terminal takes its colours from it.
+        .add_plugins((TerminalPlugins, bevscode_terminal::BevscodeTerminalPlugin))
+        // bevscode's dark theme; the `ThemedTerminal` takes its colours from it.
         .insert_resource(bevy::feathers::theme::UiTheme(bevscode::dark_theme()))
-        .add_systems(
-            Update,
-            examples_common::terminal::theme_terminals.before(TerminalSnapshotSet),
-        )
         .add_systems(Startup, layout_panes)
         .add_systems(PostStartup, setup_editor_content)
         .run();
@@ -76,6 +72,7 @@ fn layout_panes(
 
     commands.spawn((
         TerminalView,
+        bevscode_terminal::ThemedTerminal,
         examples_common::terminal::user_shell(),
         font,
         faces,

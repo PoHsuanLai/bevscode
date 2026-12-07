@@ -1,0 +1,21 @@
+[package]
+name = "bevscode_terminal"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+description = "bevscode's styling for bevy_terminal_emulator: the terminal coloured from the Feathers theme, and a terminal scene."
+repository = "https://github.com/PoHsuanLai/bevscode"
+# bevy_terminal_emulator depends on wezterm's crates, which aren't on
+# crates.io, so this can't be published either; it would fold into
+# bevscode behind a feature if that changes.
+publish = false
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_feathers", "bevy_scene", "bevy_text", "bevy_ui"] }
+bevscode = { path = "../bevscode" }
+bevy_instanced_text = { workspace = true }
+bevy_terminal_emulator = { path = "../bevy_terminal_emulator", default-features = false }
+
+[dev-dependencies]
+bevy = { workspace = true, features = ["bevy_feathers", "bevy_scene", "bevy_text", "bevy_ui"] }
