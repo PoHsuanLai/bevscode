@@ -1576,7 +1576,7 @@ order.
   Bevy's `MenuPlugin` as well as `PopoverPlugin` (both in
   `UiWidgetsPlugins`), with or without the `lsp` feature.
 - The app binds Shift+F10 to open the menu at the caret and shows its
-  keymap's keys beside the entries.
+  default keymap's keys beside the entries.
 - Code actions are grouped by kind, preferred first within a group, under
   headings (Quick Fix, Refactor, Source Action, More Actions) when there is
   more than one group (`CodeActionGroup`, `group_code_actions`).

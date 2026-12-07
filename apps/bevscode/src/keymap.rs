@@ -171,8 +171,9 @@ pub fn run_actions(
     }
 }
 
-/// Show the default keys beside the context menu's entries, as VS Code
-/// writes them.
+/// Show [`default_keymap`]'s keys beside the context menu's entries, as
+/// VS Code writes them. Fixed labels: a keymap rebound at run time sets its
+/// own with `EditorContextMenuEntries::set_keys`.
 pub fn label_context_menu_keys(entries: Option<ResMut<EditorContextMenuEntries>>) {
     let Some(mut entries) = entries else {
         return;

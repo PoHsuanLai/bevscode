@@ -722,3 +722,17 @@ fn the_go_to_line_box_follows_its_state() {
     assert!(boxes(&mut app).is_empty());
     assert!(app.world().get_entity(fields[0]).is_err());
 }
+
+/// The context menu needs Bevy's `MenuPlugin`, named at start-up, with or
+/// without the `lsp` feature.
+#[test]
+#[should_panic(expected = "MenuPlugin")]
+fn the_plugin_names_the_menu_plugin_when_missing() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_plugins((
+        bevy_markdown::BevyMarkdownPlugin,
+        bevy::ui_widgets::popover::PopoverPlugin,
+        BevscodePlugin,
+    ));
+    app.finish();
+}
