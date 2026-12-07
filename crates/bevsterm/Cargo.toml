@@ -53,7 +53,7 @@ libc = "0.2"
 
 [dev-dependencies]
 bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11"] }
-bevscode = { path = "../bevscode" }
+bevy_code_editor = { path = "../bevy_code_editor" }
 
 [features]
 default = ["arboard", "pty"]

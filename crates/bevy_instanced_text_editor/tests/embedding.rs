@@ -91,7 +91,7 @@ fn two_editors_keep_their_text_edits_and_colours_apart() {
     assert_eq!(app.world().resource::<Edits>().0, vec![light, dark]);
 
     // The editor leaves the host's `TextColor` component alone. Rendered
-    // glyph colours are the renderer's, covered by the bevscode harness.
+    // glyph colours are the renderer's, covered by the bevy_code_editor harness.
     assert_eq!(app.world().get::<TextColor>(light).unwrap().0, LIGHT_TEXT);
     assert_eq!(app.world().get::<TextColor>(dark).unwrap().0, DARK_TEXT);
 }

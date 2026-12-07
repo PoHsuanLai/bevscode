@@ -8,7 +8,7 @@
 //! # use bevy::prelude::*;
 //! # use bevy::input::keyboard::KeyboardInput;
 //! # use bevy::input_focus::FocusedInput;
-//! use bevscode::input::commands::ToggleFold;
+//! use bevy_code_editor::input::commands::ToggleFold;
 //!
 //! fn keymap(input: On<FocusedInput<KeyboardInput>>, keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
 //!     let ctrl = keys.pressed(KeyCode::ControlLeft);

@@ -3,7 +3,7 @@ name = "wasm_lsp_example"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Browser-hosted bevscode editor that talks to rust-analyzer via a WebSocket ↔ stdio bridge."
+description = "Browser-hosted bevy_code_editor that talks to rust-analyzer via a WebSocket ↔ stdio bridge."
 
 [[bin]]
 name = "wasm_lsp"
@@ -35,7 +35,7 @@ bevy = { workspace = true, features = [
     "webgl2",
 ] }
 
-bevscode = { path = "../../crates/bevscode", default-features = false, features = [
+bevy_code_editor = { path = "../../crates/bevy_code_editor", default-features = false, features = [
     "clipboard-wasm",
     "lsp",
 ] }

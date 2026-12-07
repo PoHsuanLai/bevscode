@@ -1,6 +1,6 @@
 //! Tests for the editor's syntax → layout → render pipeline.
 //!
-//! The tests bisect the pipeline into the two layers bevscode feeds and walk
+//! The tests bisect the pipeline into the two layers bevy_code_editor feeds and walk
 //! them in order:
 //! 1. `LineStyles.by_line[row]` — what tree-sitter said.
 //! 2. `DisplayLayout.lines[i].runs[j].style.fg` — what `produce_layouts` baked.
@@ -664,7 +664,7 @@ fn pipeline_consistency_after_repeated_line_deletion() {
 }
 
 /// Drives the full PostUpdate schedule as it runs in production:
-/// `produce_layouts` → overlay producers. Verifies that bevscode's overlay
+/// `produce_layouts` → overlay producers. Verifies that bevy_code_editor's overlay
 /// systems (selection, cursor-line highlight, cursor caret, bracket
 /// highlight) run alongside the color path without breaking it.
 ///

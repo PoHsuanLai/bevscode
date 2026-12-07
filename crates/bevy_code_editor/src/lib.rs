@@ -15,7 +15,7 @@
 //!
 //! ```rust,no_run
 //! # use bevy::prelude::*;
-//! # use bevscode::prelude::*;
+//! # use bevy_code_editor::prelude::*;
 //! # fn setup(mut commands: Commands) {
 //! // Minimal: dark colours by default.
 //! commands.spawn(CodeEditor);
@@ -59,11 +59,11 @@
 //!
 //! ```rust,no_run
 //! use bevy::prelude::*;
-//! use bevscode::prelude::*;
+//! use bevy_code_editor::prelude::*;
 //!
 //! App::new()
 //!     .add_plugins(DefaultPlugins)
-//!     // bevscode adds no other crate's plugins: the app adds what it needs
+//!     // bevy_code_editor adds no other crate's plugins: the app adds what it needs
 //!     // (each plugin's `finish` names anything missing).
 //!     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
 //!     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
@@ -109,7 +109,7 @@
 //! ```rust,no_run
 //! # use bevy::prelude::*;
 //! # use bevy::camera::visibility::RenderLayers;
-//! # use bevscode::prelude::*;
+//! # use bevy_code_editor::prelude::*;
 //! # fn split(mut commands: Commands, window: Query<&Window>) {
 //! let window = window.single().unwrap();
 //! let scale = window.scale_factor();
@@ -153,7 +153,7 @@
 //! `bevy_instanced_text_editor`. Everything else is the app's keymap
 //! (D9): trigger an [`input::commands`] event on the editor (`ToggleFold`,
 //! `AddCursorAbove`, `ToggleGotoLine`, …), or queue a `TextEdit` /
-//! [`CodeEdit`](bevy_instanced_text_editor::CodeEdit) on it. bevscode has no
+//! [`CodeEdit`](bevy_instanced_text_editor::CodeEdit) on it. bevy_code_editor has no
 //! keymap and no leafwing dependency; save and open are the app's.
 
 pub mod annotations;
@@ -193,7 +193,7 @@ pub mod prelude {
     //! plugin, the `CodeEditor` marker, and the handful of file/save events
     //! and scroll config that hosts touch day-to-day. Lower-level types
     //! such as display-map points, fold/wrap state, shaped lines, and
-    //! history live on the crate path (`bevscode::types::*`,
+    //! history live on the crate path (`bevy_code_editor::types::*`,
     //! `::display_map::*`, etc.) for hosts that need them.
 
     pub use bevy_instanced_text::prelude::*;

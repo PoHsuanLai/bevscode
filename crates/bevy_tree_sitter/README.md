@@ -79,7 +79,7 @@ Report every change to the text with `SyntaxTree::edit(InputEdit)`, in order, in
 
 `Arc<str>` so emitting one highlight per token doesn't allocate — the same `"keyword"` string is shared across thousands of ranges in a typical file.
 
-The editor's `bevscode::syntax_highlighting` module is a worked example: it holds a `Theme` HashMap from capture name to `Color` and converts `HighlightRange` runs into engine `StyleRun`s on the fly.
+The editor's syntax-highlighting plugin (`bevy_code_editor`, `src/plugin/syntax_highlighting.rs`) is a worked example: it holds a `Theme` HashMap from capture name to `Color` and converts `HighlightRange` runs into engine `StyleRun`s on the fly.
 
 ## Querying highlights from a tree
 
@@ -105,7 +105,7 @@ Grammars come from [arborium](https://crates.io/crates/arborium). Each `lang-*` 
 
 ## What's not here
 
-- **Themes.** The crate emits capture names; theming is the consumer's job. `bevscode` ships a default theme; AI / outline consumers can ignore colors entirely.
+- **Themes.** The crate emits capture names; theming is the consumer's job. `bevy_code_editor` ships a default theme; AI / outline consumers can ignore colors entirely.
 - **Buffer storage.** Consumers hand over snapshots as `ParseInput`; the crate owns no buffer.
 - **Bevy reflection on `Tree` / `Parser` / `Task`.** Tree-sitter's C-binding types don't implement `Reflect`. The capture-name `Arc<str>` strings are reachable via the consumer's own reflected types.
 

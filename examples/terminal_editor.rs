@@ -7,10 +7,10 @@
 //!
 //! Run with: `cargo run --example terminal_editor`
 
-use bevscode::prelude::*;
 use bevsterm::prelude::*;
 use bevy::prelude::*;
 use bevy_camera::visibility::RenderLayers;
+use bevy_code_editor::prelude::*;
 
 const DIVIDER_PX: u32 = 1;
 
@@ -39,7 +39,7 @@ fn main() {
                     ..default()
                 }),
         )
-        // bevscode adds no other crate's plugins: these are what it needs.
+        // bevy_code_editor adds no other crate's plugins: these are what it needs.
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
@@ -73,7 +73,7 @@ fn layout_panes(
     let log_half = phys_half as f32 / scale;
     let log_h = window.height();
 
-    let bg = bevscode::settings::DEFAULT_BACKGROUND;
+    let bg = bevy_code_editor::settings::DEFAULT_BACKGROUND;
     let editor_layer = RenderLayers::layer(0);
     let terminal_layer = RenderLayers::layer(1);
 
@@ -145,7 +145,7 @@ fn layout_panes(
         Name::new("PaneDivider"),
     ));
 
-    let editor = bevscode::gutter::spawn_code_editor(
+    let editor = bevy_code_editor::gutter::spawn_code_editor(
         &mut commands,
         (
             Node {
@@ -224,7 +224,7 @@ fn setup(mut commands: Commands) {
     ));
 }
 
-/// The examples' `lsp` feature compiles bevscode's LSP layer in, which needs
+/// The examples' `lsp` feature compiles bevy_code_editor's LSP layer in, which needs
 /// these too.
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]

@@ -1,6 +1,6 @@
 //! Basic code editor example
 //!
-//! Demonstrates the bevscode plugin with built-in input handling.
+//! Demonstrates the bevy_code_editor plugin with built-in input handling.
 //!
 //! The plugin automatically handles:
 //! - Text input (typing characters)
@@ -13,8 +13,8 @@
 //!
 //! You can customize keybindings via the Keybindings resource.
 
-use bevscode::prelude::*;
 use bevy::prelude::*;
+use bevy_code_editor::prelude::*;
 
 #[path = "support/editor_keymap.rs"]
 mod editor_keymap;
@@ -41,7 +41,7 @@ fn main() {
                     ..default()
                 }),
         )
-        // bevscode adds no other crate's plugins: these are what it needs.
+        // bevy_code_editor adds no other crate's plugins: these are what it needs.
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
@@ -56,7 +56,7 @@ fn main() {
 }
 
 fn spawn_editor(mut commands: Commands) {
-    bevscode::gutter::spawn_code_editor(
+    bevy_code_editor::gutter::spawn_code_editor(
         &mut commands,
         Node {
             width: percent(100),
@@ -71,7 +71,7 @@ fn setup_camera(mut commands: Commands) {
     commands.spawn((
         Camera2d,
         Camera {
-            clear_color: ClearColorConfig::Custom(bevscode::settings::DEFAULT_BACKGROUND),
+            clear_color: ClearColorConfig::Custom(bevy_code_editor::settings::DEFAULT_BACKGROUND),
             ..default()
         },
     ));
@@ -151,7 +151,7 @@ if __name__ == "__main__":
     }
 }
 
-/// The examples' `lsp` feature compiles bevscode's LSP layer in, which needs
+/// The examples' `lsp` feature compiles bevy_code_editor's LSP layer in, which needs
 /// these too.
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]

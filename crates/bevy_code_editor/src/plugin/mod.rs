@@ -81,7 +81,7 @@ impl Plugin for CodeEditorPlugin {
         register_editor_types(app);
 
         app.configure_sets(Update, (InputSet, ApplyStateSet).chain());
-        // The editor applies queued commands in `PostUpdate`: bevscode takes
+        // The editor applies queued commands in `PostUpdate`: bevy_code_editor takes
         // back the keys its popups own just before, and follows up on the
         // applied text just after.
         app.configure_sets(
@@ -171,7 +171,7 @@ impl Plugin for CodeEditorPlugin {
 ///
 /// ```rust,no_run
 /// use bevy::prelude::*;
-/// use bevscode::prelude::*;
+/// use bevy_code_editor::prelude::*;
 ///
 /// App::new()
 ///     .add_plugins(DefaultPlugins)
@@ -245,12 +245,12 @@ fn register_editor_types(app: &mut App) {
 }
 
 /// Panic from a plugin's `finish` when `P`, which it needs, isn't in the
-/// app. bevscode adds no other crate's plugins (D2), so the message names
+/// app. bevy_code_editor adds no other crate's plugins (D2), so the message names
 /// what the app should add.
 pub(crate) fn require_plugin<P: Plugin>(app: &App, needed_by: &str, add: &str) {
     assert!(
         app.is_plugin_added::<P>(),
-        "{needed_by} needs `{}`: add {add} to the app. bevscode adds no other crate's plugins.",
+        "{needed_by} needs `{}`: add {add} to the app. bevy_code_editor adds no other crate's plugins.",
         std::any::type_name::<P>(),
     );
 }

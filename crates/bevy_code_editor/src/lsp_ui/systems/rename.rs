@@ -62,7 +62,7 @@ pub fn on_lsp_rename(
                 reply: None,
             });
         }
-        Err(err) => warn!("bevscode: rename not applied: {err}"),
+        Err(err) => warn!("bevy_code_editor: rename not applied: {err}"),
     }
 }
 

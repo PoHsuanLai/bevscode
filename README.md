@@ -16,25 +16,25 @@ Embeddable text editing and rendering plugins for Bevy. Drop them into any app a
 | **[`bevy_instanced_text_editor`](crates/bevy_instanced_text_editor)** | Rope-backed editable text: edit history, undo/redo, typed-char insertion, anchors. | [![crates.io](https://img.shields.io/crates/v/bevy_instanced_text_editor.svg)](https://crates.io/crates/bevy_instanced_text_editor) [![docs.rs](https://docs.rs/bevy_instanced_text_editor/badge.svg)](https://docs.rs/bevy_instanced_text_editor) |
 | **[`bevy_tree_sitter`](crates/bevy_tree_sitter)** | Tree-sitter incremental syntax highlighting. | [![crates.io](https://img.shields.io/crates/v/bevy_tree_sitter.svg)](https://crates.io/crates/bevy_tree_sitter) [![docs.rs](https://docs.rs/bevy_tree_sitter/badge.svg)](https://docs.rs/bevy_tree_sitter) |
 | **[`bevy_lsp`](crates/bevy_lsp)** | Async LSP transport. Responses arrive as Bevy messages. | [![crates.io](https://img.shields.io/crates/v/bevy_lsp.svg)](https://crates.io/crates/bevy_lsp) [![docs.rs](https://docs.rs/bevy_lsp/badge.svg)](https://docs.rs/bevy_lsp) |
-| **[`bevscode`](crates/bevscode)** | Code editor: multi-cursor, folding, brackets, line numbers, LSP UI. | [![crates.io](https://img.shields.io/crates/v/bevscode.svg)](https://crates.io/crates/bevscode) [![docs.rs](https://docs.rs/bevscode/badge.svg)](https://docs.rs/bevscode) |
+| **[`bevy_code_editor`](crates/bevy_code_editor)** | Code editor (unstyled): multi-cursor, folding, brackets, line numbers, LSP UI. | [![crates.io](https://img.shields.io/crates/v/bevy_code_editor.svg)](https://crates.io/crates/bevy_code_editor) [![docs.rs](https://docs.rs/bevy_code_editor/badge.svg)](https://docs.rs/bevy_code_editor) |
 | **[`bevsterm`](crates/bevsterm)** | PTY-backed terminal widget. | *(not published — wezterm deps not on crates.io)* |
 
 ## Bevy compatibility
 
-| bevscode | Bevy |
+| bevy_code_editor | Bevy |
 |---|---|
-| 0.1 | 0.18 |
+| 0.2 | 0.20 |
 
 ## Quick start
 
 ```rust
 use bevy::prelude::*;
-use bevscode::prelude::*;
+use bevy_code_editor::prelude::*;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
-        // bevscode adds no other crate's plugins; the app adds what it
+        // bevy_code_editor adds no other crate's plugins; the app adds what it
         // needs, and a missing one is named when the app starts.
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
@@ -65,7 +65,7 @@ spawn_code_editor(
 );
 ```
 
-The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `ChangeBars`, `GutterSeparator` in `bevscode::gutter`), each a UI node linked to its editor by `EditorPartOf(editor)`. `spawn_code_editor` places the standard set left of the text; spawn them yourself to reorder, drop or move them. A bare `CodeEditor` has no gutter.
+The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `ChangeBars`, `GutterSeparator` in `bevy_code_editor::gutter`), each a UI node linked to its editor by `EditorPartOf(editor)`. `spawn_code_editor` places the standard set left of the text; spawn them yourself to reorder, drop or move them. A bare `CodeEditor` has no gutter.
 
 The editor asks for an I-beam with a required `EntityCursor` (a hand over a Ctrl/Cmd-held link). Bevy shows it when the app adds `bevy::picking::cursor::CursorIconPlugin`, which `DefaultPlugins` leaves out; Feathers adds it.
 
@@ -102,7 +102,7 @@ The editor maps only the keys it can't work without: typing, motion, copy/paste,
 ```rust
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::FocusedInput;
-use bevscode::prelude::*;
+use bevy_code_editor::prelude::*;
 
 App::new()
     .add_plugins(CodeEditorPlugins)

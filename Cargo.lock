@@ -943,29 +943,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
-name = "bevscode"
-version = "0.2.0"
-dependencies = [
- "arboard",
- "bevy",
- "bevy_instanced_text",
- "bevy_instanced_text_editor",
- "bevy_lsp",
- "bevy_tree_sitter",
- "bytemuck",
- "fuzzy-matcher",
- "lsp-types",
- "ropey",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "bevsterm"
 version = "0.2.0"
 dependencies = [
- "bevscode",
  "bevy",
+ "bevy_code_editor",
  "bevy_instanced_text",
  "crossbeam-channel",
  "leafwing-input-manager",
@@ -1341,6 +1323,24 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "bevy_code_editor"
+version = "0.2.0"
+dependencies = [
+ "arboard",
+ "bevy",
+ "bevy_instanced_text",
+ "bevy_instanced_text_editor",
+ "bevy_lsp",
+ "bevy_tree_sitter",
+ "bytemuck",
+ "fuzzy-matcher",
+ "lsp-types",
+ "ropey",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4460,10 +4460,10 @@ name = "examples"
 version = "0.0.0"
 dependencies = [
  "armas",
- "bevscode",
  "bevsterm",
  "bevy",
  "bevy_camera 0.20.1",
+ "bevy_code_editor",
  "bevy_egui",
  "bevy_instanced_text",
  "bevy_instanced_text_editor",
@@ -8910,8 +8910,8 @@ dependencies = [
 name = "wasm_lsp_example"
 version = "0.0.0"
 dependencies = [
- "bevscode",
  "bevy",
+ "bevy_code_editor",
  "bevy_instanced_text",
  "bevy_instanced_text_editor",
  "bevy_lsp",

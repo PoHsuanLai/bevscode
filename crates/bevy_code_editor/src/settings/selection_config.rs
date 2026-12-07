@@ -2,7 +2,7 @@
 //! `multiCursorLimit`, `occurrencesHighlight`,
 //! `wordSeparators`, `copyWithSyntaxHighlighting`, `roundedSelection`.
 //!
-//! Named `SelectionConfig` because `bevscode::types::Selection` is already a
+//! Named `SelectionConfig` because `bevy_code_editor::types::Selection` is already a
 //! re-exported span type from the interaction crate.
 
 use bevy::prelude::*;

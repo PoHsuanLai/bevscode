@@ -114,7 +114,7 @@ impl Plugin for EditorUiPlugin {
             .is_some();
         if has_window && !app.is_plugin_added::<bevy::picking::cursor::CursorIconPlugin>() {
             warn!(
-                "bevscode: the editor's cursor icon needs `bevy::picking::cursor::CursorIconPlugin`; \
+                "bevy_code_editor: the editor's cursor icon needs `bevy::picking::cursor::CursorIconPlugin`; \
                  without it the pointer stays an arrow over the text."
             );
         }

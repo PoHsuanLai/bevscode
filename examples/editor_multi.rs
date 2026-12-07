@@ -15,9 +15,9 @@
 //!
 //! Run: `cargo run --example editor_multi`
 
-use bevscode::prelude::*;
 use bevy::prelude::*;
 use bevy_camera::visibility::RenderLayers;
+use bevy_code_editor::prelude::*;
 
 const WINDOW_WIDTH: f32 = 1600.0;
 const WINDOW_HEIGHT: f32 = 900.0;
@@ -36,7 +36,7 @@ fn main() {
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "bevscode — multi-editor".into(),
+                        title: "bevy_code_editor — multi-editor".into(),
                         resolution: [WINDOW_WIDTH as u32, WINDOW_HEIGHT as u32].into(),
                         ..default()
                     }),
@@ -47,7 +47,7 @@ fn main() {
                     ..default()
                 }),
         )
-        // bevscode adds no other crate's plugins: these are what it needs.
+        // bevy_code_editor adds no other crate's plugins: these are what it needs.
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
@@ -111,7 +111,7 @@ fn spawn_two_editors(
         Name::new("RightCamera"),
     ));
 
-    let left = bevscode::gutter::spawn_code_editor(
+    let left = bevy_code_editor::gutter::spawn_code_editor(
         &mut commands,
         (
             Node {
@@ -130,7 +130,7 @@ fn spawn_two_editors(
         ),
     )
     .editor;
-    let right = bevscode::gutter::spawn_code_editor(
+    let right = bevy_code_editor::gutter::spawn_code_editor(
         &mut commands,
         (
             Node {
@@ -158,7 +158,7 @@ fn spawn_two_editors(
     );
 }
 
-/// The examples' `lsp` feature compiles bevscode's LSP layer in, which needs
+/// The examples' `lsp` feature compiles bevy_code_editor's LSP layer in, which needs
 /// these too.
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]

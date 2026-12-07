@@ -1,4 +1,4 @@
-//! bevscode's say over the commands queued on the focused editor before the
+//! bevy_code_editor's say over the commands queued on the focused editor before the
 //! editor applies them.
 //!
 //! The editor's keys (typing, motion, copy/paste, undo/redo, Tab, paging,
@@ -15,7 +15,7 @@ use bevy_instanced_text_editor::{CodeEditQueue, TextEditQueue};
 
 use crate::types::{CodeEditor, GotoLineState, ModalOpen};
 
-/// A queued `Copy` on an editor, so bevscode can put the syntax-highlighted
+/// A queued `Copy` on an editor, so bevy_code_editor can put the syntax-highlighted
 /// copy on the clipboard after the editor's plain one. A message rather than
 /// an `EntityEvent` because the reader must run after the editor applies its
 /// queue, not when the copy is queued.

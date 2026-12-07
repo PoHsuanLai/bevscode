@@ -1,4 +1,4 @@
-//! The examples' LSP keys, VS Code's defaults. Needs `bevscode`'s `lsp`
+//! The examples' LSP keys, VS Code's defaults. Needs `bevy_code_editor`'s `lsp`
 //! feature. Shared through `#[path]`.
 //!
 //! - Ctrl+Space: completion (Ctrl on every platform: Cmd+Space is
@@ -10,15 +10,15 @@
 //! - Shift+Alt+F: format document
 //! - Ctrl+. (Cmd+. on macOS): code actions
 
-use bevscode::input::commands::{
-    FindReferences, FormatDocument, GotoDefinition, RenameSymbol, RequestCodeActions,
-    RequestCompletion, RequestHover, RequestSignatureHelp,
-};
-use bevscode::prelude::CodeEditor;
-use bevscode::types::CursorState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
+use bevy_code_editor::input::commands::{
+    FindReferences, FormatDocument, GotoDefinition, RenameSymbol, RequestCodeActions,
+    RequestCompletion, RequestHover, RequestSignatureHelp,
+};
+use bevy_code_editor::prelude::CodeEditor;
+use bevy_code_editor::types::CursorState;
 
 pub fn editor_lsp_keymap(
     input: On<FocusedInput<KeyboardInput>>,
