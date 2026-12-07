@@ -30,7 +30,11 @@ fn main() {
             TerminalPlugins,
         ))
         .add_systems(Startup, |mut commands: Commands| {
-            commands.spawn(TerminalView);
+            // The shell is the app's to choose; there is no default.
+            commands.spawn((
+                TerminalView,
+                TerminalConfig { shell: Some("/bin/bash".into()), ..default() },
+            ));
         })
         .run();
 }

@@ -41,6 +41,7 @@ use crate::backend;
     TerminalScrollback,
     TerminalScrollFollow,
     crate::cursor::TerminalCursorCell,
+    crate::pipeline::RebuildCache,
     Pickable,
     bevy::picking::cursor::EntityCursor =
         bevy::picking::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Text)
@@ -52,12 +53,15 @@ pub struct TerminalView;
 #[derive(Component, Clone, Debug, Default, Reflect)]
 #[reflect(Component, Default)]
 pub struct TerminalConfig {
-    /// `None` falls back to `$SHELL` (Unix) / `powershell.exe` (Windows).
+    /// The program to run. The terminal ships no default (design D9):
+    /// with `None` the PTY doesn't open and the terminal gets
+    /// [`TerminalSessionFailed`](crate::TerminalSessionFailed).
     pub shell: Option<String>,
     pub args: Vec<String>,
     /// Layered on top of the parent process's env.
     pub env: Vec<(String, String)>,
-    /// `None` falls back to `$HOME` (Unix) / parent cwd (Windows).
+    /// `None` is the app's own working directory, as with
+    /// `std::process::Command`.
     pub cwd: Option<String>,
 }
 
@@ -248,4 +252,9 @@ impl Default for TerminalScrollFollow {
 #[reflect(Component, Default, Debug)]
 pub(crate) struct ScrollFollowState {
     pub(crate) last_applied_target: f32,
+    /// The `stick_to_bottom` last reported in
+    /// [`TerminalScrollFollowChanged`](crate::messages::TerminalScrollFollowChanged).
+    /// Not reflected, so a cloned or loaded terminal reports its own.
+    #[reflect(ignore)]
+    pub(crate) reported: Option<bool>,
 }

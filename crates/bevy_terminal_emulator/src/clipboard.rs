@@ -1,7 +1,5 @@
 //! Inbound message handlers: clipboard ops + direct host commands.
 
-use std::collections::HashMap;
-
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 
@@ -216,19 +214,59 @@ pub fn handle_focus(
     }
 }
 
-pub fn emit_scroll_follow_changed(
-    q: Query<(Entity, &TerminalScrollFollow), Changed<TerminalScrollFollow>>,
+pub(crate) fn emit_scroll_follow_changed(
+    mut q: Query<
+        (
+            Entity,
+            &TerminalScrollFollow,
+            &mut crate::text::ScrollFollowState,
+        ),
+        Changed<TerminalScrollFollow>,
+    >,
     mut writer: MessageWriter<TerminalScrollFollowChanged>,
-    mut last: Local<HashMap<Entity, bool>>,
 ) {
-    for (entity, follow) in q.iter() {
-        let prev = last.insert(entity, follow.stick_to_bottom);
-        if prev != Some(follow.stick_to_bottom) {
+    for (entity, follow, mut state) in &mut q {
+        if state.reported != Some(follow.stick_to_bottom) {
+            state.reported = Some(follow.stick_to_bottom);
             writer.write(TerminalScrollFollowChanged {
                 entity,
                 stick_to_bottom: follow.stick_to_bottom,
             });
         }
     }
-    last.retain(|e, _| q.get(*e).is_ok());
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    /// The old `Local` cache forgot every terminal that hadn't changed that
+    /// frame (it was pruned against a `Changed` query), so touching
+    /// `TerminalScrollFollow` again with the same value reported it again.
+    fn reported(app: &mut App) -> usize {
+        app.world_mut()
+            .run_system_once(emit_scroll_follow_changed)
+            .unwrap();
+        app.world_mut()
+            .resource_mut::<Messages<TerminalScrollFollowChanged>>()
+            .drain()
+            .count()
+    }
+
+    #[test]
+    fn an_unchanged_follow_state_is_reported_once() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<TerminalScrollFollowChanged>();
+        let entity = app.world_mut().spawn(TerminalScrollFollow::default()).id();
+        assert_eq!(reported(&mut app), 1, "the first state is reported");
+        assert_eq!(reported(&mut app), 0, "an idle frame");
+        app.world_mut()
+            .get_mut::<TerminalScrollFollow>(entity)
+            .unwrap()
+            .set_changed();
+        assert_eq!(reported(&mut app), 0, "touched with the same value");
+    }
 }

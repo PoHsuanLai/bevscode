@@ -174,6 +174,7 @@ fn layout_panes(
     // Terminal — right pane.
     commands.spawn((
         TerminalView,
+        user_shell(),
         font,
         faces,
         Node {
@@ -235,4 +236,17 @@ fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]
     _app.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
         .add_observer(editor_lsp_keymap::editor_lsp_keymap);
+}
+
+/// The shell is the app's choice; the terminal ships no default.
+fn user_shell() -> TerminalConfig {
+    let shell = if cfg!(windows) {
+        "powershell.exe".to_string()
+    } else {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+    };
+    TerminalConfig {
+        shell: Some(shell),
+        ..default()
+    }
 }

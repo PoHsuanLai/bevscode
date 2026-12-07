@@ -1,7 +1,5 @@
 //! Wezterm grid → `InstancedText<String>` (string buffer) + per-line `LineStyles`.
 
-use std::collections::HashMap;
-
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 
@@ -24,9 +22,10 @@ struct CachedLine {
     runs: Vec<FormattedSpan>,
 }
 
-#[doc(hidden)]
-#[derive(Default)]
-pub struct RebuildCache {
+/// What the last rebuild of a view's text saw, so unchanged lines are
+/// reused. One per view.
+#[derive(Component, Default)]
+pub(crate) struct RebuildCache {
     last_seqno: Option<SequenceNo>,
     last_rows: usize,
     last_cols: usize,
@@ -50,17 +49,16 @@ type SnapshotQuery<'w, 's> = Query<
         &'static mut TerminalGridSnapshot,
         &'static mut TerminalScrollFollow,
         &'static mut crate::text::ScrollFollowState,
+        &'static mut RebuildCache,
     ),
 >;
 
 pub(crate) fn sync_grid_snapshot(
     mut commands: Commands,
     mut q: SnapshotQuery,
-    mut cache: Local<HashMap<Entity, RebuildCache>>,
     rem_size: Option<Res<bevy::text::RemSize>>,
 ) {
     let rem = crate::metrics::rem(&rem_size);
-    cache.retain(|e, _| q.contains(*e));
     for (
         entity,
         screen,
@@ -74,10 +72,10 @@ pub(crate) fn sync_grid_snapshot(
         mut snapshot,
         mut follow,
         mut follow_state,
+        mut cache_entry,
     ) in q.iter_mut()
     {
         let (_, line_height) = cell.resolve(rem);
-        let cache_entry = cache.entry(entity).or_default();
 
         let term = screen.vt.lock();
         let grid = term.screen();
