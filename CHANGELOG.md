@@ -1400,6 +1400,23 @@ Compared with VS Code, Zed and CodeMirror 6 in headless screenshots.
 - `terminal_editor` themes its editor as well as its terminal, so the two
   panes match.
 
+### Web editor input, and a click between gutter parts
+
+- A press on the gutter's row (the entity holding an editor and a part
+  linked to it) outside every part and the editor focuses the editor
+  (`focus_editor_from_row`, in `GutterPlugin`); other containers are left
+  alone. The parts' hit
+  tests leave out their shared edges, so the pixel column where two parts
+  meet belonged to the row, and a click there cleared focus. The web smoke
+  test's click at x = 80 hit exactly that column (the fold gutter ends and
+  the change bars start there).
+- The `webgpu` build of `apps/bevscode_web` takes typing, in every editor
+  on the page. What looked like input not reaching it was the test
+  browser: headless Chrome with ANGLE's SwiftShader destroys WebGPU devices
+  after their first frame, and Bevy stops updating. The smoke test now
+  renders on SwiftShader's Vulkan, counts Bevy's `ERROR` log lines as page
+  errors, and checks typing in both builds and into a second editor.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

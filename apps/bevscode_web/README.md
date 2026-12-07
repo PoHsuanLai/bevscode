@@ -30,9 +30,15 @@ apps/bevscode_web/build.sh webgpu   # WebGPU
 
 Then serve `apps/bevscode_web/web/` with any static server and open
 `index.html`. `node web/smoke.mjs [shot.png]` checks the build in headless
-Chrome (mounting, text in and out, typing, `onChange`, a second editor,
-destroy and remount); it loads the page from `file://`, so it needs no
-server.
+Chrome (mounting, text in and out, typing, `onChange`, a second editor and
+typing into it, destroy and remount); it loads the page from `file://`, so
+it needs no server. It renders in software, WebGL2 and WebGPU both on
+SwiftShader's Vulkan: with ANGLE's own SwiftShader, headless Chrome
+destroys every WebGPU device after its first frame, and Bevy (which logs
+its errors with `console.log`) quits its loop. The test counts those log
+lines as page errors. The flags are Chrome's on Linux, whose builds ship
+SwiftShader's Vulkan; elsewhere both builds fail to find an adapter, which
+the test reports as a page error.
 
 ## How it works
 
@@ -73,9 +79,6 @@ each editor's text back when it changes.
 
 ## Not there yet
 
-- **Typing in the `webgpu` build.** It renders several editors, but in
-  headless Chrome the keyboard and pointer presses don't reach the app yet;
-  the WebGL2 build is the one to use until that's fixed.
 - **IME and mobile keyboards.** Input comes from winit's keyboard events on
   the canvas; composition (CJK input) and on-screen keyboards, which DOM
   editors get from a hidden textarea, aren't wired.

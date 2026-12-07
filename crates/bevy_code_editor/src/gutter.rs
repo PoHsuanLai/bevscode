@@ -673,6 +673,36 @@ pub(crate) fn focus_editor_from_part(
     }
 }
 
+/// A press on the editor's row, outside every part and the editor, focuses
+/// the editor: the request reaches an entity holding that `CodeEditor` and
+/// a part linked to it (the gutter's row). Parts' hit tests leave out their
+/// shared edges, so the pixel column where two parts meet is the row's (a
+/// click at x = 80, where one part ends and the next starts, cleared
+/// focus). Any other container is left alone: a press on its blank space
+/// clears focus as usual.
+pub(crate) fn focus_editor_from_row(
+    mut acquire: On<bevy::input_focus::AcquireFocus>,
+    children: Query<&Children>,
+    editors: Query<(), With<CodeEditor>>,
+    parts: Query<&EditorPartOf>,
+    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
+) {
+    let Ok(children) = children.get(acquire.event_target()) else {
+        return;
+    };
+    let Some(editor) = children
+        .iter()
+        .filter_map(|child| parts.get(child).ok().map(|part_of| part_of.0))
+        .find(|editor| editors.contains(*editor) && children.contains(editor))
+    else {
+        return;
+    };
+    acquire.propagate(false);
+    if let Some(mut focus) = focus.filter(|f| f.get() != Some(editor)) {
+        focus.set(editor, bevy::input_focus::FocusCause::Pressed);
+    }
+}
+
 /// A wheel over a part scrolls its editor.
 pub(crate) fn forward_part_scroll(
     mut trigger: On<PointerScroll>,
@@ -800,6 +830,7 @@ impl Plugin for GutterPlugin {
             .add_observer(on_fold_toggle_press)
             .add_observer(forward_part_scroll)
             .add_observer(focus_editor_from_part)
+            .add_observer(focus_editor_from_row)
             .add_observer(on_part_unlinked);
     }
 }

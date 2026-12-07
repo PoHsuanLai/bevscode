@@ -730,12 +730,13 @@ fn gutter_parts_take_the_editor_background() {
 }
 
 /// Clicking the gutter keeps (or gives) the editor focus: Bevy's
-/// click-to-focus request from a part used to bubble to the window, which
-/// clears focus.
+/// click-to-focus request from a part, or from the row between two parts,
+/// used to bubble to the window, which clears focus.
 #[test]
 fn a_focus_request_from_a_gutter_part_focuses_its_editor() {
     let mut app = app();
-    app.add_observer(crate::gutter::focus_editor_from_part);
+    app.add_observer(crate::gutter::focus_editor_from_part)
+        .add_observer(crate::gutter::focus_editor_from_row);
     let spawned = app
         .world_mut()
         .run_system_once(|mut commands: Commands| {
@@ -752,7 +753,9 @@ fn a_focus_request_from_a_gutter_part_focuses_its_editor() {
         .unwrap()
         .parts()
         .to_vec();
-    for part in parts {
+    // The row too: where two parts meet, neither's hit test takes the
+    // pixel, and the press lands on the row.
+    for part in parts.into_iter().chain([spawned.row]) {
         app.world_mut()
             .resource_mut::<bevy::input_focus::InputFocus>()
             .clear();
@@ -767,6 +770,34 @@ fn a_focus_request_from_a_gutter_part_focuses_its_editor() {
             Some(spawned.editor)
         );
     }
+}
+
+/// A press on blank space in any other container holding an editor still
+/// clears focus: only the gutter's row stands in for its editor.
+#[test]
+fn a_focus_request_from_a_plain_container_leaves_the_editor_alone() {
+    let mut app = app();
+    app.add_observer(crate::gutter::focus_editor_from_row)
+        .add_observer(bevy::input_focus::on_window_acquire_focus_clear);
+    let window = app.world_mut().spawn(Window::default()).id();
+    let panel = app
+        .world_mut()
+        .spawn((Node::default(), ChildOf(window)))
+        .id();
+    let editor = app.world_mut().spawn((CodeEditor, ChildOf(panel))).id();
+    app.world_mut()
+        .resource_mut::<bevy::input_focus::InputFocus>()
+        .set(editor, bevy::input_focus::FocusCause::Pressed);
+    app.world_mut().trigger(bevy::input_focus::AcquireFocus {
+        focused_entity: panel,
+        window,
+    });
+    assert_eq!(
+        app.world()
+            .resource::<bevy::input_focus::InputFocus>()
+            .get(),
+        None
+    );
 }
 
 #[test]
