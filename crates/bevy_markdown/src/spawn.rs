@@ -17,12 +17,9 @@ use crate::blocks::{
     TaskCheckbox,
 };
 use crate::highlight::{code_spans, CodeStyle, MarkdownHighlighter, PendingHighlight};
+use crate::links::LinkTarget;
 use crate::parse::{Block, ColumnAlignment, Inline, InlineStyle, ListEntry};
 use crate::theme::{MarkdownTheme, HEADING_SCALES, INLINE_CODE_SCALE};
-
-/// Href marker on link [`TextSpan`]s for click-handler systems.
-#[derive(Component, Clone, Debug)]
-pub struct MarkdownLink(pub String);
 
 /// The gap below a block, in ems of its own font.
 const BLOCK_GAP: Val = Val::Em(0.6);
@@ -495,7 +492,7 @@ fn spawn_images(
         ));
         // A linked image (a README badge) keeps its link.
         if let Some(href) = href {
-            block.insert(MarkdownLink(href.clone()));
+            block.insert(LinkTarget(href.clone()));
         }
     }
 }
@@ -512,11 +509,14 @@ fn spawn_inline_span(
     let text = TextColor(theme.colors.text);
     match inline {
         Inline::Text { text: run, style } => {
-            parent.spawn((
+            let mut span = parent.spawn((
                 TextSpan::new(run.clone()),
                 theme.face(*style, heading, scale),
                 text,
             ));
+            if style.strike {
+                span.insert(Strikethrough);
+            }
         }
         Inline::Code(code) => {
             parent.spawn((
@@ -560,14 +560,21 @@ fn spawn_link_child(
     heading: bool,
     href: &str,
 ) {
-    let link = (TextColor(theme.colors.link), MarkdownLink(href.to_string()));
+    let link = (
+        TextColor(theme.colors.link),
+        LinkTarget(href.to_string()),
+        Underline,
+    );
     match inline {
         Inline::Text { text, style } => {
-            parent.spawn((
+            let mut span = parent.spawn((
                 TextSpan::new(text.clone()),
                 theme.face(*style, heading, scale),
                 link,
             ));
+            if style.strike {
+                span.insert(Strikethrough);
+            }
         }
         Inline::Code(code) => {
             parent.spawn((

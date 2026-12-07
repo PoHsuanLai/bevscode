@@ -57,15 +57,13 @@ commands.entity(reply).insert(MarkdownDocument(blocks_so_far));
 ## What it renders
 
 - Headings, H1 to H6
-- Paragraphs, with **bold**, *italic*, `inline code` (on a `TextBackgroundColor`) and links
+- Paragraphs, with **bold** and *italic* (`TextFont` weight and style), ~~strikethrough~~, `inline code` (on a `TextBackgroundColor`) and underlined links
 - Fenced code blocks, syntax-highlighted
 - Ordered lists (from any start number), bulleted lists, nested lists and GFM task lists
 - Blockquotes
 - Horizontal rules
 - GFM tables, with column alignment
 - Images: an image on its own line (linked or not, like a README badge) becomes an `ImageBlock` node showing its alt text, which you can swap for the picture (below); an image among text is drawn as its alt text
-
-Strikethrough is not rendered yet.
 
 ### Block markers
 
@@ -95,7 +93,7 @@ Sizes come from the view's own Bevy text components, so one `font_size` scales t
 |---|---|
 | **`TextFont`** | The body font and size. Headings are multiples of the size (`HEADING_SCALES`, 2× down to 0.85×) in the same unit, so `FontSize::Rem` documents follow `RemSize`. Gaps and padding are `Val::Em`, so they scale too. |
 | **`LineHeight`** | Line height of every text block (default 1.4× the font size). |
-| **`MarkdownFonts`** | Faces the body font doesn't cover: `mono` for code (Bevy's default font unless set), plus optional `bold`, `italic` and `bold_italic` faces (falling back to the body font). |
+| **`MarkdownFonts`** | `mono` for code (Bevy's default font unless set), plus optional `bold`, `italic` and `bold_italic` faces. Without them, bold and italic runs set `TextFont::weight` and `style` on the body font, which a font family or variable font resolves. |
 | **`TextColor`** | The text colour (Bevy's default is white, which suits a dark host). Every other colour derives from it, so on a light host set a dark `TextColor` and the rest follows: dark text gets light-background defaults. The view doesn't look at what is behind it. |
 | **`MarkdownColors`** | Overrides, each `None` by default: link, code-block background and border, inline-code background, blockquote border, rule. Unset ones are tints of the text colour (the link is a blue for its lightness). |
 | **`CodeColors`** | Optional code token colours (see below). Without it, `CodeColors::dark()` or `CodeColors::light()` applies, picked by the text colour. |
@@ -139,15 +137,24 @@ commands.spawn((
 
 ## Links
 
-Each link's text span has a `MarkdownLink(href)` component. Clicks are not handled yet, so query or observe those spans to open links yourself.
+Each link's text spans are underlined and carry a `LinkTarget(href)`. With the `picking` feature, clicking one fires `LinkClicked`, which bubbles from the span up to the view. The crate opens nothing; observe the event and decide:
+
+```rust
+commands.spawn(MarkdownSource::from(doc)).observe(|clicked: On<LinkClicked>| {
+    info!("open {}", clicked.href);
+});
+```
+
+The click needs Bevy's UI picking backend in the app (`DefaultPlugins` with the `ui` feature has it).
 
 ## Features
 
 | Feature | Default | What it adds |
 |---|---|---|
+| `picking` | yes | `LinkClicked` on link clicks, through Bevy's UI picking (`bevy/ui_picking`). |
 | `syntect` | yes | `syntect::SyntectHighlighter`, the default highlighter for code blocks. |
 
-Without `syntect`, code blocks stay plain unless a view has a `MarkdownHighlighter` of your own:
+Without `syntect`, code blocks stay plain unless a view has a `MarkdownHighlighter` of your own. Without `picking`, links are still underlined and tagged but clicks do nothing:
 
 ```toml
 bevy_markdown = { version = "0.2", default-features = false }

@@ -24,8 +24,10 @@ pub const DEFAULT_LINE_HEIGHT: LineHeight = LineHeight::RelativeToFont(1.4);
 pub const INLINE_CODE_SCALE: f32 = 0.92;
 
 /// Faces beyond the body font (the view's `TextFont::font`): `mono` for
-/// code, and optional `bold`/`italic`/`bold_italic` faces, falling back to
-/// the body font when `None`.
+/// code, and optional `bold`/`italic`/`bold_italic` faces. Without them,
+/// bold and italic runs keep the body font with `TextFont::weight` and
+/// `style` set, which a font family or variable font resolves; a single
+/// static face draws them regular.
 #[derive(Component, Clone, Debug, Default)]
 pub struct MarkdownFonts {
     /// Bevy's default font (a monospace subset of Fira Mono) by default.
@@ -130,7 +132,10 @@ impl MarkdownTheme<'_> {
         self.font(self.fonts.mono.clone(), scale)
     }
 
-    /// The face for a run's style (headings bold), at `scale`.
+    /// The face for a run's style (headings bold), at `scale`: the body
+    /// font with `TextFont` weight and style set, so a font family or
+    /// variable font picks its bold or italic face; a face handle in
+    /// [`MarkdownFonts`] takes precedence.
     pub(crate) fn face(&self, style: InlineStyle, heading: bool, scale: f32) -> TextFont {
         let fonts = self.fonts;
         let bold = style.bold || heading;
@@ -144,9 +149,16 @@ impl MarkdownTheme<'_> {
             (false, true) => fonts.italic.clone(),
             (false, false) => None,
         };
-        match handle {
+        let mut font = match handle {
             Some(handle) => self.font(FontSource::Handle(handle), scale),
             None => self.body(scale),
+        };
+        if bold {
+            font.weight = FontWeight::BOLD;
         }
+        if style.italic {
+            font.style = FontStyle::Italic;
+        }
+        font
     }
 }

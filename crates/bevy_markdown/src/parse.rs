@@ -5,7 +5,7 @@
 //!
 //! Supported: headings, paragraphs, code blocks, lists (ordered from any
 //! start, GFM task lists), blockquote, hr, GFM tables, emphasis
-//! (bold/italic), inline code, links, images, hard/soft breaks. Footnotes,
+//! (bold/italic/strikethrough), inline code, links, images, hard/soft breaks. Footnotes,
 //! HTML and math collapse to plain text or are dropped.
 
 use bevy::reflect::Reflect;
@@ -100,7 +100,8 @@ pub struct InlineStyle {
 /// Parse a CommonMark string into a sequence of top-level blocks.
 pub fn parse(source: &str) -> Vec<Block> {
     let mut walker = Walker::default();
-    let options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
     for event in Parser::new_ext(source, options) {
         walker.feed(event);
     }
@@ -490,11 +491,16 @@ mod tests {
         let Block::Paragraph(inlines) = &blocks[0] else {
             panic!()
         };
-        // pulldown-cmark needs the `strikethrough` feature for ~~~ — if
-        // it's not enabled, this just emits plain "~~gone~~". Either
-        // way, the input doesn't panic; we accept whatever the parser
-        // produces.
-        let _ = inlines;
+        assert_eq!(
+            inlines,
+            &vec![styled(
+                "gone",
+                InlineStyle {
+                    strike: true,
+                    ..default_style()
+                }
+            )]
+        );
     }
 
     #[test]
