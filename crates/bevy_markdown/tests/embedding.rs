@@ -629,3 +629,179 @@ fn an_image_inside_a_tight_list_item_stays_inline() {
     assert!(markers::<ImageBlock>(&mut app, view).is_empty());
     assert!(joined(&spans(&mut app, view)).contains("see logo here"));
 }
+
+/// The `TextFont` of the first node with marker `M` under `root`.
+fn font_of<M: Component>(app: &mut App, root: Entity) -> TextFont {
+    let world = app.world_mut();
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        let e = world.entity(entity);
+        if e.contains::<M>() {
+            return e
+                .get::<TextFont>()
+                .cloned()
+                .expect("marker node has a TextFont");
+        }
+        if let Some(children) = e.get::<Children>() {
+            stack.extend(children.iter());
+        }
+    }
+    panic!("no marker under the view");
+}
+
+#[test]
+fn sizes_follow_the_views_text_font_in_its_own_unit() {
+    use bevy::text::FontSize;
+    use bevy_markdown::blocks::{Heading, Paragraph};
+    let mut app = host_app();
+    let px = app
+        .world_mut()
+        .spawn((
+            MarkdownSource::from("# Big\n\nBody"),
+            TextFont::from_font_size(FontSize::Px(10.0)),
+        ))
+        .id();
+    let rem = app
+        .world_mut()
+        .spawn((
+            MarkdownSource::from("## Rem\n\nBody"),
+            TextFont::from_font_size(FontSize::Rem(1.0)),
+        ))
+        .id();
+    app.update();
+    assert_eq!(
+        font_of::<Heading>(&mut app, px).font_size,
+        FontSize::Px(20.0)
+    );
+    assert_eq!(
+        font_of::<Paragraph>(&mut app, px).font_size,
+        FontSize::Px(10.0)
+    );
+    assert_eq!(
+        font_of::<Heading>(&mut app, rem).font_size,
+        FontSize::Rem(bevy_markdown::HEADING_SCALES[1])
+    );
+}
+
+#[test]
+fn changing_the_views_text_font_resizes_it() {
+    use bevy::text::FontSize;
+    use bevy_markdown::blocks::Paragraph;
+    let mut app = host_app();
+    let view = view_with(&mut app, "Body");
+    app.world_mut()
+        .entity_mut(view)
+        .insert(TextFont::from_font_size(FontSize::Px(30.0)));
+    app.update();
+    assert_eq!(
+        font_of::<Paragraph>(&mut app, view).font_size,
+        FontSize::Px(30.0)
+    );
+}
+
+#[test]
+fn every_node_under_the_view_carries_a_text_font() {
+    // `Val::Em` resolves from a node's own `TextFont`; without one it uses
+    // Bevy's default size and stops scaling with the document.
+    let mut app = host_app();
+    let view = view_with(
+        &mut app,
+        "# H\n\nText ![i](i.png)\n\n![img](a.png)\n\n```\ncode\n```\n\n\
+         - item\n- [x] task\n\n> quote\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+    );
+    let world = app.world_mut();
+    let mut stack: Vec<Entity> = world
+        .entity(view)
+        .get::<Children>()
+        .map(|c| c.iter().collect())
+        .unwrap_or_default();
+    let mut nodes = 0;
+    let mut ems = 0;
+    while let Some(entity) = stack.pop() {
+        let e = world.entity(entity);
+        if let Some(node) = e.get::<Node>() {
+            nodes += 1;
+            assert!(
+                e.contains::<TextFont>(),
+                "node without a TextFont: {node:?}"
+            );
+            let rects = [node.margin, node.padding];
+            ems += rects
+                .iter()
+                .flat_map(|r| [r.left, r.right, r.top, r.bottom])
+                .filter(|v| matches!(v, Val::Em(_)))
+                .count();
+        }
+        if let Some(children) = e.get::<Children>() {
+            stack.extend(children.iter());
+        }
+    }
+    assert!(nodes > 15, "{nodes}");
+    assert!(ems > 10, "gaps are ems: {ems}");
+}
+
+#[test]
+fn headings_have_the_same_gaps_at_every_level() {
+    use bevy::text::FontSize;
+    use bevy_markdown::blocks::Heading;
+    let mut app = host_app();
+    app.world_mut().spawn((
+        MarkdownSource::from("# One\n\n###### Six"),
+        TextFont::from_font_size(FontSize::Px(10.0)),
+    ));
+    app.update();
+    let world = app.world_mut();
+    let tops: Vec<f32> = world
+        .query::<(&Heading, &Node, &TextFont)>()
+        .iter(world)
+        .map(|(_, node, font)| match (node.margin.top, font.font_size) {
+            (Val::Em(em), FontSize::Px(px)) => em * px,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(tops.len(), 2);
+    assert!((tops[0] - tops[1]).abs() < 1e-4, "{tops:?}");
+}
+
+#[test]
+fn a_task_checkbox_is_centred_on_a_pixel_line_height() {
+    use bevy::text::{FontSize, LineHeight};
+    use bevy_markdown::blocks::TaskCheckbox;
+    let mut app = host_app();
+    app.world_mut().spawn((
+        MarkdownSource::from("- [ ] task"),
+        TextFont::from_font_size(FontSize::Px(14.0)),
+        LineHeight::Px(30.0),
+    ));
+    app.update();
+    let world = app.world_mut();
+    let node = world
+        .query_filtered::<&Node, With<TaskCheckbox>>()
+        .single(world)
+        .unwrap()
+        .clone();
+    // 14 * 0.75 = 10.5, rounded to 11; (30 - 11) / 2 = 9.5, rounded to 10.
+    assert_eq!(node.width, Val::Px(11.0));
+    assert_eq!(node.margin.top, Val::Px(10.0));
+}
+
+#[test]
+fn text_nodes_take_the_views_line_height() {
+    use bevy::text::LineHeight;
+    let mut app = host_app();
+    app.world_mut().spawn((
+        MarkdownSource::from("# H\n\nBody\n\n```\ncode\n```"),
+        LineHeight::RelativeToFont(2.0),
+    ));
+    app.update();
+    let world = app.world_mut();
+    let heights: Vec<LineHeight> = world
+        .query_filtered::<&LineHeight, With<Text>>()
+        .iter(world)
+        .copied()
+        .collect();
+    assert_eq!(heights.len(), 3);
+    assert!(heights
+        .iter()
+        .all(|h| *h == LineHeight::RelativeToFont(2.0)));
+}

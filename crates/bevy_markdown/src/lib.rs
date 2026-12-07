@@ -14,9 +14,14 @@
 //!     commands.spawn(Camera2d);
 //!     commands.spawn((
 //!         MarkdownSource::from("# Hello\n\nSome **bold** text."),
+//!         // The body font and size; headings and gaps scale with it.
+//!         TextFont {
+//!             font: assets.load("fonts/Inter.ttf").into(),
+//!             font_size: FontSize::Px(15.0),
+//!             ..default()
+//!         },
 //!         MarkdownFonts {
-//!             body: assets.load("fonts/Inter.ttf"),
-//!             mono: assets.load("fonts/FiraMono.ttf"),
+//!             mono: assets.load("fonts/FiraMono.ttf").into(),
 //!             ..default()
 //!         },
 //!         Node {
@@ -44,7 +49,7 @@
 //! The crate enables only the Bevy features it uses (`bevy_ui`,
 //! `bevy_text`, `bevy_color`, `bevy_asset`): no renderer and no font. The
 //! app needs Bevy's UI rendering (`bevy_ui_render`) and a font (Bevy's
-//! `default_font` feature, or [`MarkdownFonts`]).
+//! `default_font` feature, or the view's `TextFont` and [`MarkdownFonts`]).
 
 pub mod blocks;
 pub mod highlight;
@@ -55,11 +60,12 @@ pub mod syntect;
 pub mod theme;
 
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 
 pub use highlight::{CodeColors, CodeHighlighter, CodeSpan, MarkdownHighlighter, NoHighlight};
 pub use parse::{parse, Block, ColumnAlignment, Inline, InlineStyle, ListEntry};
 pub use spawn::{spawn_markdown, MarkdownLink};
-pub use theme::{MarkdownColors, MarkdownFonts, MarkdownScales, MarkdownSpacing, MarkdownTheme};
+pub use theme::{MarkdownColors, MarkdownFonts, MarkdownTheme, HEADING_SCALES, INLINE_CODE_SCALE};
 
 /// A parsed markdown document: the model a [`Markdown`] view draws.
 ///
@@ -96,7 +102,7 @@ impl<S: Into<String>> From<S> for MarkdownSource {
 }
 
 /// The view: draws the entity's [`MarkdownDocument`] as `Node`/`Text`/
-/// `TextSpan` children, rebuilt (once per frame, in
+/// `TextSpan` children, sized from its `TextFont` and `LineHeight`, rebuilt (once per frame, in
 /// [`MarkdownSystems::Rebuild`]) when the view or its document is inserted
 /// or a theme component changes. Fenced code is highlighted by the view's
 /// [`MarkdownHighlighter`] and coloured by its [`CodeColors`].
@@ -105,10 +111,10 @@ impl<S: Into<String>> From<S> for MarkdownSource {
 #[require(
     Node,
     MarkdownDocument,
+    TextFont,
+    LineHeight = theme::DEFAULT_LINE_HEIGHT,
     MarkdownFonts,
     MarkdownColors,
-    MarkdownSpacing,
-    MarkdownScales,
     CodeColors,
     MarkdownHighlighter
 )]
@@ -166,10 +172,10 @@ impl Plugin for BevyMarkdownPlugin {
 }
 
 type ThemeChanged = Or<(
+    Changed<TextFont>,
+    Changed<LineHeight>,
     Changed<MarkdownFonts>,
     Changed<MarkdownColors>,
-    Changed<MarkdownSpacing>,
-    Changed<MarkdownScales>,
     Changed<CodeColors>,
     Changed<MarkdownHighlighter>,
 )>;
@@ -218,33 +224,27 @@ fn rebuild_views(views: Query<Entity, (With<Markdown>, NeedsRebuild)>, mut comma
 /// what is current). Queued per entity: a view despawned before it applies
 /// is skipped, and no orphan children are spawned.
 fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
-    let (
-        Some(document),
-        Some(fonts),
-        Some(colors),
-        Some(spacing),
-        Some(scales),
-        Some(code),
-        Some(highlighter),
-    ) = (
+    let (Some(document), Some(text), Some(fonts), Some(colors), Some(code), Some(highlighter)) = (
         view.get::<MarkdownDocument>().cloned(),
+        view.get::<TextFont>().cloned(),
         view.get::<MarkdownFonts>().cloned(),
         view.get::<MarkdownColors>().cloned(),
-        view.get::<MarkdownSpacing>().cloned(),
-        view.get::<MarkdownScales>().cloned(),
         view.get::<CodeColors>().cloned(),
         view.get::<MarkdownHighlighter>().cloned(),
-    )
-    else {
+    ) else {
         return;
     };
+    let line_height = view
+        .get::<LineHeight>()
+        .copied()
+        .unwrap_or(theme::DEFAULT_LINE_HEIGHT);
     view.despawn_related::<Children>();
     let parent = view.id();
     let theme = MarkdownTheme {
+        text: &text,
+        line_height,
         fonts: &fonts,
         colors: &colors,
-        spacing: &spacing,
-        scales: &scales,
         code: &code,
     };
     view.world_scope(|world| {
@@ -258,7 +258,7 @@ fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
 pub mod prelude {
     pub use crate::{
         BevyMarkdownPlugin, CodeColors, CodeHighlighter, CodeSpan, Markdown, MarkdownColors,
-        MarkdownDocument, MarkdownFonts, MarkdownHighlighter, MarkdownLink, MarkdownScales,
-        MarkdownSource, MarkdownSpacing, MarkdownSystems, NoHighlight,
+        MarkdownDocument, MarkdownFonts, MarkdownHighlighter, MarkdownLink, MarkdownSource,
+        MarkdownSystems, NoHighlight,
     };
 }

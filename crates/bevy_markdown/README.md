@@ -89,22 +89,27 @@ fn load_images(
 
 ## Theming
 
-The view requires four theme components. Each one defaults on its own, so override only the one you need:
+Sizes come from the view's own Bevy text components, so one `font_size` scales the whole document:
 
 | Component | What it controls |
 |---|---|
-| **`MarkdownFonts`** | Font handles: `body` and `mono`, plus optional `bold`, `italic` and `bold_italic` (falling back to `body`). |
+| **`TextFont`** | The body font and size. Headings are multiples of the size (`HEADING_SCALES`, 2× down to 0.85×) in the same unit, so `FontSize::Rem` documents follow `RemSize`. Gaps and padding are `Val::Em`, so they scale too. |
+| **`LineHeight`** | Line height of every text block (default 1.4× the font size). |
+| **`MarkdownFonts`** | Faces the body font doesn't cover: `mono` for code (Bevy's default font unless set), plus optional `bold`, `italic` and `bold_italic` faces (falling back to the body font). |
 | **`MarkdownColors`** | Text, link, inline-code and code-block backgrounds, code-block border, blockquote border, rule. |
-| **`MarkdownSpacing`** | Base font size, line height, block gap, list indent, code-block padding and corner radius, blockquote border width. |
-| **`MarkdownScales`** | H1 to H6 size multipliers of the base font size. |
+| **`CodeColors`** | Code token colours (see below). |
+
+Each one defaults on its own, so override only the one you need:
 
 ```rust
 commands.spawn((
     MarkdownSource::from(doc),
+    TextFont { font: assets.load("fonts/Inter.ttf").into(), font_size: FontSize::Px(16.0), ..default() },
     MarkdownColors { text: Color::srgb(0.1, 0.1, 0.12), ..default() },
-    MarkdownSpacing { base_font_size: 16.0, ..default() },
 ));
 ```
+
+To restyle one kind of block (code-block padding, heading margins), observe its marker (below) and change its `Node`.
 
 ## Code highlighting
 
@@ -146,7 +151,7 @@ Without `syntect`, code blocks stay plain unless a view has a `MarkdownHighlight
 bevy_markdown = { version = "0.2", default-features = false }
 ```
 
-The crate enables only the Bevy features it uses (`bevy_ui`, `bevy_text`, `bevy_color` and `bevy_asset`): no renderer and no font. To see anything, your app needs Bevy's UI rendering (`bevy_ui_render`, part of the `ui` feature and of the defaults) and a font (Bevy's `default_font` feature, or `MarkdownFonts`).
+The crate enables only the Bevy features it uses (`bevy_ui`, `bevy_text`, `bevy_color` and `bevy_asset`): no renderer and no font. To see anything, your app needs Bevy's UI rendering (`bevy_ui_render`, part of the `ui` feature and of the defaults) and a font (Bevy's `default_font` feature, or set the view's `TextFont` and `MarkdownFonts`).
 
 ## Parsing without rendering
 

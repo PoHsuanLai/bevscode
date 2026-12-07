@@ -72,9 +72,14 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     commands.spawn(Camera2d);
     commands.spawn((
         MarkdownSource::from(SAMPLE),
+        // The body font and size: headings and gaps scale with it.
+        TextFont {
+            font: assets.load("fonts/Inter-Regular.ttf").into(),
+            font_size: FontSize::Px(15.0),
+            ..default()
+        },
         MarkdownFonts {
-            body: assets.load("fonts/Inter-Regular.ttf"),
-            mono: assets.load("fonts/FiraMono-Regular.ttf"),
+            mono: assets.load("fonts/FiraMono-Regular.ttf").into(),
             bold: Some(assets.load("fonts/Inter-Bold.ttf")),
             italic: Some(assets.load("fonts/Inter-Italic.ttf")),
             bold_italic: Some(assets.load("fonts/Inter-BoldItalic.ttf")),

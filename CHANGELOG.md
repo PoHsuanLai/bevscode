@@ -926,6 +926,20 @@ the way span decorations are.
   swaps in an `ImageNode` from an `On<Add<ImageBlock>>` observer. An image
   among text is drawn as its alt text.
 
+### Markdown sizes from the view's `TextFont`
+
+- A `Markdown` view takes its body font and size from its own `TextFont`
+  and its line height from its `LineHeight` (both required; 1.4× by
+  default). Headings are `HEADING_SCALES` multiples of that size in the
+  same unit, so a `FontSize::Rem` document follows `RemSize`.
+- Margins and padding are `Val::Em`; every spawned node carries the
+  `TextFont` of its scale, so they resolve against it. Borders and rules
+  stay in pixels.
+- Changing the view's `TextFont` or `LineHeight` rebuilds it.
+- `MarkdownSpacing` and `MarkdownScales` are removed: restyle a kind of
+  block through its marker instead. `MarkdownFonts` loses `body` (now the
+  view's `TextFont::font`), and `mono` is a `FontSource`.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1087,3 +1101,11 @@ the way span decorations are.
   (`ordered` is `start.is_some()`, an item's blocks are `entry.blocks`).
   Matches on `Block` and `Inline` need arms for `Block::Table` and
   `Inline::Image`.
+- `bevy_markdown`: set the body font and size on the view's `TextFont`
+  (`font: handle.into(), font_size: FontSize::Px(14.0)`) instead of
+  `MarkdownFonts::body` and `MarkdownSpacing::base_font_size`, and the line
+  height with `LineHeight`. `MarkdownFonts::mono` takes `handle.into()`.
+  `MarkdownSpacing` and `MarkdownScales` are gone; adjust a block's `Node`
+  from an `On<Add<..>>` observer on its marker (`CodeBlock`, `Heading`, ...).
+  `MarkdownTheme` borrows `text: &TextFont` and `line_height` instead of
+  `spacing` and `scales`.
