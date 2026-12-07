@@ -52,9 +52,14 @@
 //!
 //! - **[`TerminalGridSnapshot`]** — grid dimensions and cursor position.
 //! - **[`TerminalShellInfo`]** — title and CWD from OSC 0/1/2/7.
-//! - **[`TerminalBlockState`]** — semantic command blocks from OSC 133.
+//! - **[`CommandBlocks`]** — semantic command blocks from OSC 133; insert
+//!   it to opt in.
 //! - **[`TerminalScrollFollow`]** — whether the view is pinned to the bottom.
-//! - **[`TerminalColorPalette`]** — the 16 ANSI colors; mutate to retheme.
+//! - **[`TerminalPalette`]** — the 16 ANSI colors; mutate to retheme.
+//!
+//! A view takes keyboard input while it has [`TerminalInput`] (required by
+//! [`TerminalView`]); remove it for a read-only view. [`encode_key`] is the
+//! pure Bevy-key-to-VT-key mapping it uses.
 
 pub mod backend;
 pub mod blocks;
@@ -75,13 +80,14 @@ mod test_support;
 pub mod text;
 pub mod viewport;
 
+pub use crate::input::encode_key;
 pub use crate::messages::*;
 pub use crate::plugin::{TerminalPlugin, TerminalPlugins};
 #[cfg(feature = "pty")]
 pub use crate::session::{TerminalPtyPlugin, TerminalSessionFailed};
 pub use crate::text::{
-    BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette, TerminalConfig,
-    TerminalDefaultBackground, TerminalGridSnapshot, TerminalInputMode, TerminalScreen,
+    BlockStatus, CommandBlocks, TerminalBlock, TerminalConfig, TerminalDefaultBackground,
+    TerminalGridSnapshot, TerminalInput, TerminalInputMode, TerminalPalette, TerminalScreen,
     TerminalScrollFollow, TerminalScrollback, TerminalSession, TerminalShellInfo, TerminalView,
 };
 
@@ -93,8 +99,8 @@ pub mod prelude {
         TerminalSnapshotSet,
     };
     pub use crate::text::{
-        BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette, TerminalConfig,
-        TerminalDefaultBackground, TerminalGridSnapshot, TerminalInputMode, TerminalScreen,
+        BlockStatus, CommandBlocks, TerminalBlock, TerminalConfig, TerminalDefaultBackground,
+        TerminalGridSnapshot, TerminalInput, TerminalInputMode, TerminalPalette, TerminalScreen,
         TerminalScrollFollow, TerminalScrollback, TerminalSession, TerminalShellInfo, TerminalView,
     };
     pub use bevy::text::TextFont;

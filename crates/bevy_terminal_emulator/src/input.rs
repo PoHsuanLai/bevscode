@@ -10,20 +10,20 @@ use bevy::prelude::*;
 
 use crate::backend;
 use crate::messages::{TerminalCopySelection, TerminalKeyInput, TerminalPaste};
-use crate::text::TerminalScreen;
+use crate::text::{TerminalInput, TerminalScreen};
 use bevy_instanced_text::Clipboard;
 
 pub fn on_focused_terminal_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
-    screens: Query<(), With<TerminalScreen>>,
+    screens: Query<Has<TerminalInput>, With<TerminalScreen>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut clipboard: ResMut<Clipboard>,
 ) {
     let entity = trigger.event().focused_entity;
-    if screens.get(entity).is_err() {
+    let Ok(takes_input) = screens.get(entity) else {
         return;
-    }
+    };
     let event = &trigger.event().input;
     if event.state != ButtonState::Pressed {
         return;
@@ -38,8 +38,13 @@ pub fn on_focused_terminal_keyboard(
         || (ctrl && shift && event.key_code == KeyCode::KeyC);
     let paste_combo = (cmd && event.key_code == KeyCode::KeyV)
         || (ctrl && shift && event.key_code == KeyCode::KeyV);
+    // Copying works on a read-only view too (one without `TerminalInput`):
+    // it is what a log or replay view is for.
     if copy_combo {
         commands.trigger(TerminalCopySelection { entity });
+        return;
+    }
+    if !takes_input {
         return;
     }
     if paste_combo {
@@ -61,9 +66,8 @@ pub fn on_focused_terminal_keyboard(
         return;
     }
 
-    let Some((wezterm_key, mods)) =
-        bevy_to_wezterm(&event.key_code, &event.logical_key, ctrl, alt, shift)
-    else {
+    let mods = modifiers(ctrl, alt, shift);
+    let Some(wezterm_key) = encode_key(event.key_code, &event.logical_key) else {
         return;
     };
 
@@ -74,16 +78,7 @@ pub fn on_focused_terminal_keyboard(
     });
 }
 
-fn bevy_to_wezterm(
-    code: &KeyCode,
-    logical: &Key,
-    ctrl: bool,
-    alt: bool,
-    shift: bool,
-) -> Option<(backend::KeyCode, backend::KeyModifiers)> {
-    use backend::KeyCode as W;
-    use KeyCode as K;
-
+fn modifiers(ctrl: bool, alt: bool, shift: bool) -> backend::KeyModifiers {
     let mut mods = backend::KeyModifiers::NONE;
     if shift {
         mods |= backend::KeyModifiers::SHIFT;
@@ -94,6 +89,17 @@ fn bevy_to_wezterm(
     if ctrl {
         mods |= backend::KeyModifiers::CTRL;
     }
+    mods
+}
+
+/// The VT key a Bevy key press is, or `None` for keys the terminal doesn't
+/// take. Pure: the bytes come from the screen
+/// ([`TerminalKeyInput`](crate::TerminalKeyInput)), because they depend on
+/// modes only the VT knows (application cursor keys, newline mode,
+/// modifyOtherKeys), which wezterm keeps private.
+pub fn encode_key(code: KeyCode, logical: &Key) -> Option<backend::KeyCode> {
+    use backend::KeyCode as W;
+    use KeyCode as K;
 
     let key = match code {
         K::Enter | K::NumpadEnter => W::Enter,
@@ -131,5 +137,27 @@ fn bevy_to_wezterm(
             W::Char(ch)
         }
     };
-    Some((key, mods))
+    Some(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backend::KeyCode as W;
+
+    #[test]
+    fn named_keys_and_characters_encode() {
+        assert_eq!(encode_key(KeyCode::Enter, &Key::Enter), Some(W::Enter));
+        assert_eq!(
+            encode_key(KeyCode::ArrowUp, &Key::ArrowUp),
+            Some(W::UpArrow)
+        );
+        assert_eq!(encode_key(KeyCode::F5, &Key::F5), Some(W::Function(5)));
+        assert_eq!(
+            encode_key(KeyCode::KeyA, &Key::Character("a".into())),
+            Some(W::Char('a'))
+        );
+        assert_eq!(encode_key(KeyCode::Space, &Key::Space), Some(W::Char(' ')));
+        assert_eq!(encode_key(KeyCode::ShiftLeft, &Key::Shift), None);
+    }
 }

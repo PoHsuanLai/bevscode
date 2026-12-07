@@ -68,9 +68,10 @@ insert your own, made with `TerminalScreen::new`.
 |---|---|
 | `TerminalGridSnapshot` | Grid dimensions and cursor position. |
 | `TerminalShellInfo` | Title and CWD from OSC 0/1/2/7. |
-| `TerminalBlockState` | OSC 133 command blocks with exit codes. |
+| `CommandBlocks` | OSC 133 command blocks with exit codes (opt-in: insert it). |
 | `TerminalScrollFollow` | Whether the view is pinned to the bottom. |
-| `TerminalColorPalette` | 16 ANSI colors — mutate to retheme at runtime. |
+| `TerminalPalette` | 16 ANSI colors — mutate to retheme at runtime. |
+| `TerminalInput` | The view takes keyboard input (required; remove for a read-only view). |
 
 ## Events
 

@@ -12,7 +12,7 @@ use crate::backend;
 /// scrolling and selection (design D18). It shows the [`TerminalScreen`] on
 /// its own entity, and carries the screen's mirrored state
 /// ([`TerminalGridSnapshot`], [`TerminalShellInfo`], [`TerminalInputMode`],
-/// [`TerminalBlockState`]). Its pointer is an I-beam
+/// and, opted in, [`CommandBlocks`]). Its pointer is an I-beam
 /// [`EntityCursor`](bevy::picking::cursor::EntityCursor), shown by the
 /// host's `CursorIconPlugin`; Tab order and the accessibility node come from
 /// `SelectableText`. With the `pty` feature a native PTY session opens once
@@ -36,8 +36,8 @@ use crate::backend;
     TerminalGridSnapshot,
     TerminalShellInfo,
     TerminalInputMode,
-    TerminalBlockState,
-    TerminalColorPalette,
+    TerminalPalette,
+    TerminalInput,
     TerminalScrollback,
     TerminalScrollFollow,
     crate::cursor::TerminalCursorCell,
@@ -142,10 +142,14 @@ pub struct TerminalInputMode {
     pub kitty_keyboard: bool,
 }
 
-/// OSC 133 command blocks. Empty without shell integration.
+/// OSC 133 command blocks, on the screen's entity. Opt-in (design D18):
+/// insert it to have the blocks extracted each frame, to get
+/// [`TerminalBlockFinished`](crate::TerminalBlockFinished), and to select a
+/// block by clicking it ([`TerminalBlockSelected`](crate::TerminalBlockSelected)).
+/// Empty without shell integration.
 #[derive(Component, Default, Reflect)]
 #[reflect(Component, Default)]
-pub struct TerminalBlockState {
+pub struct CommandBlocks {
     pub blocks: Vec<TerminalBlock>,
     pub current_block: Option<usize>,
 }
@@ -187,14 +191,24 @@ impl Default for TerminalDefaultBackground {
     }
 }
 
-/// ANSI 16-color palette for terminal rendering.
+/// The view takes keyboard input: typed keys go to the screen, and the
+/// platform copy/paste shortcuts act on it (design D18). Required by
+/// [`TerminalView`], so a terminal is interactive; remove it for a
+/// read-only view (a replay, a log). The `Terminal*` events still act on a
+/// view without it.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug)]
+pub struct TerminalInput;
+
+/// The 16 ANSI colours, xterm's by default; the styled layer sets them from
+/// its theme. Change it to recolour the terminal at run time.
 #[derive(Component, Clone, Debug, Reflect)]
 #[reflect(Component, Default, Debug)]
-pub struct TerminalColorPalette {
+pub struct TerminalPalette {
     pub ansi: [Color; 16],
 }
 
-impl Default for TerminalColorPalette {
+impl Default for TerminalPalette {
     fn default() -> Self {
         let ansi = [
             Color::srgb(0.000, 0.000, 0.000), // 0 black
