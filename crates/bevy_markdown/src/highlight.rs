@@ -3,7 +3,7 @@
 //! A [`CodeHighlighter`] names the tokens of a block (`keyword`, `string`,
 //! `function`, ...); the view's [`CodeColors`] turns names into colours. The
 //! highlighter is per view ([`MarkdownHighlighter`]); with the `syntect`
-//! feature the default is a shared [`SyntectHighlighter`], otherwise blocks
+//! feature the default is a shared `SyntectHighlighter`, otherwise blocks
 //! stay plain until the host plugs one in (a tree-sitter one built from its
 //! editor's grammars, say).
 //!
@@ -11,15 +11,20 @@
 //! is drawn plain, highlighted on the `AsyncComputeTaskPool`, then
 //! recoloured. Results are cached per highlighter, so rebuilding a view (a
 //! theme change, a streamed reply re-inserted every frame) recolours at once.
-//!
-//! [`SyntectHighlighter`]: crate::syntect::SyntectHighlighter
+//! Each highlighter runs one task per distinct block, and at most
+//! [`MAX_IN_FLIGHT`] at a time: a block whose text changes every frame (the
+//! last block of a streamed reply) waits for a free slot instead of queueing
+//! a task per frame, and is highlighted once it settles. Without a task pool
+//! (no `TaskPoolPlugin`), blocks are highlighted on the main thread.
 
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::AsyncComputeTaskPool;
 
 /// One highlighted token of a code block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,16 +54,66 @@ impl CodeHighlighter for NoHighlight {
     }
 }
 
-type CacheKey = (Option<String>, String);
+/// Cached results per generation; see [`ResultCache`].
+const CACHE_GENERATION: usize = 256;
 
-/// Cached results above this many blocks are dropped and found again.
-const CACHE_LIMIT: usize = 512;
+/// Highlight tasks one highlighter runs at once.
+pub const MAX_IN_FLIGHT: usize = 4;
+
+/// A block's identity: a hash of its language and text.
+fn block_key(lang: Option<&str>, code: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (lang, code).hash(&mut hasher);
+    hasher.finish()
+}
+
+struct CachedBlock {
+    lang: Option<Box<str>>,
+    code: Box<str>,
+    spans: Arc<[CodeSpan]>,
+}
+
+impl CachedBlock {
+    fn is(&self, lang: Option<&str>, code: &str) -> bool {
+        self.lang.as_deref() == lang && &*self.code == code
+    }
+}
+
+/// Results by block, in two generations: when the current one fills it
+/// becomes the previous one, and a hit there moves back. Blocks in use
+/// stay; ones not seen for a generation are dropped.
+#[derive(Default)]
+struct ResultCache {
+    current: HashMap<u64, CachedBlock>,
+    previous: HashMap<u64, CachedBlock>,
+    /// Blocks whose task is running.
+    in_flight: HashSet<u64>,
+}
+
+impl ResultCache {
+    fn get(&mut self, key: u64, lang: Option<&str>, code: &str) -> Option<Arc<[CodeSpan]>> {
+        if let Some(block) = self.current.get(&key).filter(|b| b.is(lang, code)) {
+            return Some(block.spans.clone());
+        }
+        let block = self.previous.remove(&key).filter(|b| b.is(lang, code))?;
+        let spans = block.spans.clone();
+        self.insert(key, block);
+        Some(spans)
+    }
+
+    fn insert(&mut self, key: u64, block: CachedBlock) {
+        if self.current.len() >= CACHE_GENERATION {
+            self.previous = std::mem::take(&mut self.current);
+        }
+        self.current.insert(key, block);
+    }
+}
 
 /// A view's code highlighter, with its cache of results. Clones share both.
 #[derive(Component, Clone)]
 pub struct MarkdownHighlighter {
     highlighter: Arc<dyn CodeHighlighter>,
-    cache: Arc<Mutex<HashMap<CacheKey, Arc<[CodeSpan]>>>>,
+    cache: Arc<Mutex<ResultCache>>,
 }
 
 impl MarkdownHighlighter {
@@ -75,34 +130,72 @@ impl MarkdownHighlighter {
 
     /// The cached tokens of `code`, if it was highlighted before.
     pub(crate) fn cached(&self, lang: Option<&str>, code: &str) -> Option<Arc<[CodeSpan]>> {
-        let cache = self.cache.lock().ok()?;
-        cache
-            .get(&(lang.map(str::to_owned), code.to_owned()))
-            .cloned()
+        self.cache
+            .lock()
+            .ok()?
+            .get(block_key(lang, code), lang, code)
     }
 
     /// Highlights `code` and caches the result.
     fn highlight(&self, lang: Option<&str>, code: &str) -> Arc<[CodeSpan]> {
         let spans: Arc<[CodeSpan]> = self.highlighter.highlight(lang, code).into();
         if let Ok(mut cache) = self.cache.lock() {
-            if cache.len() >= CACHE_LIMIT {
-                cache.clear();
-            }
-            cache.insert((lang.map(str::to_owned), code.to_owned()), spans.clone());
+            let key = block_key(lang, code);
+            cache.in_flight.remove(&key);
+            cache.insert(
+                key,
+                CachedBlock {
+                    lang: lang.map(Into::into),
+                    code: code.into(),
+                    spans: spans.clone(),
+                },
+            );
         }
         spans
+    }
+
+    /// Makes sure `code` is being highlighted: starts a task unless one is
+    /// running for it or [`MAX_IN_FLIGHT`] are. Without a task pool,
+    /// highlights it now. Returns whether it is under way (or done).
+    fn start(&self, lang: Option<&str>, code: &str) -> bool {
+        let Some(pool) = AsyncComputeTaskPool::try_get() else {
+            self.highlight(lang, code);
+            return true;
+        };
+        let key = block_key(lang, code);
+        {
+            let Ok(mut cache) = self.cache.lock() else {
+                return false;
+            };
+            if cache.in_flight.contains(&key) {
+                return true;
+            }
+            if cache.in_flight.len() >= MAX_IN_FLIGHT {
+                return false;
+            }
+            cache.in_flight.insert(key);
+        }
+        let (this, lang, code) = (self.clone(), lang.map(str::to_owned), code.to_owned());
+        // Detached: it fills the cache, which the block polls, so it still
+        // pays off if the block is rebuilt (or despawned) meanwhile.
+        pool.spawn(async move {
+            this.highlight(lang.as_deref(), &code);
+        })
+        .detach();
+        true
     }
 }
 
 impl Default for MarkdownHighlighter {
-    /// The shared [`SyntectHighlighter`](crate::syntect::SyntectHighlighter)
-    /// with the `syntect` feature, [`NoHighlight`] without.
+    /// The shared `SyntectHighlighter` with the `syntect` feature,
+    /// [`NoHighlight`] without. Its syntaxes load on first use, inside a
+    /// highlight task.
     fn default() -> Self {
         #[cfg(feature = "syntect")]
         {
             use std::sync::OnceLock;
             // One syntax set and one cache for every view that keeps the
-            // default: loading the syntaxes isn't free.
+            // default.
             static SHARED: OnceLock<MarkdownHighlighter> = OnceLock::new();
             SHARED
                 .get_or_init(|| Self::new(crate::syntect::SyntectHighlighter::default()))
@@ -214,55 +307,46 @@ pub(crate) fn code_spans(
         cursor = end;
     }
     push(&code[cursor..], style.text);
+    if out.is_empty() {
+        // An empty block keeps one span, as any other text block does.
+        out.push((
+            TextSpan::default(),
+            style.font.clone(),
+            TextColor(style.text),
+        ));
+    }
     out
 }
 
-/// On a code block's `Text` drawn plain: highlight it off the main thread,
-/// then recolour.
+/// On a code block's `Text` drawn plain: highlight it, then recolour.
 #[derive(Component)]
 pub(crate) struct PendingHighlight {
     pub lang: Option<String>,
     pub code: String,
     pub highlighter: MarkdownHighlighter,
     pub style: CodeStyle,
-    pub task: Option<Task<Arc<[CodeSpan]>>>,
 }
 
-impl Drop for PendingHighlight {
-    /// A block despawned mid-highlight (its view rebuilt) lets its task
-    /// finish: the result lands in the cache, so the rebuilt block, or the
-    /// next one, is coloured at once.
-    fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.detach();
-        }
-    }
-}
-
-/// Starts each pending block's highlight task.
-pub(crate) fn start_highlights(mut pending: Query<&mut PendingHighlight, Added<PendingHighlight>>) {
-    let pool = AsyncComputeTaskPool::get();
-    for mut block in &mut pending {
-        let (lang, code, highlighter) = (
-            block.lang.clone(),
-            block.code.clone(),
-            block.highlighter.clone(),
-        );
-        block.task = Some(pool.spawn(async move { highlighter.highlight(lang.as_deref(), &code) }));
-    }
-}
-
-/// Recolours each block whose highlight finished.
-pub(crate) fn finish_highlights(
-    mut pending: Query<(Entity, &mut PendingHighlight)>,
+/// Starts (or waits for) each pending block's highlight, and recolours the
+/// blocks whose result is in.
+pub(crate) fn highlight_pending(
+    pending: Query<(Entity, &PendingHighlight)>,
     mut commands: Commands,
 ) {
-    for (entity, mut block) in &mut pending {
-        let Some(task) = block.task.as_mut() else {
-            continue;
-        };
-        let Some(spans) = block_on(future::poll_once(task)) else {
-            continue;
+    for (entity, block) in &pending {
+        let lang = block.lang.as_deref();
+        let spans = match block.highlighter.cached(lang, &block.code) {
+            Some(spans) => spans,
+            None => {
+                if !block.highlighter.start(lang, &block.code) {
+                    continue;
+                }
+                // Done already when there is no task pool.
+                let Some(spans) = block.highlighter.cached(lang, &block.code) else {
+                    continue;
+                };
+                spans
+            }
         };
         let bundles = code_spans(&block.code, &spans, &block.style);
         // Skipped if the block was despawned (its view rebuilt) meanwhile.
@@ -277,5 +361,79 @@ pub(crate) fn finish_highlights(
                     });
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fn;
+
+    impl CodeHighlighter for Fn {
+        fn highlight(&self, _lang: Option<&str>, code: &str) -> Vec<CodeSpan> {
+            code.find("fn")
+                .map(|i| CodeSpan {
+                    range: i..i + 2,
+                    token: "keyword".into(),
+                })
+                .into_iter()
+                .collect()
+        }
+    }
+
+    // A unit test, not in the harness: this binary never sets up the task
+    // pools (they are process globals), so the fallback is what runs.
+    #[test]
+    fn without_a_task_pool_blocks_are_highlighted_on_the_main_thread() {
+        assert!(AsyncComputeTaskPool::try_get().is_none());
+        let mut app = App::new();
+        app.add_plugins(crate::BevyMarkdownPlugin);
+        let view = app
+            .world_mut()
+            .spawn((
+                crate::MarkdownSource::from("```rs\nfn f() {}\n```\n\nNo code."),
+                MarkdownHighlighter::new(Fn),
+            ))
+            .id();
+        app.update();
+        app.update();
+        let keyword = CodeColors::default().keyword;
+        let world = app.world_mut();
+        let mut found = false;
+        let mut stack = vec![view];
+        while let Some(e) = stack.pop() {
+            let e = world.entity(e);
+            if let (Some(span), Some(color)) = (e.get::<TextSpan>(), e.get::<TextColor>()) {
+                found |= span.0 == "fn" && color.0 == keyword;
+            }
+            stack.extend(e.get::<Children>().into_iter().flatten());
+        }
+        assert!(found);
+    }
+
+    #[test]
+    fn the_cache_keeps_blocks_in_use_across_generations() {
+        let hl = MarkdownHighlighter::new(Fn);
+        hl.highlight(Some("rs"), "fn kept() {}");
+        for i in 0..CACHE_GENERATION * 3 {
+            hl.highlight(None, &format!("block {i}"));
+            assert!(
+                hl.cached(Some("rs"), "fn kept() {}").is_some(),
+                "lost at {i}"
+            );
+        }
+        assert!(hl.cached(None, "block 0").is_none());
+        assert!(hl.cached(Some("py"), "fn kept() {}").is_none());
+    }
+
+    #[test]
+    fn an_empty_block_keeps_one_span() {
+        let style = CodeStyle {
+            font: TextFont::default(),
+            text: Color::WHITE,
+            colors: CodeColors::default(),
+        };
+        assert_eq!(code_spans("", &[], &style).len(), 1);
     }
 }

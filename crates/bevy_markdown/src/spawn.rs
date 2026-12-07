@@ -172,7 +172,6 @@ fn spawn_code_block(
                     code: text.to_owned(),
                     highlighter: highlighter.clone(),
                     style,
-                    task: None,
                 });
             }
         });

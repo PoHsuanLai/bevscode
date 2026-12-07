@@ -7,7 +7,7 @@
 //! capture-style names [`CodeColors`](crate::CodeColors) understands
 //! (`keyword`, `function`, ...), so one colour map serves every highlighter.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use syntect::easy::ScopeRangeIterator;
 use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
@@ -18,19 +18,28 @@ use crate::highlight::{CodeHighlighter, CodeSpan};
 /// Highlights with a syntect [`SyntaxSet`]: syntect's bundled syntaxes by
 /// default, or your own (`SyntaxSet` can load `.sublime-syntax` files).
 pub struct SyntectHighlighter {
-    syntaxes: SyntaxSet,
+    syntaxes: OnceLock<SyntaxSet>,
 }
 
 impl SyntectHighlighter {
     pub fn new(syntaxes: SyntaxSet) -> Self {
-        Self { syntaxes }
+        Self {
+            syntaxes: OnceLock::from(syntaxes),
+        }
+    }
+
+    fn syntaxes(&self) -> &SyntaxSet {
+        self.syntaxes.get_or_init(SyntaxSet::load_defaults_newlines)
     }
 }
 
 impl Default for SyntectHighlighter {
-    /// syntect's bundled syntaxes.
+    /// syntect's bundled syntaxes, loaded on the first highlight (inside a
+    /// highlight task, so off the main thread).
     fn default() -> Self {
-        Self::new(SyntaxSet::load_defaults_newlines())
+        Self {
+            syntaxes: OnceLock::new(),
+        }
     }
 }
 
@@ -43,7 +52,8 @@ impl CodeHighlighter for SyntectHighlighter {
         else {
             return Vec::new();
         };
-        let Some(syntax) = self.syntaxes.find_syntax_by_token(token) else {
+        let syntaxes = self.syntaxes();
+        let Some(syntax) = syntaxes.find_syntax_by_token(token) else {
             return Vec::new();
         };
 
@@ -52,7 +62,7 @@ impl CodeHighlighter for SyntectHighlighter {
         let mut spans: Vec<CodeSpan> = Vec::new();
         let mut line_start = 0;
         for line in LinesWithEndings::from(code) {
-            let Ok(ops) = state.parse_line(line, &self.syntaxes) else {
+            let Ok(ops) = state.parse_line(line, syntaxes) else {
                 break;
             };
             for (range, op) in ScopeRangeIterator::new(&ops, line) {
@@ -115,16 +125,25 @@ const SCOPE_NAMES: &[(&str, &str)] = &[
     ("punctuation", "punctuation"),
 ];
 
-/// The name of the innermost scope on `stack` that maps to one.
+/// The name of the innermost scope on `stack` that maps to one, except
+/// that delimiters (`punctuation.definition.comment`, a string's quotes)
+/// take the comment or string they open or close.
 fn token_name(stack: &ScopeStack) -> Option<&'static str> {
-    stack.as_slice().iter().rev().find_map(|scope| {
+    let mut names = stack.as_slice().iter().rev().filter_map(|scope| {
         let scope = scope.build_string();
         SCOPE_NAMES.iter().find_map(|(prefix, name)| {
             let matches = scope == *prefix
                 || (scope.starts_with(prefix) && scope.as_bytes().get(prefix.len()) == Some(&b'.'));
             matches.then_some(*name)
         })
-    })
+    });
+    let innermost = names.next()?;
+    if innermost == "punctuation" {
+        if let Some(outer) = names.find(|n| matches!(*n, "comment" | "string")) {
+            return Some(outer);
+        }
+    }
+    Some(innermost)
 }
 
 #[cfg(test)]
@@ -149,6 +168,15 @@ mod tests {
         assert!(has("hi", "string"), "{found:?}");
         assert!(has("done", "comment"), "{found:?}");
         assert!(has("main", "function"), "{found:?}");
+        // Delimiters take their comment's or string's colour.
+        assert!(has("//", "comment"), "{found:?}");
+        assert!(has("\"", "string"), "{found:?}");
+        assert!(
+            !found
+                .iter()
+                .any(|(t, n)| (t.contains("//") || t.contains('"')) && n == "punctuation"),
+            "{found:?}"
+        );
     }
 
     #[test]

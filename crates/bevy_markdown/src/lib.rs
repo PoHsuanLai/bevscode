@@ -37,7 +37,7 @@
 //! # Features
 //!
 //! - `syntect` (default): highlights fenced code blocks with
-//!   [`syntect::SyntectHighlighter`], pure Rust. Without it, blocks stay
+//!   `syntect::SyntectHighlighter`, pure Rust. Without it, blocks stay
 //!   plain unless a view's [`MarkdownHighlighter`] wraps your own
 //!   [`CodeHighlighter`].
 //!
@@ -124,8 +124,8 @@ pub struct MarkdownStale;
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MarkdownSystems {
     Rebuild,
-    /// Starts code-block highlight tasks and recolours the blocks whose
-    /// task finished, after [`MarkdownSystems::Rebuild`].
+    /// Starts code-block highlights and recolours the blocks whose result
+    /// is in, after [`MarkdownSystems::Rebuild`].
     Highlight,
 }
 
@@ -155,9 +155,7 @@ impl Plugin for BevyMarkdownPlugin {
                 PostUpdate,
                 (
                     rebuild_views.in_set(MarkdownSystems::Rebuild),
-                    (highlight::finish_highlights, highlight::start_highlights)
-                        .chain()
-                        .in_set(MarkdownSystems::Highlight),
+                    highlight::highlight_pending.in_set(MarkdownSystems::Highlight),
                 ),
             );
     }

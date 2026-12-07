@@ -897,7 +897,11 @@ the way span decorations are.
 - Highlighting runs on the `AsyncComputeTaskPool`. A block not yet in the
   cache is drawn plain and recoloured when its task finishes, in the new
   `MarkdownSystems::Highlight` set. A rebuilt view (a theme change, a
-  re-inserted document) is coloured at once from the cache.
+  re-inserted document) is coloured at once from the cache. Each highlighter
+  runs one task per distinct block and at most `MAX_IN_FLIGHT` at once, so
+  a block that changes every frame waits instead of queueing a task per
+  frame. Without `TaskPoolPlugin`, blocks are highlighted on the main
+  thread.
 - `spawn_markdown(parent, blocks, &MarkdownTheme, &MarkdownHighlighter)`:
   `MarkdownTheme` borrows the five theme components together.
 
