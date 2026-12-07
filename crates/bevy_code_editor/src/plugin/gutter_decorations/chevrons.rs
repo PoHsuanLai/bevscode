@@ -6,26 +6,21 @@
 //! (the editor takes it back) and stop the presses they get from reaching
 //! the fold gutter.
 //!
-//! A single `chevron-down` handle is used for every chevron; folded
-//! chevrons rotate −90° around the icon centre over [`CHEVRON_ANIM_SECS`]
-//! using a cubic-out easing curve. The set of visible chevrons depends
-//! on `Folding::show_controls`:
-//! - `Always`: one chevron per foldable region.
+//! A toggle has no visuals (design D21): it is a sized, placed node with
+//! the colour a view should draw it in. bevscode's styled layer draws a
+//! chevron that turns with `Checked`; a host can draw its own. The set of
+//! visible toggles depends on `Folding::show_controls`:
+//! - `Always`: one per foldable region.
 //! - `Mouseover`: only the hovered foldable line.
-//! - `Never`: nothing rendered (width is 0).
+//! - `Never`: none (width is 0).
 
-use std::f32::consts::FRAC_PI_2;
-
-use bevy::curve::{Curve, EaseFunction, EasingCurve};
 use bevy::prelude::*;
-use bevy::ui::UiTransform;
 
 use super::common::GutterTokens;
 use crate::gutter::{EditorPartOf, FoldGutter};
 use crate::types::{CodeEditor, FoldState, HoveredGutterLine};
 
 use super::common::{diff_place, RowGeometry};
-use super::icons::IconAtlas;
 
 type ChevronEditorsQuery<'w, 's> = Query<
     'w,
@@ -49,38 +44,21 @@ type ChevronNodes<'w, 's> = Query<
     (
         &'static mut GutterFoldChevron,
         &'static mut Node,
-        &'static mut ImageNode,
-        &'static mut ChevronRotation,
         &'static mut Visibility,
         Has<bevy::ui::Checked>,
     ),
 >;
 
 /// A fold toggle: a `Checkbox` child of a [`FoldGutter`] for the fold
-/// starting on `line`, `Checked` while it is expanded.
-#[derive(Component, Reflect, Clone, Copy)]
-#[reflect(Component)]
+/// starting on `line`, `Checked` while it is expanded. `color` is the
+/// editor's line-number colour, for whatever draws the toggle.
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(Component, Debug, PartialEq)]
 #[require(bevy::ui_widgets::Checkbox)]
 pub struct GutterFoldChevron {
     pub line: usize,
+    pub color: Color,
 }
-
-/// Per-chevron rotation state. `target` flips between 0 (expanded,
-/// pointing down) and −π/2 (folded, pointing right). The animator
-/// eases from `start` to `target` over [`CHEVRON_ANIM_SECS`].
-#[derive(Component, Default)]
-pub(crate) struct ChevronRotation {
-    /// Angle the current ease started at (captures mid-flight handoff).
-    start: f32,
-    /// Latest sampled angle — written every frame by the animator.
-    current: f32,
-    /// Goal angle. Setting this resets `elapsed` and re-anchors `start`.
-    target: f32,
-    elapsed: f32,
-}
-
-/// Animation length for the chevron fold toggle, in seconds.
-const CHEVRON_ANIM_SECS: f32 = 0.12;
 
 /// Resolve the per-frame list of `(buffer_line, is_folded)` chevrons
 /// to render for an editor, given the user's `show_controls` choice
@@ -107,15 +85,11 @@ fn desired_chevrons(
 
 pub(crate) fn sync_fold_chevron_icons(
     mut commands: Commands,
-    atlas: Option<Res<IconAtlas>>,
     tokens: Option<Res<GutterTokens>>,
     parts: Query<(Entity, &EditorPartOf, Option<&Children>), With<FoldGutter>>,
     editors: ChevronEditorsQuery,
     mut existing: ChevronNodes,
 ) {
-    let Some(atlas) = atlas else {
-        return;
-    };
     let tokens = tokens.map(|t| t.clone()).unwrap_or_default();
 
     for (part, part_of, children) in &parts {
@@ -143,10 +117,9 @@ pub(crate) fn sync_fold_chevron_icons(
 
         for (idx, (line, folded)) in desired.iter().enumerate() {
             let line = *line;
-            let target_angle = if *folded { -FRAC_PI_2 } else { 0.0 };
             let Some(geom) = RowGeometry::compute(line, visible, scroll.y) else {
                 if let Some(&entity) = pool.get(idx) {
-                    if let Ok((_, _, _, _, mut vis, _)) = existing.get_mut(entity) {
+                    if let Ok((_, _, mut vis, _)) = existing.get_mut(entity) {
                         if *vis != Visibility::Hidden {
                             *vis = Visibility::Hidden;
                         }
@@ -167,9 +140,7 @@ pub(crate) fn sync_fold_chevron_icons(
                 (geom.top_px + (geom.line_height_px - icon_size) * 0.5 - optical_lift).round();
 
             if let Some(&entity) = pool.get(idx) {
-                if let Ok((mut chevron, mut node, mut image, mut rot, mut vis, checked)) =
-                    existing.get_mut(entity)
-                {
+                if let Ok((mut chevron, mut node, mut vis, checked)) = existing.get_mut(entity) {
                     if checked == *folded {
                         if *folded {
                             commands.entity(entity).remove::<bevy::ui::Checked>();
@@ -178,26 +149,15 @@ pub(crate) fn sync_fold_chevron_icons(
                         }
                     }
                     diff_place(&mut node, icon_left, icon_top, icon_size, icon_size);
-                    if image.color != color {
-                        image.color = color;
-                    }
-                    if (rot.target - target_angle).abs() > f32::EPSILON {
-                        rot.start = rot.current;
-                        rot.target = target_angle;
-                        rot.elapsed = 0.0;
-                    }
                     if *vis != Visibility::Inherited {
                         *vis = Visibility::Inherited;
                     }
-                    if chevron.line != line {
-                        chevron.line = line;
-                    }
+                    chevron.set_if_neq(GutterFoldChevron { line, color });
                 }
             } else {
                 let id = commands
                     .spawn((
-                        GutterFoldChevron { line },
-                        ImageNode::new(atlas.chevron_down.clone()).with_color(color),
+                        GutterFoldChevron { line, color },
                         Node {
                             position_type: PositionType::Absolute,
                             left: Val::Px(icon_left),
@@ -207,13 +167,6 @@ pub(crate) fn sync_fold_chevron_icons(
                             overflow: Overflow::clip(),
                             ..default()
                         },
-                        ChevronRotation {
-                            start: target_angle,
-                            current: target_angle,
-                            target: target_angle,
-                            elapsed: CHEVRON_ANIM_SECS,
-                        },
-                        UiTransform::from_rotation(Rot2::radians(target_angle)),
                         (Name::new("GutterFoldChevron"), ChildOf(part)),
                     ))
                     .id();
@@ -227,35 +180,12 @@ pub(crate) fn sync_fold_chevron_icons(
         // Pool entries past `desired.len()` came from a frame with more
         // chevrons (e.g. a region just collapsed); hide them.
         for &entity in pool.iter().skip(desired.len()) {
-            if let Ok((_, _, _, _, mut vis, _)) = existing.get_mut(entity) {
+            if let Ok((_, _, mut vis, _)) = existing.get_mut(entity) {
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }
             }
         }
-    }
-}
-
-/// Per-frame: advance each chevron's `current` toward `target` along a
-/// cubic-out curve over [`CHEVRON_ANIM_SECS`], writing the result as a
-/// [`UiTransform`] rotation. Rotation pivots around the node centre
-/// because the UI layout pass applies the affine before the
-/// node-centre offset.
-pub(crate) fn drive_chevron_rotation(
-    time: Res<Time>,
-    mut q: Query<(&mut ChevronRotation, &mut UiTransform)>,
-) {
-    let dt = time.delta_secs();
-    for (mut rot, mut transform) in q.iter_mut() {
-        if rot.elapsed >= CHEVRON_ANIM_SECS {
-            continue;
-        }
-        rot.elapsed = (rot.elapsed + dt).min(CHEVRON_ANIM_SECS);
-        let t = (rot.elapsed / CHEVRON_ANIM_SECS).clamp(0.0, 1.0);
-        let eased =
-            EasingCurve::new(rot.start, rot.target, EaseFunction::CubicOut).sample_clamped(t);
-        rot.current = eased;
-        transform.rotation = Rot2::radians(eased);
     }
 }
 

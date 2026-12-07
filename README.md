@@ -42,6 +42,8 @@ fn main() {
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
         // With the `lsp` feature, also `bevy_lsp::LspPlugin`.
         .add_plugins(CodeEditorPlugins)
+        // The styled layer: draws the gutter's icons and fold chevrons.
+        .add_plugins(bevscode::BevscodePlugin)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);
             // A row of gutter parts and the editor; size the row like any

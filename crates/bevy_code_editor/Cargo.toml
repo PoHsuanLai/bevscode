@@ -30,7 +30,6 @@ bevy = { workspace = true, features = [
     "bevy_picking",
     "bevy_ui",
     "bevy_ui_widgets",
-    "png",
     "bevy_curve",
 ] }
 

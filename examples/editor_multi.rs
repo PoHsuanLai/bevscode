@@ -56,6 +56,8 @@ fn main() {
         .add_observer(editor_keymap::editor_keymap)
         .add_observer(open_link::open_link)
         .add_plugins(CodeEditorPlugins)
+        // Draws the gutter's icons and fold chevrons.
+        .add_plugins(bevscode::BevscodePlugin)
         .add_systems(Startup, spawn_two_editors)
         .run();
 }

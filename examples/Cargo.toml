@@ -22,6 +22,9 @@ bevy = { workspace = true, features = [
     "bevy_ui",
     "bevy_window",
     "bevy_winit",
+    # Feathers (through bevscode) turns on custom cursors in bevy_window;
+    # bevy_winit needs the matching feature.
+    "custom_cursor",
     "x11",
     "bevy_log",
     "multi_threaded",
@@ -29,6 +32,7 @@ bevy = { workspace = true, features = [
 bevy_camera = { workspace = true }
 
 bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
+bevscode = { path = "../crates/bevscode" }
 bevy_code_editor = { path = "../crates/bevy_code_editor" }
 bevy_instanced_text_editor = { path = "../crates/bevy_instanced_text_editor" }
 bevsterm = { path = "../crates/bevsterm" }

@@ -761,7 +761,6 @@ fn a_part_whose_editor_despawns_is_emptied() {
 /// laid out (the toggle entity is returned).
 fn editor_with_fold_toggle(app: &mut App) -> (Entity, Entity, Entity) {
     use crate::plugin::gutter_decorations::chevrons::sync_fold_chevron_icons;
-    app.insert_resource(crate::plugin::gutter_decorations::icons::IconAtlas::default());
     let entity = spawn_wrapped_editor(app, WRAPPED_THEN_INDENTED);
     app.world_mut()
         .get_mut::<crate::settings::Folding>(entity)
@@ -803,6 +802,8 @@ fn a_fold_toggle_is_checked_while_its_region_is_expanded() {
         1
     );
     assert!(toggle_ref.contains::<bevy::ui::Checked>());
+    // No visuals here (D21): bevscode draws the chevron.
+    assert!(!toggle_ref.contains::<ImageNode>());
 
     app.world_mut()
         .get_mut::<FoldState>(entity)

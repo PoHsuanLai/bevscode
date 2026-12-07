@@ -1,6 +1,8 @@
-//! Glyph-margin SVG icons. Host-facing surface is [`GlyphMarkers`];
-//! `sync_gutter_icons` mirrors that Vec into a pool of child `ImageNode`
-//! Nodes anchored in the glyph-margin column.
+//! Glyph-margin icons. Host-facing surface is [`GlyphMarkers`];
+//! `sync_gutter_icons` mirrors that Vec into a pool of [`GutterIcon`]
+//! nodes placed in the glyph-margin column. The nodes have no visuals
+//! (design D21): bevscode's styled layer gives each its icon image, and a
+//! host can draw its own from the icon's kind and colour.
 //!
 //! Deleted-line indicators come in via `GutterDecorations` instead
 //! (matching Monaco — a deleted row has no buffer line of its own
@@ -14,7 +16,6 @@ use crate::types::CodeEditor;
 
 use super::bars::{DecorationKind, GutterDecorations};
 use super::common::{diff_place, RowGeometry};
-use super::icons::IconAtlas;
 
 /// One marker in the glyph-margin column.
 #[derive(Clone, Debug, PartialEq, Reflect)]
@@ -28,11 +29,10 @@ pub struct GlyphMarker {
     pub color: Color,
 }
 
-/// Visual kind for a [`GlyphMarker`]. Each variant maps to a specific
-/// Iconoir SVG: `Breakpoint` → filled circle, `DebugCurrent` →
-/// solid play triangle, severities → `xmark-circle` / `warning-triangle`
-/// / `info-circle` / `light-bulb`. `Custom` falls back to the
-/// breakpoint circle.
+/// What a [`GlyphMarker`] marks. bevscode draws `Breakpoint` as a filled
+/// circle, `DebugCurrent` as a play triangle, the severities as an x in a
+/// circle, a warning triangle, an info circle and a light bulb, and
+/// `Custom` as the breakpoint circle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
 #[reflect(Debug, PartialEq, Hash)]
 pub enum GlyphKind {
@@ -52,11 +52,24 @@ pub enum GlyphKind {
 #[reflect(Component, Default)]
 pub struct GlyphMarkers(pub Vec<GlyphMarker>);
 
-/// Marker for a glyph-margin icon child node.
-#[derive(Component, Reflect, Clone, Copy)]
-#[reflect(Component)]
+/// What a [`GutterIcon`] shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
+#[reflect(Debug, PartialEq, Hash)]
+pub enum GutterIconKind {
+    /// A [`GlyphMarker`].
+    Glyph(GlyphKind),
+    /// Lines deleted here (a `DecorationKind::Deleted` decoration).
+    Deleted,
+}
+
+/// A glyph-margin icon node, square, placed on its line's row: what it
+/// shows and the colour to tint it.
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(Component, Debug, PartialEq)]
 pub struct GutterIcon {
     pub line: usize,
+    pub kind: GutterIconKind,
+    pub color: Color,
 }
 
 type IconEditors<'w, 's> = Query<
@@ -75,15 +88,11 @@ type IconEditors<'w, 's> = Query<
 
 pub(crate) fn sync_gutter_icons(
     mut commands: Commands,
-    atlas: Option<Res<IconAtlas>>,
     tokens: Option<Res<GutterTokens>>,
     parts: Query<(Entity, &GlyphMargin, &EditorPartOf, Option<&Children>)>,
     editors: IconEditors,
-    mut existing: Query<(&mut GutterIcon, &mut Node, &mut ImageNode, &mut Visibility)>,
+    mut existing: Query<(&mut GutterIcon, &mut Node, &mut Visibility)>,
 ) {
-    let Some(atlas) = atlas else {
-        return;
-    };
     let tokens = tokens.map(|t| t.clone()).unwrap_or_default();
 
     for (part, margin, part_of, children) in &parts {
@@ -96,13 +105,13 @@ pub(crate) fn sync_gutter_icons(
             crate::gutter::editor_line_height(font, line_height),
         );
 
-        let mut desired: Vec<(usize, Handle<Image>, Color)> = Vec::new();
+        let mut desired: Vec<(usize, GutterIconKind, Color)> = Vec::new();
         for m in &markers.0 {
-            desired.push((m.line, atlas.handle_for(m.kind), m.color));
+            desired.push((m.line, GutterIconKind::Glyph(m.kind), m.color));
         }
         for d in &decorations.0 {
             if matches!(d.kind, DecorationKind::Deleted) {
-                desired.push((d.line, atlas.diff_removed.clone(), d.color));
+                desired.push((d.line, GutterIconKind::Deleted, d.color));
             }
         }
 
@@ -116,12 +125,10 @@ pub(crate) fn sync_gutter_icons(
         // Pool slot N corresponds to `desired[N]` across frames. Hidden
         // lines (inside a fold) get their slot hidden in place rather than
         // skipped, so the other slots keep their `(line, kind)`.
-        for (idx, (line, handle, color)) in desired.iter().enumerate() {
-            let line = *line;
-            let color = *color;
+        for (idx, &(line, kind, color)) in desired.iter().enumerate() {
             let Some(geom) = RowGeometry::compute(line, visible, scroll.y) else {
                 if let Some(&entity) = pool.get(idx) {
-                    if let Ok((_, _, _, mut vis)) = existing.get_mut(entity) {
+                    if let Ok((_, _, mut vis)) = existing.get_mut(entity) {
                         if *vis != Visibility::Hidden {
                             *vis = Visibility::Hidden;
                         }
@@ -140,26 +147,17 @@ pub(crate) fn sync_gutter_icons(
                 (geom.top_px + (geom.line_height_px - icon_size) * 0.5 - optical_lift).round();
 
             if let Some(&entity) = pool.get(idx) {
-                if let Ok((mut icon, mut node, mut image, mut vis)) = existing.get_mut(entity) {
+                if let Ok((mut icon, mut node, mut vis)) = existing.get_mut(entity) {
                     diff_place(&mut node, icon_left, icon_top, icon_size, icon_size);
-                    if image.image != *handle {
-                        image.image = handle.clone();
-                    }
-                    if image.color != color {
-                        image.color = color;
-                    }
                     if *vis != Visibility::Inherited {
                         *vis = Visibility::Inherited;
                     }
-                    if icon.line != line {
-                        icon.line = line;
-                    }
+                    icon.set_if_neq(GutterIcon { line, kind, color });
                 }
             } else {
                 let id = commands
                     .spawn((
-                        GutterIcon { line },
-                        ImageNode::new(handle.clone()).with_color(color),
+                        GutterIcon { line, kind, color },
                         Node {
                             position_type: PositionType::Absolute,
                             left: Val::Px(icon_left),
@@ -181,7 +179,7 @@ pub(crate) fn sync_gutter_icons(
         // Pool entries past `desired.len()` came from a frame with more
         // markers; hide them.
         for &entity in pool.iter().skip(desired.len()) {
-            if let Ok((_, _, _, mut vis)) = existing.get_mut(entity) {
+            if let Ok((_, _, mut vis)) = existing.get_mut(entity) {
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }

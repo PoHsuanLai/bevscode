@@ -423,3 +423,186 @@ fn only_bevscode_depends_on_feathers() {
         );
     }
 }
+
+/// An app with image assets, so the gutter icons load, and a fixed frame
+/// time for the chevron's turn.
+fn app_with_images() -> App {
+    let mut app = app(bevscode::dark_theme());
+    app.init_asset::<Image>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(40),
+        ));
+    app
+}
+
+#[test]
+fn a_gutter_icon_gets_its_image_and_tint() {
+    use bevy_code_editor::plugin::{GlyphKind, GutterIcon, GutterIconKind};
+    let mut app = app_with_images();
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    let icon = app
+        .world_mut()
+        .spawn(GutterIcon {
+            line: 3,
+            kind: GutterIconKind::Glyph(GlyphKind::DiagnosticError),
+            color: red,
+        })
+        .id();
+    app.update();
+    let atlas = app
+        .world()
+        .resource::<bevscode::gutter::IconAtlas>()
+        .clone();
+    let image = app.world().get::<ImageNode>(icon).unwrap();
+    assert_eq!(image.image, atlas.diag_error);
+    assert_eq!(image.color, red);
+
+    app.world_mut().get_mut::<GutterIcon>(icon).unwrap().kind = GutterIconKind::Deleted;
+    app.update();
+    assert_eq!(
+        app.world().get::<ImageNode>(icon).unwrap().image,
+        atlas.diff_removed
+    );
+}
+
+/// A fold toggle's chevron starts turned to its state and turns over a
+/// few frames when the toggle's `Checked` goes.
+#[test]
+fn a_fold_chevron_turns_with_its_toggle() {
+    use bevscode::gutter::ChevronTurn;
+    use bevy::ui::{Checked, UiTransform};
+    use bevy_code_editor::plugin::GutterFoldChevron;
+    let mut app = app_with_images();
+    let toggle = app
+        .world_mut()
+        .spawn((
+            GutterFoldChevron {
+                line: 1,
+                color: Color::WHITE,
+            },
+            Checked,
+        ))
+        .id();
+    app.update();
+    let atlas = app
+        .world()
+        .resource::<bevscode::gutter::IconAtlas>()
+        .clone();
+    assert_eq!(
+        app.world().get::<ImageNode>(toggle).unwrap().image,
+        atlas.chevron_down
+    );
+    assert_eq!(app.world().get::<ChevronTurn>(toggle).unwrap().angle(), 0.0);
+
+    app.world_mut().entity_mut(toggle).remove::<Checked>();
+    app.update();
+    let midway = app.world().get::<ChevronTurn>(toggle).unwrap().angle();
+    assert!(
+        midway < 0.0 && midway > -std::f32::consts::FRAC_PI_2,
+        "{midway}"
+    );
+    for _ in 0..5 {
+        app.update();
+    }
+    let turned = app.world().get::<ChevronTurn>(toggle).unwrap().angle();
+    assert!(
+        (turned + std::f32::consts::FRAC_PI_2).abs() < 1e-4,
+        "{turned}"
+    );
+    assert_eq!(
+        app.world().get::<UiTransform>(toggle).unwrap().rotation,
+        Rot2::radians(turned)
+    );
+}
+
+/// Toggling again mid-turn continues from where the chevron is, and a
+/// toggle reused for another line snaps instead of turning.
+#[test]
+fn a_chevron_retargets_mid_turn_and_snaps_on_a_new_line() {
+    use bevscode::gutter::ChevronTurn;
+    use bevy::ui::{Checked, UiTransform};
+    use bevy_code_editor::plugin::GutterFoldChevron;
+    let mut app = app_with_images();
+    let toggle = app
+        .world_mut()
+        .spawn((
+            GutterFoldChevron {
+                line: 1,
+                color: Color::WHITE,
+            },
+            Checked,
+        ))
+        .id();
+    app.update();
+    app.world_mut().entity_mut(toggle).remove::<Checked>();
+    app.update();
+    let midway = app.world().get::<ChevronTurn>(toggle).unwrap().angle();
+    assert!(midway < 0.0, "{midway}");
+
+    // Back to expanded: the next frame starts from `midway`, not from −π/2.
+    app.world_mut().entity_mut(toggle).insert(Checked);
+    app.update();
+    let back = app.world().get::<ChevronTurn>(toggle).unwrap().angle();
+    assert!(back > midway && back < 0.0, "{midway} → {back}");
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(app.world().get::<ChevronTurn>(toggle).unwrap().angle(), 0.0);
+
+    // Reused for a folded line: drawn folded at once.
+    app.world_mut()
+        .entity_mut(toggle)
+        .remove::<Checked>()
+        .insert(GutterFoldChevron {
+            line: 10,
+            color: Color::WHITE,
+        });
+    app.update();
+    let snapped = app.world().get::<ChevronTurn>(toggle).unwrap().angle();
+    assert_eq!(snapped, -std::f32::consts::FRAC_PI_2);
+    assert_eq!(
+        app.world().get::<UiTransform>(toggle).unwrap().rotation,
+        Rot2::radians(snapped)
+    );
+}
+
+/// A toggle that already has an `ImageNode` still gets a turning chevron.
+#[test]
+fn a_toggle_with_its_own_image_still_turns() {
+    use bevscode::gutter::ChevronTurn;
+    use bevy_code_editor::plugin::GutterFoldChevron;
+    let mut app = app_with_images();
+    let toggle = app
+        .world_mut()
+        .spawn((
+            GutterFoldChevron {
+                line: 1,
+                color: Color::WHITE,
+            },
+            ImageNode::default(),
+        ))
+        .id();
+    app.update();
+    assert!(app.world().get::<ChevronTurn>(toggle).is_some());
+}
+
+/// Image assets added after startup still get the gutter its icons.
+#[test]
+fn icons_load_when_image_assets_arrive_late() {
+    let mut app = app(bevscode::dark_theme());
+    app.update();
+    assert!(!app
+        .world()
+        .contains_resource::<bevscode::gutter::IconAtlas>());
+    app.init_asset::<Image>();
+    app.update();
+    assert!(app
+        .world()
+        .contains_resource::<bevscode::gutter::IconAtlas>());
+}
+
+#[test]
+fn a_default_chevron_turn_is_settled() {
+    let turn = bevscode::gutter::ChevronTurn::default();
+    assert_eq!(turn.angle(), 0.0);
+}

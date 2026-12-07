@@ -30,11 +30,15 @@ bevy = { workspace = true, features = [
     "ui_picking",
     "bevy_window",
     "bevy_winit",
+    # Feathers (through bevscode) turns on custom cursors in bevy_window;
+    # bevy_winit needs the matching feature.
+    "custom_cursor",
     "bevy_log",
     "web",
     "webgl2",
 ] }
 
+bevscode = { path = "../../crates/bevscode" }
 bevy_code_editor = { path = "../../crates/bevy_code_editor", default-features = false, features = [
     "clipboard-wasm",
     "lsp",

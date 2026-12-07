@@ -51,6 +51,8 @@ fn main() {
     app.add_plugins(bevy::picking::cursor::CursorIconPlugin);
     app.add_plugins(bevy_lsp::LspPlugin);
     app.add_plugins(CodeEditorPlugins);
+    // Draws the gutter's icons and fold chevrons.
+    app.add_plugins(bevscode::BevscodePlugin);
     app.add_observer(editor_keymap::editor_keymap)
         .add_observer(open_link::open_link)
         .add_observer(editor_lsp_keymap::editor_lsp_keymap);
