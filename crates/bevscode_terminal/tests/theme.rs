@@ -103,7 +103,9 @@ fn the_scene_is_a_themed_terminal() {
         MinimalPlugins,
         bevy::asset::AssetPlugin::default(),
         bevy::scene::ScenePlugin,
-    ));
+    ))
+    // The scene loads Feathers' Fira Mono.
+    .init_asset::<bevy::text::Font>();
     let config = TerminalConfig {
         shell: Some("sh".into()),
         ..default()
@@ -130,6 +132,13 @@ fn the_scene_is_a_themed_terminal() {
     let node = world.get::<Node>(entity).unwrap();
     assert_eq!(node.height, px(200));
     assert_eq!(node.padding, UiRect::axes(px(12), px(6)));
+    let mono: Handle<bevy::text::Font> = world
+        .resource::<AssetServer>()
+        .load(bevy::feathers::constants::fonts::MONO);
+    assert_eq!(
+        world.get::<TextFont>(entity).unwrap().font,
+        bevy::text::FontSource::Handle(mono)
+    );
 }
 
 /// Review of #73: the plugin in an app with no theme leaves terminals alone

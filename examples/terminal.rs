@@ -15,6 +15,8 @@ fn main() {
         "bevy_terminal_emulator — basic",
         (960, 600),
     ))
+    // Feathers' Fira Mono (`examples_common::fira_mono`).
+    .add_plugins(bevy::feathers::FeathersPlugins)
     // The terminal adds no other crate's plugins: these are what it needs.
     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
     .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<

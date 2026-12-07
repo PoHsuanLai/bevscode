@@ -1584,6 +1584,27 @@ order.
   open over the menu).
 - `bevscode_headless` scripts take `rclick x y`; the tour opens the menu.
 
+### Fonts from Feathers
+
+The repository carried fonts it shouldn't: `examples/assets/fonts` had
+Courier New (not freely redistributable), a "FiraMono-Regular" that was Fira
+Code and a "FiraMono-Medium" that was DejaVu Sans; `bevy_markdown` had Inter
+and the same Fira Code with no licence files; the app embedded its own copy
+of a Fira Mono that Bevy already ships.
+
+- Every font now comes from Bevy's Feathers, which embeds Fira Mono Medium
+  and Fira Sans (regular, bold, italic, bold italic) under
+  `bevy::feathers::constants::fonts`. The bundled font files are gone.
+- bevscode's `code_editor` scene and bevscode_terminal's `terminal` scene
+  set Feathers' Fira Mono (`FeathersPlugins` registers it; `BevscodePlugin`
+  warns at start-up without it). An app patches only the size.
+- The app, the web editor and the examples add `FeathersPlugins`, which
+  brings `CursorIconPlugin`, so they no longer add it themselves.
+  `examples_common::fira_mono` loads Feathers' face, and the markdown
+  viewer uses Fira Sans with Fira Mono for code.
+- Not covered: the Nerd Font icons a shell prompt may use (private-use
+  code points). No font Bevy ships has them; they draw as boxes.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1897,3 +1918,13 @@ order.
   `EditorContextMenuEntries`.
 - The code actions popup's `actions` are in group order
   (`group_code_actions`), not the server's.
+- `bevscode_app::layout::APP_FONT` is gone: use
+  `bevy::feathers::constants::fonts::MONO`, which `FeathersPlugins`
+  registers. `WidgetPlugins`, `bevscode_web::EditorPlugins` and
+  `examples_common::ExamplePlugins` add `FeathersPlugins` (and with it
+  `CursorIconPlugin` and `TabNavigationPlugin`): a host adding any of those
+  itself drops it.
+- An app using bevscode's `code_editor` or `terminal` scene adds
+  `bevy::feathers::FeathersPlugins`, or its text has no font.
+- `examples/assets/fonts` and `crates/bevy_markdown/assets/fonts` are gone;
+  `examples_common::fira_mono` returns no bold face.

@@ -42,7 +42,9 @@ fn app(theme: ThemeProps) -> App {
         bevy::ui_widgets::MenuPlugin,
     ))
     // Bevy's menus need it (`InputFocusPlugin`).
-    .init_resource::<bevy::input_focus::InputFocus>();
+    .init_resource::<bevy::input_focus::InputFocus>()
+    // The scenes load Feathers' Fira Mono.
+    .init_asset::<bevy::text::Font>();
     app.finish();
     app
 }
@@ -251,6 +253,14 @@ fn the_code_editor_scene_links_its_parts() {
     assert_eq!(
         world.get::<bevy::text::LineHeight>(editor),
         Some(&bevscode::LINE_HEIGHT)
+    );
+    // In Feathers' Fira Mono.
+    let mono: Handle<bevy::text::Font> = world
+        .resource::<AssetServer>()
+        .load(bevy::feathers::constants::fonts::MONO);
+    assert_eq!(
+        world.get::<TextFont>(editor).unwrap().font,
+        bevy::text::FontSource::Handle(mono)
     );
 }
 

@@ -158,7 +158,8 @@ impl Plugin for EditorPlugins {
             bevy_instanced_text::InstancedTextPlugins,
             bevy_instanced_text_editor::InstancedTextEditPlugin,
             bevy_tree_sitter::TreeSitterPlugin,
-            bevy::picking::cursor::CursorIconPlugin,
+            // Feathers' Fira Mono and its cursor icons.
+            bevy::feathers::FeathersPlugins,
             CodeEditorPlugins,
             bevy_markdown::BevyMarkdownPlugin,
             bevscode::BevscodePlugin,
@@ -316,6 +317,19 @@ fn mount(
             InstancedText::<RopeBuffer>::new(RopeBuffer::new(text.as_str())),
         ),
     );
+    // Feathers' Fira Mono: Bevy's default font is a subset.
+    let editor_entity = editor.editor;
+    commands.queue(move |world: &mut World| {
+        let font = world
+            .resource::<AssetServer>()
+            .load(bevy::feathers::constants::fonts::MONO);
+        match world.get_mut::<TextFont>(editor_entity) {
+            Some(mut text_font) => text_font.font = font.into(),
+            None => {
+                warn!("bevscode_web: editor {editor_entity} has no TextFont; Fira Mono not set")
+            }
+        }
+    });
     let mut entity = commands.entity(editor.editor);
     entity.insert(Embed {
         id,

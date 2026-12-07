@@ -31,11 +31,13 @@ pub struct WidgetPlugins;
 impl Plugin for WidgetPlugins {
     fn build(&self, app: &mut App) {
         app.add_plugins((
+            // Feathers' fonts (Fira Mono in the editor, terminal and status
+            // bar) and its cursor icons.
+            bevy::feathers::FeathersPlugins,
             bevy_instanced_text::InstancedTextPlugins,
             bevy_instanced_text_editor::InstancedTextEditPlugin,
             bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<String>::default(),
             bevy_tree_sitter::TreeSitterPlugin,
-            bevy::picking::cursor::CursorIconPlugin,
             bevy_lsp::LspPlugin,
             bevy_code_editor::prelude::CodeEditorPlugins,
             bevy_code_editor_lsp::EditorLspPlugin,
@@ -55,10 +57,6 @@ pub struct IdePlugin {
 
 impl Plugin for IdePlugin {
     fn build(&self, app: &mut App) {
-        // Fira Mono (SIL OFL 1.1, `src/assets/fonts/FiraMono-LICENSE`), as
-        // Feathers ships it: Bevy's default font is a subset without `…`
-        // and the box-drawing chars a terminal shows.
-        bevy::asset::embedded_asset!(app, "assets/fonts/FiraMono-Medium.ttf");
         app.add_plugins(PolicyPlugin {
             workspace: self.workspace.clone(),
         })

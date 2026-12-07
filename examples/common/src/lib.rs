@@ -11,6 +11,7 @@
 //!   [`language_service`] (`lsp`), [`terminal`] (`terminal`).
 
 use bevy::app::PluginGroupBuilder;
+use bevy::feathers::constants::fonts;
 use bevy::prelude::*;
 use bevy_code_editor::prelude::*;
 
@@ -46,7 +47,9 @@ impl Plugin for ExamplePlugins {
             bevy_instanced_text::InstancedTextPlugins,
             bevy_instanced_text_editor::InstancedTextEditPlugin,
             bevy_tree_sitter::TreeSitterPlugin,
-            bevy::picking::cursor::CursorIconPlugin,
+            // Feathers' fonts and cursor icons (it adds `CursorIconPlugin`
+            // and `TabNavigationPlugin`).
+            bevy::feathers::FeathersPlugins,
             CodeEditorPlugins,
             // Markdown views: hover cards, and bevscode's `markdown` scene.
             bevy_markdown::BevyMarkdownPlugin,
@@ -119,11 +122,13 @@ pub fn spawn_editor(mut commands: Commands) {
     );
 }
 
-/// The examples' font: Fira Mono, with Fira Mono Medium for bold.
+/// The examples' font: Feathers' Fira Mono (Medium; Feathers ships no
+/// other weight, so bold is drawn in the same face). Needs
+/// `FeathersPlugins`, which [`ExamplePlugins`] adds.
 pub fn fira_mono(asset_server: &AssetServer, size: f32) -> (TextFont, MonoFontFaces) {
     (
-        TextFont::from_font_size(size).with_font(asset_server.load("fonts/FiraMono-Regular.ttf")),
-        MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf")),
+        TextFont::from_font_size(size).with_font(asset_server.load(fonts::MONO)),
+        MonoFontFaces::default(),
     )
 }
 
