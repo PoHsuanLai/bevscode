@@ -520,10 +520,14 @@ impl LspRenamePopup {
             new_name, selected, ..
         } = self
         {
+            let typed: String = text.chars().filter(|c| !c.is_control()).collect();
+            if typed.is_empty() {
+                return;
+            }
             if std::mem::take(selected) {
                 new_name.clear();
             }
-            new_name.extend(text.chars().filter(|c| !c.is_control()));
+            new_name.push_str(&typed);
         }
     }
 
@@ -564,3 +568,37 @@ pub use super::lifecycle::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,
     RenameLifecycle, SignatureLifecycle,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editing(name: &str) -> LspRenamePopup {
+        let mut popup = LspRenamePopup::default();
+        popup.start_prepare(Position::default());
+        popup.enter_editing(Range::default(), name.into());
+        popup
+    }
+
+    fn name(popup: &LspRenamePopup) -> (&str, bool) {
+        match popup {
+            LspRenamePopup::Editing {
+                new_name, selected, ..
+            } => (new_name.as_str(), *selected),
+            _ => panic!("not editing"),
+        }
+    }
+
+    /// Typing replaces the selected name; a key that types nothing (only
+    /// control chars) leaves it, where it used to clear it.
+    #[test]
+    fn typing_replaces_the_selected_name_only_with_text() {
+        let mut popup = editing("origin");
+        popup.type_text("\r\t");
+        assert_eq!(name(&popup), ("origin", true));
+        popup.type_text("p");
+        assert_eq!(name(&popup), ("p", false));
+        popup.type_text("t");
+        assert_eq!(name(&popup), ("pt", false));
+    }
+}

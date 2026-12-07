@@ -40,6 +40,11 @@ pub struct ThemedEditor;
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ThemedMarkdown;
 
+/// A themed markdown view whose code blocks sit on its parent's background
+/// (no box), as a popup card's do: the card is already one.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub(crate) struct PlainCodeBlocks;
+
 /// A component setting one colour of its entity from a theme token, or
 /// from `fallback` when the theme lacks it (unlike Feathers'
 /// `ThemeBackgroundColor` and kin, which show fuchsia).
@@ -290,6 +295,7 @@ type MarkdownItem = (
     &'static mut TextColor,
     &'static mut MarkdownColors,
     Option<&'static CodeColors>,
+    Has<PlainCodeBlocks>,
 );
 
 pub(crate) fn sync_markdown(
@@ -299,17 +305,24 @@ pub(crate) fn sync_markdown(
     mut commands: Commands,
 ) {
     let removed = removed_contexts(&mut removed);
-    for (entity, marker, context, mut text, mut colors, code) in &mut views {
+    for (entity, marker, context, mut text, mut colors, code, plain) in &mut views {
         if !needs_sync(theme.is_changed(), &marker, &context, &removed, entity) {
             continue;
         }
         let look = Lookup::new(&theme, context.as_deref());
         let text_color = look.or(&MARKDOWN_TEXT, TextColor::default().0);
         text.set_if_neq(TextColor(text_color));
+        let boxed = |token| {
+            if plain {
+                Some(Color::NONE)
+            } else {
+                look.get(token)
+            }
+        };
         colors.set_if_neq(MarkdownColors {
             link: look.get(&MARKDOWN_LINK),
-            code_bg: look.get(&MARKDOWN_CODE_BG),
-            code_border: look.get(&MARKDOWN_CODE_BORDER),
+            code_bg: boxed(&MARKDOWN_CODE_BG),
+            code_border: boxed(&MARKDOWN_CODE_BORDER),
             inline_code_bg: look.get(&MARKDOWN_INLINE_CODE_BG),
             blockquote_border: look.get(&MARKDOWN_BLOCKQUOTE_BORDER),
             hr: look.get(&MARKDOWN_RULE),

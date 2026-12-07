@@ -15,19 +15,18 @@ use bevy_lsp::{
     LspRequestId, LspServerCapabilities, PrepareRenameOutcome,
 };
 
+type PrepareRenameItem = (
+    &'static mut LspRenamePopup,
+    &'static mut RenameLifecycle,
+    Option<&'static InstancedText<RopeBuffer>>,
+    Option<&'static LspServerCapabilities>,
+);
+
 /// Open the rename field on the server's answer, with the symbol's name in
 /// it: the server's placeholder, or else the text in its range.
 pub fn on_lsp_prepare_rename(
     trigger: On<LspPrepareRenameResponse>,
-    mut q: Query<
-        (
-            &mut LspRenamePopup,
-            &mut RenameLifecycle,
-            &InstancedText<RopeBuffer>,
-            &LspServerCapabilities,
-        ),
-        With<CodeEditor>,
-    >,
+    mut q: Query<PrepareRenameItem, With<CodeEditor>>,
 ) {
     let ev = trigger.event();
     let Ok((mut rename_state, mut rename_lifecycle, buffer, caps)) = q.get_mut(ev.entity) else {
@@ -39,7 +38,10 @@ pub fn on_lsp_prepare_rename(
     trace!("[LSP] PrepareRename(id={}): {:?}", ev.id, ev.outcome);
     match &ev.outcome {
         PrepareRenameOutcome::Range(range) => {
-            let name = text_in(buffer.rope(), caps, range);
+            let name = buffer
+                .zip(caps)
+                .map(|(buffer, caps)| text_in(buffer.rope(), caps, range))
+                .unwrap_or_default();
             rename_state.enter_editing(*range, name);
         }
         PrepareRenameOutcome::RangeWithPlaceholder { range, placeholder } => {

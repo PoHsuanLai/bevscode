@@ -35,10 +35,10 @@ use bevy_code_editor_lsp::lsp_ui::{
     HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup,
 };
 use bevy_code_editor_lsp::settings::LspConfig;
-use bevy_markdown::{MarkdownColors, MarkdownFonts, MarkdownSource};
+use bevy_markdown::{MarkdownFonts, MarkdownSource};
 use lsp_types::{MarkupKind, ParameterLabel, SignatureInformation};
 
-use crate::sync::{ThemedBackground, ThemedBorder, ThemedMarkdown, ThemedText};
+use crate::sync::{PlainCodeBlocks, ThemedBackground, ThemedBorder, ThemedMarkdown, ThemedText};
 use crate::tokens::{DIAGNOSTIC_ERROR, DIAGNOSTIC_HINT, DIAGNOSTIC_INFO, DIAGNOSTIC_WARNING};
 
 /// The root node of a drawn popup (its card). Its parent is a frame that
@@ -711,10 +711,7 @@ impl PopupView for LspHoverPopup {
                 },
                 // Code on the card's own background, as Monaco's hovers
                 // draw it: the card is already a box.
-                MarkdownColors {
-                    code_bg: Some(Color::NONE),
-                    ..default()
-                },
+                PlainCodeBlocks,
             ));
         } else {
             card.spawn((Text::new(answer.clone()), cx.font(), main_text()));

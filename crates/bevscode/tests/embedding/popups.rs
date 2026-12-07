@@ -455,6 +455,37 @@ fn a_markdown_hover_builds_its_text() {
     assert!(all.contains("fn") && all.contains("f()"), "{all:?}");
 }
 
+/// A hover's code blocks sit on the card, unboxed, through the theme sync
+/// (which owns `MarkdownColors` and used to put the box back).
+#[test]
+fn a_hover_draws_code_blocks_without_a_box() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    let mut popup = LspHoverPopup::default();
+    popup.show(hover("```rust\nfn f()\n```", MarkupKind::Markdown));
+    app.world_mut()
+        .entity_mut(editor)
+        .insert((popup, HoverLifecycle::default()));
+    for _ in 0..3 {
+        app.update();
+    }
+    let (_, card) = the_card(&mut app, editor);
+    let world = app.world();
+    let markdown = world
+        .get::<Children>(card)
+        .unwrap()
+        .iter()
+        .find(|&c| world.get::<MarkdownSource>(c).is_some())
+        .expect("a markdown view");
+    let colors = world
+        .get::<bevy_markdown::MarkdownColors>(markdown)
+        .unwrap();
+    assert_eq!(
+        (colors.code_bg, colors.code_border),
+        (Some(Color::NONE), Some(Color::NONE))
+    );
+}
+
 #[test]
 fn the_pointer_on_a_hover_card_keeps_it_open() {
     let mut app = app();
