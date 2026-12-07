@@ -22,6 +22,10 @@ streaming-iterator = "0.1"
 ropey = { workspace = true }
 futures-lite = "2.5"
 
+[dev-dependencies]
+# The harness parses Rust.
+arborium = { version = "2.17", default-features = false, features = ["lang-rust"] }
+
 [features]
 default = []
 
