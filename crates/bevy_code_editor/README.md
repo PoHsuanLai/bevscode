@@ -51,7 +51,7 @@ spawn_code_editor(
 );
 ```
 
-The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `ChangeBars`, `GutterSeparator` in `bevy_code_editor::gutter`), each a UI node linked to its editor by `EditorPartOf(editor)`. `spawn_code_editor` places the standard set left of the text; spawn them yourself to reorder, drop or move them. A bare `CodeEditor` has no gutter.
+The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `ChangeBars`, `GutterSeparator` in `bevy_code_editor::gutter`), each a UI node linked to its editor by `EditorPartOf(editor)`. `spawn_code_editor` places the standard set left of the text; spawn them yourself to reorder, drop or move them. A bare `CodeEditor` has no gutter. The fold toggles (`GutterFoldChevron`) and glyph-margin icons (`GutterIcon`) are placed, coloured nodes with no image: add `bevscode::BevscodePlugin` to draw them (icons and a turning chevron), or draw your own from their `kind` and `color`.
 
 ## Features
 

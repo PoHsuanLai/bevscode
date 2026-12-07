@@ -1003,6 +1003,26 @@ the way span decorations are.
   out of the workspace.
 - `CodeEditor` derives `Clone`, `Copy` and `Debug`, so scenes can hold it.
 
+### Gutter visuals in `bevscode`
+
+- The editor's fold toggles and glyph-margin icons have no visuals in
+  `bevy_code_editor` (design D21). They are placed, sized nodes that carry
+  what a view needs: `GutterFoldChevron { line, color }` (still a
+  `Checkbox`, `Checked` while expanded) and
+  `GutterIcon { line, kind, color }`, with
+  `GutterIconKind::{Glyph(GlyphKind), Deleted}`.
+- `bevscode::BevscodePlugin` draws them. Icons are the embedded Iconoir
+  PNGs, which moved from `bevy_code_editor/assets/icons` to
+  `bevscode/assets/icons`. The chevron turns with `Checked` over
+  `gutter::CHEVRON_TURN` (120 ms, cubic ease-out, retargeting from its
+  current angle).
+- `IconAtlas` moved to `bevscode::gutter::IconAtlas`; `handle_for` takes a
+  `GutterIconKind`.
+- Change bars stay in `bevy_code_editor`. They are rectangles in a colour
+  the host supplies, like the squiggles, so there is nothing for a styled
+  layer to add.
+- `bevy_code_editor` no longer needs Bevy's `png` feature.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1181,3 +1201,8 @@ the way span decorations are.
 - Depend on `bevy_code_editor` instead of `bevscode`, and replace
   `bevscode::` paths with `bevy_code_editor::` (features keep their names:
   `bevy_code_editor/lsp`, `lang-*`, ...).
+- Add `bevscode::BevscodePlugin` to draw the gutter's fold chevrons and
+  glyph-margin icons; without it they are invisible (still clickable).
+  Use `bevscode::gutter::IconAtlas` instead of
+  `bevy_code_editor::plugin::IconAtlas`, and `atlas.handle_for(GutterIconKind::Glyph(kind))`.
+  With `bevscode` and `bevy_winit`, enable Bevy's `custom_cursor` feature.

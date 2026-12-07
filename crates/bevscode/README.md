@@ -42,5 +42,14 @@ App::new()
   background (behind the gutter) follows `bevscode.editor.bg` through
   `ThemedBackground`, which any node can use.
 
+- **Gutter**: the editor's fold toggles and glyph-margin icons are
+  unstyled nodes; `BevscodePlugin` gives them images (embedded Iconoir
+  icons, tinted with each node's colour) and turns the chevron with its
+  fold over 120 ms. The images are in `gutter::IconAtlas`.
+
+With `bevy_winit`, enable Bevy's `custom_cursor` feature (in Bevy's
+defaults): Feathers turns on custom cursors in `bevy_window`, and
+`bevy_winit` doesn't build without the matching feature.
+
 `BevscodePlugin` adds no other crate's plugins. Add Feathers and the
 widgets' plugins yourself.

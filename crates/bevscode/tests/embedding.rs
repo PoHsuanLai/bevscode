@@ -423,3 +423,94 @@ fn only_bevscode_depends_on_feathers() {
         );
     }
 }
+
+/// An app with image assets, so the gutter icons load, and a fixed frame
+/// time for the chevron's turn.
+fn app_with_images() -> App {
+    let mut app = app(bevscode::dark_theme());
+    app.init_asset::<Image>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(40),
+        ));
+    app
+}
+
+#[test]
+fn a_gutter_icon_gets_its_image_and_tint() {
+    use bevy_code_editor::plugin::{GlyphKind, GutterIcon, GutterIconKind};
+    let mut app = app_with_images();
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    let icon = app
+        .world_mut()
+        .spawn(GutterIcon {
+            line: 3,
+            kind: GutterIconKind::Glyph(GlyphKind::DiagnosticError),
+            color: red,
+        })
+        .id();
+    app.update();
+    let atlas = app
+        .world()
+        .resource::<bevscode::gutter::IconAtlas>()
+        .clone();
+    let image = app.world().get::<ImageNode>(icon).unwrap();
+    assert_eq!(image.image, atlas.diag_error);
+    assert_eq!(image.color, red);
+
+    app.world_mut().get_mut::<GutterIcon>(icon).unwrap().kind = GutterIconKind::Deleted;
+    app.update();
+    assert_eq!(
+        app.world().get::<ImageNode>(icon).unwrap().image,
+        atlas.diff_removed
+    );
+}
+
+/// A fold toggle's chevron starts turned to its state and turns over a
+/// few frames when the toggle's `Checked` goes.
+#[test]
+fn a_fold_chevron_turns_with_its_toggle() {
+    use bevscode::gutter::ChevronTurn;
+    use bevy::ui::{Checked, UiTransform};
+    use bevy_code_editor::plugin::GutterFoldChevron;
+    let mut app = app_with_images();
+    let toggle = app
+        .world_mut()
+        .spawn((
+            GutterFoldChevron {
+                line: 1,
+                color: Color::WHITE,
+            },
+            Checked,
+        ))
+        .id();
+    app.update();
+    let atlas = app
+        .world()
+        .resource::<bevscode::gutter::IconAtlas>()
+        .clone();
+    assert_eq!(
+        app.world().get::<ImageNode>(toggle).unwrap().image,
+        atlas.chevron_down
+    );
+    assert_eq!(app.world().get::<ChevronTurn>(toggle).unwrap().angle(), 0.0);
+
+    app.world_mut().entity_mut(toggle).remove::<Checked>();
+    app.update();
+    let midway = app.world().get::<ChevronTurn>(toggle).unwrap().angle();
+    assert!(
+        midway < 0.0 && midway > -std::f32::consts::FRAC_PI_2,
+        "{midway}"
+    );
+    for _ in 0..5 {
+        app.update();
+    }
+    let turned = app.world().get::<ChevronTurn>(toggle).unwrap().angle();
+    assert!(
+        (turned + std::f32::consts::FRAC_PI_2).abs() < 1e-4,
+        "{turned}"
+    );
+    assert_eq!(
+        app.world().get::<UiTransform>(toggle).unwrap().rotation,
+        Rot2::radians(turned)
+    );
+}

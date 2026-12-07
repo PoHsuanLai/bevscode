@@ -7,8 +7,7 @@ use bevy_instanced_text::MonoCellWidth;
 use crate::types::CodeEditor;
 
 use super::gutter_decorations::{
-    drive_chevron_rotation, setup_icon_atlas, sync_fold_chevron_icons, sync_gutter_decoration_bars,
-    sync_gutter_icons,
+    sync_fold_chevron_icons, sync_gutter_decoration_bars, sync_gutter_icons,
 };
 use super::links::{scan_visible_urls, underline_hovered_link};
 use super::{
@@ -49,19 +48,15 @@ pub struct EditorUiPlugin;
 
 impl Plugin for EditorUiPlugin {
     fn build(&self, app: &mut App) {
-        // The gutter icons need images: a headless app without `ImagePlugin`
-        // gets the editor without them.
-        let has_images = resource_exists::<Assets<Image>>;
-        app.add_systems(PreStartup, setup_icon_atlas.run_if(has_images));
+        // The gutter's icon and toggle nodes; bevscode (or the host) draws
+        // them.
         app.add_systems(
             Update,
             (
                 sync_gutter_icons,
                 sync_gutter_decoration_bars,
                 sync_fold_chevron_icons,
-                drive_chevron_rotation.after(sync_fold_chevron_icons),
-            )
-                .run_if(has_images),
+            ),
         );
 
         app.add_observer(sync_indent_config_on_change);

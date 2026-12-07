@@ -9,6 +9,8 @@
 //!   theme lacks ([`theme_color`]).
 //! - [`code_editor`] / [`markdown`]: scene functions assembling the widgets,
 //!   themed.
+//! - The editor gutter's drawing: icon images on its `GutterIcon` nodes and
+//!   turning chevrons on its fold toggles ([`gutter`]).
 //!
 //! ```rust,no_run
 //! use bevy::feathers::{theme::UiTheme, FeathersPlugins};
@@ -32,6 +34,7 @@
 use bevy::feathers::theme::UiTheme;
 use bevy::prelude::*;
 
+pub mod gutter;
 mod scenes;
 mod sync;
 mod theme;
@@ -47,12 +50,15 @@ pub enum BevscodeSystems {
     /// Theme tokens → widget colours. In `PostUpdate`, before the markdown
     /// view rebuilds.
     SyncTheme,
+    /// Gutter icons and chevrons drawn. In `PostUpdate`, before UI layout.
+    Gutter,
 }
 
 /// Syncs theme tokens into [`ThemedEditor`], [`ThemedMarkdown`] and
 /// [`ThemedBackground`] entities from Feathers' [`UiTheme`] (inserting an
 /// empty one if the app has none yet, so a theme inserted later, from a
-/// `Startup` system say, still applies).
+/// `Startup` system say, still applies), and draws the editor gutter's
+/// icons and fold chevrons (when the app has image assets).
 pub struct BevscodePlugin;
 
 impl Plugin for BevscodePlugin {
@@ -60,6 +66,7 @@ impl Plugin for BevscodePlugin {
         app.register_type::<ThemedEditor>()
             .register_type::<ThemedMarkdown>()
             .register_type::<ThemedBackground>()
+            .register_type::<gutter::ChevronTurn>()
             // Feathers inits it too; without Feathers every token falls
             // back to the widgets' own colours until the app inserts one.
             .init_resource::<UiTheme>()
@@ -75,6 +82,25 @@ impl Plugin for BevscodePlugin {
                     sync::sync_backgrounds,
                 )
                     .in_set(BevscodeSystems::SyncTheme),
+            )
+            .configure_sets(
+                PostUpdate,
+                BevscodeSystems::Gutter.before(bevy::ui::UiSystems::Prepare),
+            )
+            .add_systems(
+                PreStartup,
+                gutter::setup_icon_atlas.run_if(resource_exists::<Assets<Image>>),
+            )
+            .add_systems(
+                PostUpdate,
+                (
+                    gutter::draw_gutter_icons,
+                    gutter::draw_fold_chevrons,
+                    gutter::turn_fold_chevrons,
+                )
+                    .chain()
+                    .run_if(resource_exists::<gutter::IconAtlas>)
+                    .in_set(BevscodeSystems::Gutter),
             );
     }
 }

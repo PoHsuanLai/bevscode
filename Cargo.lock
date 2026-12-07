@@ -4471,6 +4471,7 @@ name = "examples"
 version = "0.0.0"
 dependencies = [
  "armas",
+ "bevscode",
  "bevsterm",
  "bevy",
  "bevy_camera 0.20.1",
@@ -8921,6 +8922,7 @@ dependencies = [
 name = "wasm_lsp_example"
 version = "0.0.0"
 dependencies = [
+ "bevscode",
  "bevy",
  "bevy_code_editor",
  "bevy_instanced_text",

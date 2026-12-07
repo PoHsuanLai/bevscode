@@ -11,13 +11,19 @@ repository = "https://github.com/PoHsuanLai/bevscode"
 keywords = ["bevy", "editor", "feathers", "theme", "ui"]
 categories = ["game-development", "gui"]
 
+# The gutter icons (Iconoir, MIT) are embedded with `include_bytes!`.
+include = ["src/**/*", "assets/**/*", "tests/**/*", "Cargo.toml", "README.md"]
+
 [dependencies]
 bevy = { workspace = true, features = [
+    "bevy_asset",
     "bevy_color",
+    "bevy_curve",
     "bevy_feathers",
     "bevy_scene",
     "bevy_text",
     "bevy_ui",
+    "png",
 ] }
 bevy_code_editor = { path = "../bevy_code_editor", version = "0.2.0", default-features = false }
 bevy_instanced_text = { workspace = true }

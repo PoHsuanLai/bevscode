@@ -59,6 +59,8 @@ fn main() {
     .add_plugins(bevy::picking::cursor::CursorIconPlugin)
     .add_plugins(lsp_prerequisites)
     .add_plugins(CodeEditorPlugins)
+    // Draws the gutter's icons and fold chevrons.
+    .add_plugins(bevscode::BevscodePlugin)
     .add_systems(Startup, (setup_camera, spawn_editor))
     .add_systems(PostStartup, setup_editor)
     .add_systems(Update, (tick_frames, capture_then_exit));
