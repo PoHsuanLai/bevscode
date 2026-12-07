@@ -5,9 +5,13 @@
 //! colours.
 
 use bevy::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
 use bevy_markdown::{
-    BevyMarkdownPlugin, Block, Inline, InlineStyle, Markdown, MarkdownColors, MarkdownDocument,
-    MarkdownSource,
+    BevyMarkdownPlugin, Block, CodeColors, CodeHighlighter, CodeSpan, Inline, InlineStyle,
+    Markdown, MarkdownColors, MarkdownDocument, MarkdownHighlighter, MarkdownSource,
 };
 
 const LIGHT_TEXT: Color = Color::srgb(0.1, 0.1, 0.12);
@@ -230,4 +234,219 @@ fn a_new_source_builds_its_view_once() {
     app.update();
     assert_eq!(joined(&spans(&mut app, view)), "hello");
     assert_eq!(app.world().resource::<TextsSpawned>().0, 1);
+}
+
+/// Names every `fn` a keyword, slowly, counting its calls.
+struct SlowFnHighlighter {
+    calls: Arc<AtomicUsize>,
+}
+
+impl CodeHighlighter for SlowFnHighlighter {
+    fn highlight(&self, _lang: Option<&str>, code: &str) -> Vec<CodeSpan> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(30));
+        code.match_indices("fn")
+            .map(|(i, _)| CodeSpan {
+                range: i..i + 2,
+                token: "keyword".into(),
+            })
+            .collect()
+    }
+}
+
+const CODE_DOC: &str = "```rust\nfn main() {}\n```";
+
+fn keyword_color() -> Color {
+    CodeColors::default().keyword
+}
+
+fn has_keyword_span(app: &mut App, root: Entity) -> bool {
+    spans(app, root)
+        .iter()
+        .any(|(t, c)| t == "fn" && *c == keyword_color())
+}
+
+/// Updates until `done`, or panics after about two seconds.
+fn update_until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) {
+    for _ in 0..200 {
+        app.update();
+        if done(app) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("condition not reached");
+}
+
+fn spawn_with_highlighter(app: &mut App, highlighter: MarkdownHighlighter) -> Entity {
+    app.world_mut()
+        .spawn((MarkdownSource::from(CODE_DOC), highlighter))
+        .id()
+}
+
+#[test]
+fn a_code_block_is_drawn_plain_then_recoloured_by_its_views_highlighter() {
+    let mut app = host_app();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let view = spawn_with_highlighter(
+        &mut app,
+        MarkdownHighlighter::new(SlowFnHighlighter {
+            calls: calls.clone(),
+        }),
+    );
+    app.update();
+    assert_eq!(joined(&spans(&mut app, view)), "fn main() {}");
+    assert!(!has_keyword_span(&mut app, view), "highlighted too soon");
+
+    update_until(&mut app, |app| has_keyword_span(app, view));
+    assert_eq!(joined(&spans(&mut app, view)), "fn main() {}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_rebuilt_view_is_coloured_at_once_from_the_cache() {
+    let mut app = host_app();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let view = spawn_with_highlighter(
+        &mut app,
+        MarkdownHighlighter::new(SlowFnHighlighter {
+            calls: calls.clone(),
+        }),
+    );
+    update_until(&mut app, |app| has_keyword_span(app, view));
+
+    let purple = Color::srgb(0.5, 0.0, 0.5);
+    app.world_mut().entity_mut(view).insert(CodeColors {
+        keyword: purple,
+        ..default()
+    });
+    app.update();
+    let spans = spans(&mut app, view);
+    assert!(
+        spans.iter().any(|(t, c)| t == "fn" && *c == purple),
+        "{spans:?}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_view_rebuilt_every_frame_still_gets_coloured() {
+    // Each rebuild despawns the block mid-highlight; its task must still
+    // finish and fill the cache (a queued task is detached, not cancelled),
+    // or a reply re-inserted every frame is never coloured.
+    let mut app = host_app();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let view = spawn_with_highlighter(
+        &mut app,
+        MarkdownHighlighter::new(SlowFnHighlighter { calls }),
+    );
+    let document = MarkdownDocument::parse(CODE_DOC);
+    update_until(&mut app, |app| {
+        app.world_mut().entity_mut(view).insert(document.clone());
+        app.update();
+        has_keyword_span(app, view)
+    });
+}
+
+#[test]
+fn views_keep_their_own_highlighters() {
+    let mut app = host_app();
+    let highlighted = spawn_with_highlighter(
+        &mut app,
+        MarkdownHighlighter::new(SlowFnHighlighter {
+            calls: Default::default(),
+        }),
+    );
+    let plain = spawn_with_highlighter(
+        &mut app,
+        MarkdownHighlighter::new(bevy_markdown::NoHighlight),
+    );
+    update_until(&mut app, |app| has_keyword_span(app, highlighted));
+    for _ in 0..5 {
+        app.update();
+    }
+    let text = MarkdownColors::default().text;
+    assert!(spans(&mut app, plain).iter().all(|(_, c)| *c == text));
+}
+
+#[cfg(feature = "syntect")]
+#[test]
+fn the_default_highlighter_colours_rust() {
+    let mut app = host_app();
+    let view = app.world_mut().spawn(MarkdownSource::from(CODE_DOC)).id();
+    update_until(&mut app, |app| has_keyword_span(app, view));
+}
+
+#[cfg(not(feature = "syntect"))]
+#[test]
+fn without_syntect_code_stays_plain() {
+    let mut app = host_app();
+    let view = app.world_mut().spawn(MarkdownSource::from(CODE_DOC)).id();
+    for _ in 0..20 {
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let text = MarkdownColors::default().text;
+    let spans = spans(&mut app, view);
+    assert_eq!(joined(&spans), "fn main() {}");
+    assert!(spans.iter().all(|(_, c)| *c == text));
+}
+
+/// Records how many highlights run at once.
+struct ConcurrencyProbe {
+    running: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl CodeHighlighter for ConcurrencyProbe {
+    fn highlight(&self, _lang: Option<&str>, _code: &str) -> Vec<CodeSpan> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(now, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(20));
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        Vec::new()
+    }
+}
+
+fn probe() -> (MarkdownHighlighter, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let (peak, calls) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let hl = MarkdownHighlighter::new(ConcurrencyProbe {
+        running: Default::default(),
+        peak: peak.clone(),
+        calls: calls.clone(),
+    });
+    (hl, peak, calls)
+}
+
+#[test]
+fn the_same_block_in_many_views_is_highlighted_once() {
+    let mut app = host_app();
+    let (hl, _, calls) = probe();
+    for _ in 0..8 {
+        app.world_mut()
+            .spawn((MarkdownSource::from(CODE_DOC), hl.clone()));
+    }
+    update_until(&mut app, |_| calls.load(Ordering::SeqCst) >= 1);
+    for _ in 0..10 {
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_highlighter_runs_at_most_max_in_flight_tasks() {
+    let mut app = host_app();
+    let (hl, peak, calls) = probe();
+    let blocks = 12;
+    for i in 0..blocks {
+        app.world_mut().spawn((
+            MarkdownSource::from(format!("```rust\nfn f{i}() {{}}\n```")),
+            hl.clone(),
+        ));
+    }
+    update_until(&mut app, |_| calls.load(Ordering::SeqCst) == blocks);
+    assert!(peak.load(Ordering::SeqCst) <= bevy_markdown::highlight::MAX_IN_FLIGHT);
 }

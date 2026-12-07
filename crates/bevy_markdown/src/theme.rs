@@ -6,6 +6,8 @@
 
 use bevy::prelude::*;
 
+use crate::highlight::CodeColors;
+
 /// Font handles. `bold`/`italic`/`bold_italic` fall back to `body` when `None`.
 #[derive(Component, Clone, Debug, Default)]
 pub struct MarkdownFonts {
@@ -78,9 +80,13 @@ impl Default for MarkdownScales {
     }
 }
 
-pub(crate) struct ThemeRef<'a> {
+/// A view's theme components, borrowed together for
+/// [`spawn_markdown`](crate::spawn_markdown).
+#[derive(Clone, Copy)]
+pub struct MarkdownTheme<'a> {
     pub fonts: &'a MarkdownFonts,
     pub colors: &'a MarkdownColors,
     pub spacing: &'a MarkdownSpacing,
     pub scales: &'a MarkdownScales,
+    pub code: &'a CodeColors,
 }

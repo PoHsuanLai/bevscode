@@ -36,11 +36,10 @@
 //!
 //! # Features
 //!
-//! - `tree-sitter`: highlights fenced code blocks with
-//!   `tree_sitter::TreeSitterHighlighter`.
-//! - `lang-*` (`lang-rust`, `lang-python`, ...): one bundled grammar each;
-//!   each turns `tree-sitter` on. All are on by default. Use
-//!   `default-features = false` and pick the languages you need, or none.
+//! - `syntect` (default): highlights fenced code blocks with
+//!   `syntect::SyntectHighlighter`, pure Rust. Without it, blocks stay
+//!   plain unless a view's [`MarkdownHighlighter`] wraps your own
+//!   [`CodeHighlighter`].
 //!
 //! The crate enables only the Bevy features it uses (`bevy_ui`,
 //! `bevy_text`, `bevy_color`, `bevy_asset`): no renderer and no font. The
@@ -50,16 +49,16 @@
 pub mod highlight;
 pub mod parse;
 pub mod spawn;
+#[cfg(feature = "syntect")]
+pub mod syntect;
 pub mod theme;
-#[cfg(feature = "tree-sitter")]
-pub mod tree_sitter;
 
 use bevy::prelude::*;
 
-pub use highlight::{CodeHighlighter, MarkdownHighlighter, NoHighlight};
+pub use highlight::{CodeColors, CodeHighlighter, CodeSpan, MarkdownHighlighter, NoHighlight};
 pub use parse::{parse, Block, Inline, InlineStyle};
 pub use spawn::{spawn_markdown, MarkdownLink};
-pub use theme::{MarkdownColors, MarkdownFonts, MarkdownScales, MarkdownSpacing};
+pub use theme::{MarkdownColors, MarkdownFonts, MarkdownScales, MarkdownSpacing, MarkdownTheme};
 
 /// A parsed markdown document: the model a [`Markdown`] view draws.
 ///
@@ -98,7 +97,8 @@ impl<S: Into<String>> From<S> for MarkdownSource {
 /// The view: draws the entity's [`MarkdownDocument`] as `Node`/`Text`/
 /// `TextSpan` children, rebuilt (once per frame, in
 /// [`MarkdownSystems::Rebuild`]) when the view or its document is inserted
-/// or a theme component changes.
+/// or a theme component changes. Fenced code is highlighted by the view's
+/// [`MarkdownHighlighter`] and coloured by its [`CodeColors`].
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug, Clone)]
 #[require(
@@ -107,7 +107,9 @@ impl<S: Into<String>> From<S> for MarkdownSource {
     MarkdownFonts,
     MarkdownColors,
     MarkdownSpacing,
-    MarkdownScales
+    MarkdownScales,
+    CodeColors,
+    MarkdownHighlighter
 )]
 pub struct Markdown;
 
@@ -122,6 +124,9 @@ pub struct MarkdownStale;
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MarkdownSystems {
     Rebuild,
+    /// Starts code-block highlights and recolours the blocks whose result
+    /// is in, after [`MarkdownSystems::Rebuild`].
+    Highlight,
 }
 
 /// Adds the observers that parse sources and mark views stale, and the
@@ -142,9 +147,17 @@ impl Plugin for BevyMarkdownPlugin {
             .add_observer(mark_stale::<Markdown>)
             .configure_sets(
                 PostUpdate,
-                MarkdownSystems::Rebuild.before(bevy::ui::UiSystems::Prepare),
+                (MarkdownSystems::Rebuild, MarkdownSystems::Highlight)
+                    .chain()
+                    .before(bevy::ui::UiSystems::Prepare),
             )
-            .add_systems(PostUpdate, rebuild_views.in_set(MarkdownSystems::Rebuild));
+            .add_systems(
+                PostUpdate,
+                (
+                    rebuild_views.in_set(MarkdownSystems::Rebuild),
+                    highlight::highlight_pending.in_set(MarkdownSystems::Highlight),
+                ),
+            );
     }
 }
 
@@ -153,6 +166,8 @@ type ThemeChanged = Or<(
     Changed<MarkdownColors>,
     Changed<MarkdownSpacing>,
     Changed<MarkdownScales>,
+    Changed<CodeColors>,
+    Changed<MarkdownHighlighter>,
 )>;
 
 /// Marked stale, or re-themed.
@@ -185,10 +200,7 @@ fn mark_stale<C: Component>(
 
 /// Rebuilds each stale or re-themed view once, however many times it was
 /// marked this frame.
-fn rebuild_views(
-    views: Query<Entity, (With<Markdown>, NeedsRebuild)>,
-    mut commands: Commands,
-) {
+fn rebuild_views(views: Query<Entity, (With<Markdown>, NeedsRebuild)>, mut commands: Commands) {
     for entity in &views {
         commands
             .entity(entity)
@@ -202,29 +214,38 @@ fn rebuild_views(
 /// what is current). Queued per entity: a view despawned before it applies
 /// is skipped, and no orphan children are spawned.
 fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
-    let (Some(document), Some(fonts), Some(colors), Some(spacing), Some(scales)) = (
+    let (
+        Some(document),
+        Some(fonts),
+        Some(colors),
+        Some(spacing),
+        Some(scales),
+        Some(code),
+        Some(highlighter),
+    ) = (
         view.get::<MarkdownDocument>().cloned(),
         view.get::<MarkdownFonts>().cloned(),
         view.get::<MarkdownColors>().cloned(),
         view.get::<MarkdownSpacing>().cloned(),
         view.get::<MarkdownScales>().cloned(),
-    ) else {
+        view.get::<CodeColors>().cloned(),
+        view.get::<MarkdownHighlighter>().cloned(),
+    )
+    else {
         return;
     };
     view.despawn_related::<Children>();
     let parent = view.id();
+    let theme = MarkdownTheme {
+        fonts: &fonts,
+        colors: &colors,
+        spacing: &spacing,
+        scales: &scales,
+        code: &code,
+    };
     view.world_scope(|world| {
-        let highlighter = world.get_resource::<MarkdownHighlighter>().cloned();
         world.commands().entity(parent).with_children(|p| {
-            spawn::spawn_markdown(
-                p,
-                &document.0,
-                &fonts,
-                &colors,
-                &spacing,
-                &scales,
-                highlighter.as_ref(),
-            );
+            spawn::spawn_markdown(p, &document.0, &theme, &highlighter);
         });
         world.flush();
     });
@@ -232,8 +253,8 @@ fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
 
 pub mod prelude {
     pub use crate::{
-        BevyMarkdownPlugin, CodeHighlighter, Markdown, MarkdownColors, MarkdownDocument,
-        MarkdownFonts, MarkdownHighlighter, MarkdownLink, MarkdownScales, MarkdownSource,
-        MarkdownSpacing, MarkdownSystems, NoHighlight,
+        BevyMarkdownPlugin, CodeColors, CodeHighlighter, CodeSpan, Markdown, MarkdownColors,
+        MarkdownDocument, MarkdownFonts, MarkdownHighlighter, MarkdownLink, MarkdownScales,
+        MarkdownSource, MarkdownSpacing, MarkdownSystems, NoHighlight,
     };
 }

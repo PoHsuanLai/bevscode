@@ -6,12 +6,9 @@
 //! Pass an output path to write a PNG and exit:
 //!   `cargo run -p bevy_markdown --example markdown_viewer -- out.png`
 
-use std::sync::Arc;
-
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy_markdown::prelude::*;
-use bevy_markdown::tree_sitter::TreeSitterHighlighter;
 
 #[derive(Resource)]
 struct CaptureConfig {
@@ -62,9 +59,6 @@ End of sample.
 "##;
 
 fn setup(mut commands: Commands, assets: Res<AssetServer>) {
-    commands.insert_resource(MarkdownHighlighter(Arc::new(
-        TreeSitterHighlighter::with_default_colors(),
-    )));
     commands.spawn(Camera2d);
     commands.spawn((
         MarkdownSource::from(SAMPLE),
