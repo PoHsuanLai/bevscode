@@ -300,7 +300,7 @@ mod tests {
                 region(47, 49, FoldKind::Block),
                 region(52, 56, FoldKind::Block),
             ],
-            content_version: 0,
+            ..default()
         }
     }
 
