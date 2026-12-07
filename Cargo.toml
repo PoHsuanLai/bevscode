@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/bevy_code_editor",
+    "crates/bevy_code_editor_lsp",
     "crates/bevy_lsp",
     "crates/bevy_lsp_macros",
     "crates/bevscode",
@@ -12,12 +13,11 @@ members = [
     "examples",
     "examples/wasm_lsp",
 ]
-# `wasm_lsp` turns on `bevy_code_editor/lsp`; outside the default members, a plain
-# `cargo run --example <name>` from here doesn't unify that feature into
-# examples built without their own `lsp` feature (which then lack
-# `LspPlugin`).
+# `wasm_lsp` is built for wasm32 (`cargo clippy --target wasm32-unknown-unknown
+# -p wasm_lsp_example`), so a plain `cargo build` here leaves it out.
 default-members = [
     "crates/bevy_code_editor",
+    "crates/bevy_code_editor_lsp",
     "crates/bevy_lsp",
     "crates/bevy_lsp_macros",
     "crates/bevscode",

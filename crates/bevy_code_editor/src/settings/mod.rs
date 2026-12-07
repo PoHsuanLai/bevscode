@@ -30,11 +30,6 @@ mod syntax;
 mod ui;
 mod views;
 
-#[cfg(feature = "lsp")]
-mod lsp;
-#[cfg(feature = "lsp")]
-mod suggest;
-
 /// Moved to [`crate::diagnostics`]; kept here for the old path.
 pub use crate::diagnostics::DiagnosticColors;
 pub use appearance::*;
@@ -50,8 +45,3 @@ pub use selection_config::*;
 pub use syntax::*;
 pub use ui::*;
 pub use views::*;
-
-#[cfg(feature = "lsp")]
-pub use lsp::*;
-#[cfg(feature = "lsp")]
-pub use suggest::*;

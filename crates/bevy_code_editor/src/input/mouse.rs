@@ -4,7 +4,8 @@
 //! are `bevy_instanced_text`'s pointer observers (for every `SelectableText`
 //! view). The editor adds **modifier-click** behaviour on top: alt-click adds
 //! a secondary cursor, and the fold-gutter strip toggles fold regions. The
-//! LSP layer's pointer observers (Ctrl+click, hover) are `lsp_ui::pointer`.
+//! LSP layer's pointer observers (Ctrl+click, hover) are in
+//! `bevy_code_editor_lsp::lsp_ui::pointer`.
 //!
 //! Each behaviour lives in its own observer; there's no monolithic mouse
 //! handler. Selection state is `SelectionState.selections`; drag tracking is
@@ -51,16 +52,16 @@ type ClickPastEolQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-/// Convert a Bevy picking [`HitData`] position to viewport-local pixel
+/// Convert a Bevy picking [`HitData`](bevy::picking::backend::HitData) position to viewport-local pixel
 /// coordinates. The UI picking backend reports `hit.position` as a
 /// `(-0.5, -0.5)..(0.5, 0.5)` Vec3 normalized to the node's center;
 /// editor observers want top-left-origin logical pixels. Returns `None`
 /// when the hit didn't carry a position (touch begin without coords, etc.).
 ///
-/// Mirrors [`bevy_instanced_text::RowMetrics::pick_row_from_hit`]'s
+/// Mirrors `bevy_instanced_text::RowMetrics::pick_row_from_hit`'s
 /// normalization step so every observer in this module agrees on the
 /// coordinate space before hit-testing.
-pub(crate) fn hit_to_local_px(
+pub fn hit_to_local_px(
     hit: &bevy::picking::backend::HitData,
     computed: &ComputedNode,
 ) -> Option<Vec2> {

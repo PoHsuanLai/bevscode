@@ -1,5 +1,5 @@
 //! Observers for the editor commands in [`super::commands`] (multi-cursor,
-//! folding, goto-line). The LSP commands' observers are in `lsp_ui`.
+//! folding, goto-line). The LSP commands' observers are in `bevy_code_editor_lsp`.
 
 pub mod folding;
 pub mod goto_line;

@@ -25,7 +25,8 @@ fn main() {
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-        // With the `lsp` feature, also `bevy_lsp::LspPlugin`.
+        // For a language server: `bevy_lsp::LspPlugin` and
+        // `bevy_code_editor_lsp::EditorLspPlugin`.
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);
@@ -55,7 +56,7 @@ The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `Chang
 
 ## Features
 
-Multi-cursor, folding, bracket matching, line numbers, scrollbar, syntax highlighting (via `bevy_tree_sitter`), LSP UI (via `bevy_lsp`).
+Multi-cursor, folding, bracket matching, line numbers, scrollbar, syntax highlighting (via `bevy_tree_sitter`). Language-server features are in [`bevy_code_editor_lsp`](../bevy_code_editor_lsp).
 
 ## Reading state
 
@@ -119,7 +120,6 @@ commands.spawn((
 ## Feature flags
 
 - `tree-sitter` (default) — syntax highlighting
-- `lsp` — language server integration
 - `clipboard` (default) — system clipboard
 
 ## Bevy compatibility

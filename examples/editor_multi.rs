@@ -52,12 +52,12 @@ fn main() {
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
         .add_plugins(bevy::picking::cursor::CursorIconPlugin)
-        .add_plugins(lsp_prerequisites)
         .add_observer(editor_keymap::editor_keymap)
         .add_observer(open_link::open_link)
         .add_plugins(CodeEditorPlugins)
         // Draws the gutter's icons and fold chevrons.
         .add_plugins(bevscode::BevscodePlugin)
+        .add_plugins(lsp_prerequisites)
         .add_systems(Startup, spawn_two_editors)
         .run();
 }
@@ -160,10 +160,10 @@ fn spawn_two_editors(
     );
 }
 
-/// The examples' `lsp` feature compiles bevy_code_editor's LSP layer in, which needs
-/// these too.
+/// With the examples' `lsp` feature: the language-server adapter and its
+/// keys (inert until an editor is attached to a server).
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]
-    _app.add_plugins(bevy_lsp::LspPlugin)
+    _app.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
         .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 }

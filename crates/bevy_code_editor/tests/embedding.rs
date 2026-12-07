@@ -35,8 +35,6 @@ fn add_prerequisites(app: &mut App) {
     app.add_plugins(bevy_instanced_text::InstancedTextPlugins);
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(bevy_tree_sitter::TreeSitterPlugin);
-    #[cfg(feature = "lsp")]
-    app.add_plugins(bevy_lsp::LspPlugin);
 }
 
 fn spawn_editor(app: &mut App, text: &str, color: Color) -> Entity {
@@ -213,8 +211,6 @@ fn a_missing_prerequisite_is_named_when_the_app_is_built() {
     ));
     app.add_plugins(bevy_instanced_text::InstancedTextPlugins);
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
-    #[cfg(feature = "lsp")]
-    app.add_plugins(bevy_lsp::LspPlugin);
     // No `TreeSitterPlugin`.
     app.finish();
 }

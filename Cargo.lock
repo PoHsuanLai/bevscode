@@ -1344,9 +1344,22 @@ dependencies = [
  "bevy",
  "bevy_instanced_text",
  "bevy_instanced_text_editor",
- "bevy_lsp",
  "bevy_tree_sitter",
  "bytemuck",
+ "ropey",
+ "serde",
+]
+
+[[package]]
+name = "bevy_code_editor_lsp"
+version = "0.2.0"
+dependencies = [
+ "bevy",
+ "bevy_code_editor",
+ "bevy_instanced_text",
+ "bevy_instanced_text_editor",
+ "bevy_lsp",
+ "bevy_tree_sitter",
  "fuzzy-matcher",
  "lsp-types",
  "ropey",
@@ -4476,6 +4489,7 @@ dependencies = [
  "bevy",
  "bevy_camera 0.20.1",
  "bevy_code_editor",
+ "bevy_code_editor_lsp",
  "bevy_egui",
  "bevy_instanced_text",
  "bevy_instanced_text_editor",
@@ -8925,6 +8939,7 @@ dependencies = [
  "bevscode",
  "bevy",
  "bevy_code_editor",
+ "bevy_code_editor_lsp",
  "bevy_instanced_text",
  "bevy_instanced_text_editor",
  "bevy_lsp",

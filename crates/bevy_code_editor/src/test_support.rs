@@ -28,10 +28,6 @@ pub(crate) fn add_editor_prerequisites(app: &mut App) {
     if !app.is_plugin_added::<bevy_instanced_text_editor::InstancedTextEditPlugin>() {
         app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     }
-    #[cfg(feature = "lsp")]
-    if !app.is_plugin_added::<bevy_lsp::LspPlugin>() {
-        app.add_plugins(bevy_lsp::LspPlugin);
-    }
 }
 
 /// Finish building the app the way `App::run` does, so every plugin's
