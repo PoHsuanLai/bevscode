@@ -10,6 +10,9 @@ use futures::FutureExt;
 use super::{BoxedFuture, LspTransport, StderrTail, TransportHandle};
 use crate::error::{LspTransportError, StdioStream};
 
+/// How long, after the server exits, to wait for the rest of its stderr.
+const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub struct StdioTransport {
     command: String,
     args: Vec<String>,
@@ -83,9 +86,14 @@ impl LspTransport for StdioTransport {
                 }
             });
 
+            // Exited once the process has and its stderr is read to the end,
+            // so a crash carries the lines it printed just before exiting
+            // (the pipe and the exit status race). A grandchild holding the
+            // pipe open can delay this by `STDERR_DRAIN` at most.
             let exited = async move {
                 let mut child = child;
                 let _ = child.status().await;
+                futures::future::select(stderr_task, async_io::Timer::after(STDERR_DRAIN)).await;
             }
             .boxed();
 
@@ -93,7 +101,7 @@ impl LspTransport for StdioTransport {
                 stdout,
                 stdin,
                 TransportHandle {
-                    auxiliary_tasks: vec![stderr_task],
+                    auxiliary_tasks: Vec::new(),
                     exited,
                     client_process_id: Some(std::process::id()),
                     stderr: Some(tail),

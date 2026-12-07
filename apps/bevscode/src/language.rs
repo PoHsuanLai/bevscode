@@ -131,6 +131,29 @@ impl LanguageServers {
 pub(crate) fn forget_crashed_server(
     crashed: On<bevy_lsp::LspServerCrashed>,
     names: Query<&Name>,
+    servers: ResMut<LanguageServers>,
+    commands: Commands,
+) {
+    let why = failure_message(&crashed);
+    forget_server(crashed.entity, why, names, servers, commands);
+}
+
+/// A server that rejected `initialize` is forgotten too, or it would show
+/// as starting for ever.
+pub(crate) fn forget_uninitialized_server(
+    failed: On<bevy_lsp::LspServerInitFailed>,
+    names: Query<&Name>,
+    servers: ResMut<LanguageServers>,
+    commands: Commands,
+) {
+    let why = format!("initialize failed: {}", failed.error);
+    forget_server(failed.entity, why, names, servers, commands);
+}
+
+fn forget_server(
+    client: Entity,
+    why: String,
+    names: Query<&Name>,
     mut servers: ResMut<LanguageServers>,
     mut commands: Commands,
 ) {
@@ -138,27 +161,29 @@ pub(crate) fn forget_crashed_server(
     let Some(language) = servers
         .clients
         .iter()
-        .find_map(|(&language, &client)| (client == crashed.entity).then_some(language))
+        .find_map(|(&language, &c)| (c == client).then_some(language))
     else {
         return;
     };
-    let name = names
-        .get(crashed.entity)
-        .map_or("language server", |n| n.as_str());
-    let why = failure_message(&crashed);
+    let name = names.get(client).map_or("language server", |n| n.as_str());
     warn!("{name} stopped: {why}");
     servers.clients.remove(language);
     servers.failures.insert(language, why);
-    if let Ok(mut client) = commands.get_entity(crashed.entity) {
+    if let Ok(mut client) = commands.get_entity(client) {
         client.despawn();
     }
 }
 
-/// What to say about a server that stopped: its last line on stderr (a
-/// rustup proxy's "error: Unknown binary 'rust-analyzer' …"), else the
-/// reason the client saw.
+/// What to say about a server that stopped: its last line on stderr that
+/// reads as the cause (a rustup proxy's "error: Unknown binary
+/// 'rust-analyzer' …", a panic), else the reason the client saw. The
+/// last line alone is often a backtrace's tail.
 fn failure_message(crashed: &bevy_lsp::LspServerCrashed) -> String {
-    match crashed.stderr.last() {
+    let cause = |line: &&String| {
+        let line = line.to_ascii_lowercase();
+        line.contains("error") || line.contains("panicked")
+    };
+    match crashed.stderr.iter().rev().find(cause) {
         Some(line) => line.clone(),
         None => crashed.reason.to_string(),
     }
@@ -206,6 +231,31 @@ mod tests {
         assert!(app.world().get_entity(client).is_err());
     }
 
+    /// Review of #78: a server that rejected `initialize` showed as
+    /// starting for ever.
+    #[test]
+    fn a_server_that_fails_to_initialize_is_forgotten() {
+        let mut app = App::new();
+        app.init_resource::<LanguageServers>()
+            .add_observer(forget_uninitialized_server);
+        let client = app.world_mut().spawn(Name::new("pyright")).id();
+        app.world_mut()
+            .resource_mut::<LanguageServers>()
+            .clients
+            .insert("python", client);
+        app.world_mut().trigger(bevy_lsp::LspServerInitFailed {
+            entity: client,
+            error: bevy_lsp::LspProtocolError::ConnectionClosed,
+        });
+        app.world_mut().flush();
+        let servers = app.world().resource::<LanguageServers>();
+        assert_eq!(servers.get("python"), None);
+        assert!(servers
+            .failure("python")
+            .is_some_and(|why| why.starts_with("initialize failed: ")));
+        assert!(app.world().get_entity(client).is_err());
+    }
+
     /// The crash reaches the server's documents too; an editor used to be
     /// despawned with its server (the window was left with no editor).
     #[test]
@@ -242,6 +292,17 @@ mod tests {
         assert_eq!(
             failure_message(&crashed(&["info: syncing", "error: Unknown binary"])),
             "error: Unknown binary"
+        );
+        assert_eq!(
+            failure_message(&crashed(&[
+                "thread 'main' panicked at src/main.rs:3:5",
+                "note: run with `RUST_BACKTRACE=1` to display a backtrace",
+            ])),
+            "thread 'main' panicked at src/main.rs:3:5"
+        );
+        assert_eq!(
+            failure_message(&crashed(&["info: syncing channel updates"])),
+            "language server exited unexpectedly"
         );
         assert_eq!(
             failure_message(&crashed(&[])),

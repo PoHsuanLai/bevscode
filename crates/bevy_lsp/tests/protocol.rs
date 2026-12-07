@@ -704,3 +704,33 @@ fn a_crash_carries_the_servers_last_stderr_lines() {
         ]]
     );
 }
+
+/// A line on stderr that lands after the server's exit status (here, from
+/// a child that outlives it, as a launcher's can) still reaches the crash.
+#[test]
+fn a_crash_waits_for_the_rest_of_stderr() {
+    #[derive(Resource, Default)]
+    struct Crashes(Vec<Vec<String>>);
+    let mut app = setup_app();
+    app.init_resource::<Crashes>();
+    app.add_observer(|crash: On<LspServerCrashed>, mut seen: ResMut<Crashes>| {
+        seen.0.push(crash.stderr.clone());
+    });
+    let mut client = LspClient::new();
+    client.start(
+        "sh",
+        &[
+            "-c",
+            "(sleep 0.2; echo 'error: late' >&2) </dev/null >/dev/null & exit 1",
+        ],
+    );
+    app.world_mut().spawn(client);
+    let crashed = run_until(&mut app, Duration::from_secs(10), |app| {
+        !app.world().resource::<Crashes>().0.is_empty()
+    });
+    assert!(crashed, "no crash reported");
+    assert_eq!(
+        app.world().resource::<Crashes>().0,
+        [vec!["error: late".to_string()]]
+    );
+}

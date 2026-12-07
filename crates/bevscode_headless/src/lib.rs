@@ -20,27 +20,29 @@ pub mod script;
 pub use screenshot::{requested, HeadlessRenderPlugin, HeadlessScreenshotPlugin, HeadlessTarget};
 pub use script::{Script, ScriptConditions, ScriptConditionsAppExt, ScriptPlugin};
 
-/// Whether this run is headless (a screenshot or a script was asked for).
-pub fn is_headless() -> bool {
-    requested().is_some() || std::env::var_os("BEVSCODE_SCRIPT").is_some()
-}
-
 /// `plugins` as given, or without winit and with a script
 /// (`BEVSCODE_SCRIPT`) or a screenshot (`BEVSCODE_SCREENSHOT`) when the
 /// environment asks for one. `plugins` must include `WindowPlugin` with a
 /// primary window, whose size the frames take.
+///
+/// Going headless is said on stderr, so a variable left exported from an
+/// earlier run doesn't silently turn an app windowless.
 pub fn headless_from_env(plugins: impl PluginGroup) -> PluginGroupBuilder {
     let plugins = plugins.build();
     if let Some(script) = ScriptPlugin::from_env() {
+        eprintln!("BEVSCODE_SCRIPT is set: running headless, playing the script");
         return plugins
             .disable::<bevy::winit::WinitPlugin>()
             .add(HeadlessRenderPlugin)
             .add(script);
     }
     match HeadlessScreenshotPlugin::from_env() {
-        Some(screenshot) => plugins
-            .disable::<bevy::winit::WinitPlugin>()
-            .add(screenshot),
+        Some(screenshot) => {
+            eprintln!("BEVSCODE_SCREENSHOT is set: running headless, saving a frame");
+            plugins
+                .disable::<bevy::winit::WinitPlugin>()
+                .add(screenshot)
+        }
         None => plugins,
     }
 }

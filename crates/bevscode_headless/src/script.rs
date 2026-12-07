@@ -7,7 +7,9 @@
 //! # Comments and blank lines are skipped.
 //! until server-ready 120   # a condition the app registers, with a timeout (s)
 //! key ctrl+g               # a chord, held for one frame
-//! type 22\n                # text; \n is Enter, \t Tab, \\ a backslash
+//! type 22\n                # text; \n is Enter, \t Tab, \\ a backslash,
+//!                          # \s a space (the text is trimmed), \# a `#`
+//!                          # (a ` #` starts a comment)
 //! wait 0.5                 # seconds
 //! move 400 300             # the pointer, in the window's logical pixels
 //! click 400 300            # move, press and release the primary button
@@ -125,6 +127,7 @@ fn unescape(text: &str) -> Result<String, String> {
         match chars.next() {
             Some('n') => out.push('\n'),
             Some('t') => out.push('\t'),
+            Some('s') => out.push(' '),
             Some('\\') => out.push('\\'),
             Some('#') => out.push('#'),
             other => return Err(format!("unknown escape `\\{}`", other.unwrap_or(' '))),
@@ -419,6 +422,11 @@ mod tests {
         assert_eq!(
             Script::parse("wait 1\nfly away").unwrap_err(),
             "line 2: unknown step `fly`"
+        );
+        // Review of #78: spaces at the ends and a `#` can be typed.
+        assert_eq!(
+            Script::parse("type \\sa \\#1\\s # note").unwrap().steps[0].1,
+            Step::Type(" a #1 ".into())
         );
         assert!(Script::parse("click 1").is_err());
         assert!(Script::parse("key ctrl+nope").is_err());

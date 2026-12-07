@@ -77,7 +77,10 @@ const FUNCTION_KEYS: [(KeyCode, Key); 12] = [
 ];
 
 /// The key that types `c` (Enter for a newline, Tab for a tab), with `c`
-/// as its text.
+/// as its text. Chars whose key needs Shift, or that have no key here,
+/// press `KeyCode::Unidentified` with no Shift held: they type through
+/// their text, which is what text input reads, but can't trigger a
+/// binding on a physical key.
 pub(crate) fn typing(c: char) -> Press {
     let named = |code, logical| Press {
         code,
@@ -178,6 +181,12 @@ fn modifier(name: &str) -> Option<Press> {
 /// `ctrl+shift+f12` and the like. A key held with Ctrl, Alt or Super types
 /// nothing; with Shift alone, a letter types its capital.
 pub(crate) fn chord(spelled: &str) -> Result<Chord, String> {
+    if spelled == "+" {
+        return Ok(Chord {
+            modifiers: Vec::new(),
+            key: typing('+'),
+        });
+    }
     let mut parts: Vec<&str> = spelled.split('+').collect();
     // `ctrl++`: the key is `+`.
     if spelled.ends_with("++") {
@@ -218,6 +227,7 @@ mod tests {
         assert_eq!(c.key.logical, Key::F2);
 
         assert_eq!(chord("ctrl++").unwrap().key.text, None);
+        assert_eq!(chord("+").unwrap().key.text.as_deref(), Some("+"));
         assert!(chord("hyper+a").is_err());
         assert!(chord("ctrl+nope").is_err());
     }

@@ -1499,10 +1499,13 @@ rust-analyzer, it showed nothing at all.
 - `bevy_lsp::LspServerCrashed` carries the server's last lines on stderr
   (`stderr`), kept by the stdio transport (`TransportHandle::stderr`, a
   `StderrTail`). The crash said only "exited unexpectedly"; the reason was
-  in the debug log.
+  in the debug log. The stdio transport's `exited` now waits (up to half a
+  second) for stderr to be read to its end, so lines printed just before
+  the exit aren't lost to the race with the exit status.
 - A server crash despawned the app's editor: the crash also reaches each
   document attached to the server, and the app despawned whatever entity
-  it named. It now handles only its own clients.
+  it named. It now handles only its own clients. A server that rejects
+  `initialize` is reported the same way (it showed as starting for ever).
 - The app's layout fits its window: the column was at least as tall as the
   editor's text (a flex item's automatic minimum is its content), so with
   a long file the terminal's bottom ran off the window. `ide_layout` is the
@@ -1515,7 +1518,8 @@ rust-analyzer, it showed nothing at all.
   `BEVSCODE_SCRIPT` plays a script of keys, typing, pointer moves, clicks
   and wheel (through UI picking), waits, `until` conditions the app
   registers (`add_script_condition`, run as `SystemId`s) and shots, exiting
-  with status 1 at the first step that fails. The app registers
+  with status 1 at the first step that fails. Going headless is said on
+  stderr. The app registers
   `server-ready`, `server-failed`, `diagnostics`, `popup` and `no-popup`;
   `apps/bevscode/tour/lsp.txt` is a tour of completion, the wheel over the
   list, signature help and hover.

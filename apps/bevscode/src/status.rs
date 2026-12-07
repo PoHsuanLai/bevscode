@@ -140,7 +140,8 @@ pub(crate) fn server_ready(
         .is_some_and(LspClient::is_ready)
 }
 
-/// Fill the bar from the editor.
+/// Fill the bar from the editor (the app has one), or empty it when there
+/// is none.
 pub(crate) fn update_status_bar(
     servers: Res<LanguageServers>,
     editors: Query<EditorRow, With<CodeEditor>>,
@@ -148,11 +149,23 @@ pub(crate) fn update_status_bar(
     mut server_texts: Query<(&mut Text, &mut ThemedText), With<StatusServer>>,
     mut position_texts: Query<&mut Text, (With<StatusPosition>, Without<StatusServer>)>,
 ) {
-    let Some((file, cursor, buffer, document_of)) = editors.iter().next() else {
-        return;
+    let (status, position) = match editors.iter().next() {
+        Some((file, cursor, buffer, document_of)) => {
+            let language = file.and_then(|f| language_for(&f.0));
+            let status = ServerStatus::of(language, &servers, server_ready(document_of, &clients));
+            let rope = buffer.rope();
+            let caret = cursor.position.0.min(rope.len_chars());
+            let line = rope.char_to_line(caret);
+            let column = caret - rope.line_to_char(line);
+            let mut position = format!("Ln {}, Col {}", line + 1, column + 1);
+            if file.is_some() {
+                let name = language.map_or("Plain Text", |l| l.name);
+                position = format!("{position}    {name}");
+            }
+            (status, position)
+        }
+        None => (ServerStatus::None, String::new()),
     };
-    let language = file.and_then(|f| language_for(&f.0));
-    let status = ServerStatus::of(language, &servers, server_ready(document_of, &clients));
     for (mut text, mut color) in &mut server_texts {
         set_text(&mut text, status.text());
         let token = match status {
@@ -162,15 +175,6 @@ pub(crate) fn update_status_bar(
         if color.token != token {
             color.token = token;
         }
-    }
-    let rope = buffer.rope();
-    let caret = cursor.position.0.min(rope.len_chars());
-    let line = rope.char_to_line(caret);
-    let column = caret - rope.line_to_char(line);
-    let mut position = format!("Ln {}, Col {}", line + 1, column + 1);
-    if file.is_some() {
-        let name = language.map_or("Plain Text", |l| l.name);
-        position = format!("{position}    {name}");
     }
     for mut text in &mut position_texts {
         set_text(&mut text, position.clone());
@@ -215,12 +219,15 @@ mod tests {
         app.world_mut()
             .resource_mut::<LanguageServers>()
             .insert_for_test("rust", client);
-        app.world_mut().spawn((
-            CodeEditor,
-            OpenFile("/w/src/main.rs".into()),
-            CursorState::default(),
-            InstancedText::<RopeBuffer>::new(RopeBuffer::new("fn main() {}\n")),
-        ));
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                OpenFile("/w/src/main.rs".into()),
+                CursorState::default(),
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("fn main() {}\n")),
+            ))
+            .id();
         let server = app.world_mut().spawn(StatusServer).id();
         let position = app.world_mut().spawn(StatusPosition).id();
         app.update();
@@ -242,5 +249,11 @@ mod tests {
             app.world().get::<ThemedText>(server).unwrap().token,
             DIAGNOSTIC_WARNING
         );
+
+        // With no editor the bar is empty, not left as it was.
+        app.world_mut().despawn(editor);
+        app.update();
+        assert_eq!(text(&app, server), "");
+        assert_eq!(text(&app, position), "");
     }
 }

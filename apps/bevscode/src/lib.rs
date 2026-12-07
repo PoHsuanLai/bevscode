@@ -84,6 +84,7 @@ impl Plugin for PolicyPlugin {
             .add_observer(files::on_navigate_to_file)
             .add_observer(files::on_workspace_edit)
             .add_observer(language::forget_crashed_server)
+            .add_observer(language::forget_uninitialized_server)
             .add_systems(Startup, spawn_keymap)
             .add_systems(
                 Update,
