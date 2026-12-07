@@ -853,7 +853,10 @@ the way span decorations are.
 - `bevy_tree_sitter` no longer re-exports all of `arborium`. Each enabled
   `lang-*` feature adds a module under `bevy_tree_sitter::grammars`
   (`grammars::rust`, `grammars::python`, ...) with `language()` and
-  `HIGHLIGHTS_QUERY`. `bevy_tree_sitter::ts` is unchanged.
+  `HIGHLIGHTS_QUERY` (for `typescript`, `tsx` and `cpp` a lazily built
+  `String`: pass `.as_str()`). `bevy_tree_sitter::ts` is unchanged, and it
+  and `grammars` are all that remains of arborium's surface; depend on
+  `arborium` directly for anything else.
 
 ### Migration
 

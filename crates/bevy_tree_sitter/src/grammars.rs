@@ -1,6 +1,10 @@
 //! The bundled grammars: one module per enabled `lang-*` feature, each with
 //! arborium's `language()` and `HIGHLIGHTS_QUERY`.
 //!
+//! `HIGHLIGHTS_QUERY` is a `&'static str` for most grammars, but a lazily
+//! built `String` for the ones that combine queries (`typescript`, `tsx`,
+//! `cpp`): pass `HIGHLIGHTS_QUERY.as_str()` for those.
+//!
 //! ```ignore
 //! use bevy_tree_sitter::{grammars, TreeSitterGrammar};
 //! let rust = TreeSitterGrammar::new(

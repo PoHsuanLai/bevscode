@@ -101,7 +101,7 @@ fn run_highlights(
 
 ## Languages
 
-Grammars come from [arborium](https://crates.io/crates/arborium). Each `lang-*` feature (`lang-rust`, `lang-python`, ...) adds a module under `bevy_tree_sitter::grammars` (`grammars::rust`, `grammars::python`, ...) with `language()` and `HIGHLIGHTS_QUERY`. Build a `TreeSitterGrammar` from any `tree_sitter::Language` and highlight query, bundled or your own.
+Grammars come from [arborium](https://crates.io/crates/arborium). Each `lang-*` feature (`lang-rust`, `lang-python`, ...) adds a module under `bevy_tree_sitter::grammars` (`grammars::rust`, `grammars::python`, ...) with `language()` and `HIGHLIGHTS_QUERY` (a `&str`, or a lazily built `String` for `typescript`, `tsx` and `cpp`: use `.as_str()`). Build a `TreeSitterGrammar` from any `tree_sitter::Language` and highlight query, bundled or your own.
 
 ## What's not here
 

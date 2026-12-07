@@ -609,7 +609,7 @@ Already right: no ui/render deps; per-document components; async parse; adds no 
 3. Immutable `ParseInput` component + `On<Insert>` instead of the per-frame `ParseSourceComp(Arc<dyn>)` pull; deletes bevscode's `Arc<RwLock>` shim.
 4. `bevy_tasks::futures::check_ready` instead of `futures_lite::block_on(poll_once)`.
 5. Private fields, `dirty_rows` as ranges, `Parsing` marker, public `SyntaxParseSystems`.
-6. Drop whole-`arborium` re-export; dead `ParseSource::apply_edit`; log parser-build failures.
+6. Drop whole-`arborium` re-export; dead `ParseSource::apply_edit`; log parser-build failures. *(done: #46, #45, #43; items 1–5 above likewise landed in §8 items 1–3.)*
 
 ### bevy_markdown
 1. Optional `tree-sitter` + `lang-*` features; narrow Bevy features; `default_font` to dev-deps.
