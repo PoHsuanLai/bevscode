@@ -30,7 +30,11 @@ pub fn theme_color(theme: &UiTheme, token: &ThemeToken, context: SurfaceLevel) -
         .copied()
 }
 
-/// Adds bevscode's tokens to `props`, keeping any it already has.
+/// Adds bevscode's tokens for a **dark** theme to `props`, keeping any it
+/// already has. Syntax and diagnostic colours are dark presets, made for
+/// light text on a dark background; a light theme should set its own
+/// `bevscode.syntax.*` tokens, or leave them out so the editor picks its
+/// light preset by background.
 ///
 /// - The editor's background and text, and markdown text, follow Feathers'
 ///   pane surface and text (`surface.pane.body`, `text.default`), so a

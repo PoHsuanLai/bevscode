@@ -2,11 +2,13 @@
 //! [`ThemedMarkdown`].
 //!
 //! Runs when [`UiTheme`] changes, when a widget is marked, and when its
-//! [`ThemeContext`] changes (Feathers propagates it from containers). Each
+//! [`ThemeContext`] changes or goes (Feathers propagates it from
+//! containers). Each
 //! colour is the token's if the theme has it, else the widget's own: its
 //! derived decoration colours, or its defaults. So the result depends on
 //! the theme alone, and switching to a theme without a token undoes it.
 
+use bevy::ecs::entity::EntityHashSet;
 use bevy::feathers::theme::{SurfaceLevel, ThemeContext, ThemeToken, UiTheme};
 use bevy::prelude::*;
 use bevy_code_editor::diagnostics::DiagnosticColors;
@@ -33,6 +35,61 @@ pub struct ThemedEditor;
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ThemedMarkdown;
+
+/// Sets a node's `BackgroundColor` from a theme token, or `fallback` when
+/// the theme lacks it (unlike Feathers' `ThemeBackgroundColor`, which
+/// shows fuchsia). The [`code_editor`](crate::code_editor) row uses it so
+/// the gutter sits on the editor's colour.
+#[derive(Component, Clone, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
+#[require(BackgroundColor)]
+pub struct ThemedBackground {
+    pub token: ThemeToken,
+    pub fallback: Color,
+}
+
+/// Entities to re-sync this frame without a theme change: those whose
+/// `ThemeContext` was removed (reparented out of a container).
+fn removed_contexts(removed: &mut RemovedComponents<ThemeContext>) -> EntityHashSet {
+    removed.read().collect()
+}
+
+/// Whether an entity needs its colours rewritten: the theme changed, its
+/// marker was added or changed, or its surface context changed or went.
+fn needs_sync<T: Component>(
+    theme_changed: bool,
+    marker: &Ref<T>,
+    context: &Option<Ref<ThemeContext>>,
+    removed: &EntityHashSet,
+    entity: Entity,
+) -> bool {
+    theme_changed
+        || marker.is_changed()
+        || context.as_ref().is_some_and(|c| c.is_changed())
+        || removed.contains(&entity)
+}
+
+type BackgroundItem = (
+    Entity,
+    Ref<'static, ThemedBackground>,
+    Option<Ref<'static, ThemeContext>>,
+    &'static mut BackgroundColor,
+);
+
+pub(crate) fn sync_backgrounds(
+    theme: Res<UiTheme>,
+    mut removed: RemovedComponents<ThemeContext>,
+    mut nodes: Query<BackgroundItem>,
+) {
+    let removed = removed_contexts(&mut removed);
+    for (entity, themed, context, mut background) in &mut nodes {
+        if !needs_sync(theme.is_changed(), &themed, &context, &removed, entity) {
+            continue;
+        }
+        let look = Lookup::new(&theme, context.as_deref());
+        background.set_if_neq(BackgroundColor(look.or(&themed.token, themed.fallback)));
+    }
+}
 
 /// Looks tokens up in one theme and surface.
 struct Lookup<'a> {
@@ -72,9 +129,11 @@ type EditorItem = (
 
 pub(crate) fn sync_editors(
     theme: Res<UiTheme>,
+    mut removed: RemovedComponents<ThemeContext>,
     mut editors: Query<EditorItem>,
     mut commands: Commands,
 ) {
+    let removed = removed_contexts(&mut removed);
     for (
         entity,
         marker,
@@ -88,8 +147,7 @@ pub(crate) fn sync_editors(
         syntax,
     ) in &mut editors
     {
-        let context_changed = context.as_ref().is_some_and(|c| c.is_changed());
-        if !(theme.is_changed() || marker.is_added() || context_changed) {
+        if !needs_sync(theme.is_changed(), &marker, &context, &removed, entity) {
             continue;
         }
         let look = Lookup::new(&theme, context.as_deref());
@@ -161,12 +219,13 @@ type MarkdownItem = (
 
 pub(crate) fn sync_markdown(
     theme: Res<UiTheme>,
+    mut removed: RemovedComponents<ThemeContext>,
     mut views: Query<MarkdownItem>,
     mut commands: Commands,
 ) {
+    let removed = removed_contexts(&mut removed);
     for (entity, marker, context, mut text, mut colors, code) in &mut views {
-        let context_changed = context.as_ref().is_some_and(|c| c.is_changed());
-        if !(theme.is_changed() || marker.is_added() || context_changed) {
+        if !needs_sync(theme.is_changed(), &marker, &context, &removed, entity) {
             continue;
         }
         let look = Lookup::new(&theme, context.as_deref());
@@ -191,6 +250,7 @@ pub(crate) fn sync_markdown(
             }
         };
         set(&SYNTAX_KEYWORD, &mut themed.keyword);
+        // Markdown has no control-flow colour of its own.
         set(&SYNTAX_FUNCTION, &mut themed.function);
         set(&SYNTAX_TYPE, &mut themed.type_name);
         set(&SYNTAX_VARIABLE, &mut themed.variable);

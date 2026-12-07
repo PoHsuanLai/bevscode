@@ -6,9 +6,11 @@ use bevy_code_editor::gutter::{
     ChangeBars, EditorPartOf, FoldGutter, GlyphMargin, GutterSeparator, LineNumbers,
 };
 use bevy_code_editor::prelude::CodeEditor;
+use bevy_code_editor::settings::DEFAULT_BACKGROUND;
 use bevy_markdown::MarkdownSource;
 
-use crate::sync::{ThemedEditor, ThemedMarkdown};
+use crate::sync::{ThemedBackground, ThemedEditor, ThemedMarkdown};
+use crate::tokens;
 
 /// A themed code editor with the standard gutter: a row of `GlyphMargin`,
 /// `LineNumbers`, `FoldGutter`, `ChangeBars` and `GutterSeparator`, then
@@ -25,6 +27,11 @@ pub fn code_editor() -> impl Scene {
         Node {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Stretch,
+        }
+        // The gutter parts have no background of their own.
+        ThemedBackground {
+            token: tokens::EDITOR_BG,
+            fallback: DEFAULT_BACKGROUND,
         }
         Children [
             GlyphMargin EditorPartOf(#editor)

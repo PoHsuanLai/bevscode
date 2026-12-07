@@ -38,7 +38,7 @@ mod theme;
 pub mod tokens;
 
 pub use scenes::{code_editor, markdown};
-pub use sync::{ThemedEditor, ThemedMarkdown};
+pub use sync::{ThemedBackground, ThemedEditor, ThemedMarkdown};
 pub use theme::{dark_theme, extend_dark_theme, theme_color};
 
 /// Where the theme is written into the widgets.
@@ -49,29 +49,32 @@ pub enum BevscodeSystems {
     SyncTheme,
 }
 
-/// Syncs theme tokens into [`ThemedEditor`] and [`ThemedMarkdown`] widgets.
-/// Needs Feathers' [`UiTheme`] (`FeathersPlugins`).
+/// Syncs theme tokens into [`ThemedEditor`], [`ThemedMarkdown`] and
+/// [`ThemedBackground`] entities from Feathers' [`UiTheme`] (inserting an
+/// empty one if the app has none yet, so a theme inserted later, from a
+/// `Startup` system say, still applies).
 pub struct BevscodePlugin;
 
 impl Plugin for BevscodePlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<ThemedEditor>()
             .register_type::<ThemedMarkdown>()
+            .register_type::<ThemedBackground>()
+            // Feathers inits it too; without Feathers every token falls
+            // back to the widgets' own colours until the app inserts one.
+            .init_resource::<UiTheme>()
             .configure_sets(
                 PostUpdate,
                 BevscodeSystems::SyncTheme.before(bevy_markdown::MarkdownSystems::Rebuild),
             )
             .add_systems(
                 PostUpdate,
-                (sync::sync_editors, sync::sync_markdown).in_set(BevscodeSystems::SyncTheme),
+                (
+                    sync::sync_editors,
+                    sync::sync_markdown,
+                    sync::sync_backgrounds,
+                )
+                    .in_set(BevscodeSystems::SyncTheme),
             );
-    }
-
-    fn finish(&self, app: &mut App) {
-        assert!(
-            app.world().contains_resource::<UiTheme>(),
-            "BevscodePlugin needs Feathers' `UiTheme`: add `bevy::feathers::FeathersPlugins` \
-             (or `FeathersCorePlugin`), or insert `UiTheme(bevscode::dark_theme())`."
-        );
     }
 }

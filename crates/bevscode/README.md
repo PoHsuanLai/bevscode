@@ -26,8 +26,9 @@ App::new()
 - **Tokens** (`bevscode::tokens`): `bevscode.editor.*`,
   `bevscode.diagnostic.*`, `bevscode.syntax.*` and `bevscode.markdown.*`,
   in Feathers' token namespace.
-- **Dark theme**: `extend_dark_theme(&mut props)` adds them to any theme,
-  keeping tokens it already has. `dark_theme()` is Feathers' dark theme
+- **Dark theme**: `extend_dark_theme(&mut props)` adds dark defaults for
+  them to a dark theme, keeping tokens it already has (a light theme sets
+  its own syntax tokens, or none, and the editor picks its light preset). `dark_theme()` is Feathers' dark theme
   with them. The editor's background and text follow Feathers' pane surface
   and text. Decoration and markdown accent colours are left to the widgets,
   which derive them from text and background.
@@ -37,7 +38,9 @@ App::new()
   fuchsia, so a theme written without bevscode's tokens still looks right.
   Containers' `ThemeContext` picks surface overrides.
 - **Scenes**: `code_editor()` is the editor with its standard gutter row.
-  `markdown(source)` is a markdown view. Both are themed.
+  `markdown(source)` is a markdown view. Both are themed; the editor row's
+  background (behind the gutter) follows `bevscode.editor.bg` through
+  `ThemedBackground`, which any node can use.
 
 `BevscodePlugin` adds no other crate's plugins. Add Feathers and the
 widgets' plugins yourself.

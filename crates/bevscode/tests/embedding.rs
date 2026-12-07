@@ -231,6 +231,8 @@ fn the_code_editor_scene_links_its_parts() {
         );
     }
     assert!(world.get::<LineNumbers>(children[1]).is_some());
+    // The row behind the gutter has the editor's colour.
+    assert_eq!(world.get::<BackgroundColor>(row).unwrap().0, pane_body());
     assert_eq!(world.get::<BackgroundColor>(editor).unwrap().0, pane_body());
 }
 
@@ -252,90 +254,172 @@ fn the_markdown_scene_is_a_themed_view() {
     assert_eq!(world.get::<TextColor>(view).unwrap().0, text_default());
 }
 
+/// Without Feathers the plugin inits an empty theme, so a theme the app
+/// inserts later (from `Startup`, say) still applies.
 #[test]
-#[should_panic(expected = "FeathersPlugins")]
-fn the_plugin_names_feathers_when_the_theme_is_missing() {
+fn a_theme_inserted_after_startup_applies() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, BevscodePlugin));
     app.finish();
+    let editor = app.world_mut().spawn((CodeEditor, ThemedEditor)).id();
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(editor).unwrap().0,
+        DEFAULT_BACKGROUND
+    );
+    app.world_mut()
+        .insert_resource(UiTheme(bevscode::dark_theme()));
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(editor).unwrap().0,
+        pane_body()
+    );
+}
+
+/// A theme with only the keyword token keeps the light preset's separate
+/// control-flow colour.
+#[test]
+fn one_syntax_token_keeps_the_presets_other_colours() {
+    let blue = Color::srgb(0.0, 0.0, 0.8);
+    let theme = ThemeProps::new_non_contextual(HashMap::from([
+        (tokens::EDITOR_BG, Color::WHITE),
+        (tokens::SYNTAX_KEYWORD, blue),
+    ]));
+    let mut app = app(theme);
+    let editor = app.world_mut().spawn((CodeEditor, ThemedEditor)).id();
+    app.update();
+    let syntax = app.world().get::<SyntaxColors>(editor).unwrap();
+    assert_eq!(syntax.color_for("keyword"), Some(blue));
+    assert_eq!(
+        syntax.color_for("conditional"),
+        SyntaxColors::light().color_for("conditional")
+    );
+    assert_ne!(syntax.color_for("conditional"), Some(blue));
+}
+
+/// Leaving a container (its `ThemeContext` removed) goes back to the base
+/// surface's colours.
+#[test]
+fn losing_the_surface_context_restyles() {
+    let raised = Color::srgb(0.3, 0.3, 0.3);
+    let mut theme = bevscode::dark_theme();
+    theme.semantic_overrides.insert(
+        SurfaceLevel::Highest,
+        HashMap::from([(semantic::SURFACE_PANE_BODY, raised)]),
+    );
+    let mut app = app(theme);
+    let editor = app
+        .world_mut()
+        .spawn((
+            CodeEditor,
+            ThemedEditor,
+            ThemeContext(SurfaceLevel::Highest),
+        ))
+        .id();
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(editor).unwrap().0,
+        raised
+    );
+    app.world_mut().entity_mut(editor).remove::<ThemeContext>();
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(editor).unwrap().0,
+        pane_body()
+    );
 }
 
 /// The layering rule (design §3): no workspace crate but this one depends
 /// on Feathers, and nothing depends on the crates the styled layer
-/// replaced.
+/// replaced. Read from the manifests (`cargo metadata --no-deps`, no
+/// network) and `Cargo.lock`.
 #[test]
 fn only_bevscode_depends_on_feathers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cargo = |args: &[&str]| -> String {
-        let output = Command::new(env!("CARGO"))
-            .args(args)
-            .arg("--offline")
-            .current_dir(&root)
-            .output()
-            .expect("run cargo");
-        assert!(
-            output.status.success(),
-            "cargo {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let tree = |package: &str| {
-        cargo(&[
-            "tree",
-            "-p",
-            package,
-            "--all-features",
-            "-e",
-            "normal,build",
-            "--prefix",
-            "none",
-            "-f",
-            "{p}",
-        ])
-    };
-    let depends_on = |tree: &str, name: &str| {
-        tree.lines()
-            .any(|line| line.split(' ').next() == Some(name))
-    };
-
-    let metadata: serde_json::Value =
-        serde_json::from_str(&cargo(&["metadata", "--format-version", "1", "--no-deps"])).unwrap();
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(&root)
+        .output()
+        .expect("run cargo metadata");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let packages = metadata["packages"].as_array().unwrap();
     let crates_dir = root.join("crates").canonicalize().unwrap();
-    let crates: Vec<String> = metadata["packages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|p| {
-            Path::new(p["manifest_path"].as_str().unwrap())
-                .canonicalize()
-                .unwrap()
-                .starts_with(&crates_dir)
+    let in_crates = |p: &serde_json::Value| {
+        Path::new(p["manifest_path"].as_str().unwrap())
+            .canonicalize()
+            .unwrap()
+            .starts_with(&crates_dir)
+    };
+    // Normal and build dependencies (dev-dependencies don't ship).
+    let shipped = |p: &serde_json::Value| -> Vec<serde_json::Value> {
+        p["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["kind"].as_str() != Some("dev"))
+            .cloned()
+            .collect()
+    };
+    let feathers_directly = |p: &serde_json::Value| {
+        shipped(p).iter().any(|d| {
+            let name = d["name"].as_str().unwrap();
+            name == "bevy_feathers"
+                || (name == "bevy"
+                    && d["features"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f.as_str() == Some("bevy_feathers")))
         })
-        .map(|p| p["name"].as_str().unwrap().to_string())
+    };
+    // Through other workspace crates too: grow the set to a fixed point.
+    let mut reach: Vec<&str> = packages
+        .iter()
+        .filter(|p| feathers_directly(p))
+        .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert!(crates.iter().any(|c| c == "bevy_code_editor"), "{crates:?}");
+    loop {
+        let more: Vec<&str> = packages
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .filter(|name| !reach.contains(name))
+            .filter(|name| {
+                let package = packages.iter().find(|p| p["name"] == *name).unwrap();
+                shipped(package)
+                    .iter()
+                    .any(|d| reach.contains(&d["name"].as_str().unwrap()))
+            })
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        reach.extend(more);
+    }
 
-    assert!(depends_on(&tree("bevscode"), "bevy_feathers"));
-    for name in crates.iter().filter(|c| *c != "bevscode") {
+    assert!(reach.contains(&"bevscode"));
+    let crates: Vec<&str> = packages
+        .iter()
+        .filter(|p| in_crates(p))
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(crates.contains(&"bevy_code_editor"), "{crates:?}");
+    for name in crates.iter().filter(|c| **c != "bevscode") {
         assert!(
-            !depends_on(&tree(name), "bevy_feathers"),
+            !reach.contains(name),
             "{name} depends on bevy_feathers; only bevscode may"
         );
     }
 
-    let workspace = cargo(&[
-        "tree",
-        "--workspace",
-        "--all-features",
-        "-e",
-        "normal,build,dev",
-        "--prefix",
-        "none",
-        "-f",
-        "{p}",
-    ]);
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
     for gone in ["tempera", "bevy_resvg", "bevy_ui_text_input"] {
-        assert!(!depends_on(&workspace, gone), "something depends on {gone}");
+        assert!(
+            !lock.contains(&format!("name = \"{gone}\"\n")),
+            "something depends on {gone}"
+        );
     }
 }

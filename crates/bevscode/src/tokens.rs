@@ -6,6 +6,10 @@
 //! to being derived from the text and background, and the rest go back to
 //! the widget's defaults. [`extend_dark_theme`](crate::extend_dark_theme)
 //! adds the ones a dark theme needs.
+//!
+//! Tokens are read in the widget's surface context: Feathers'
+//! [`ThemeContext`](bevy::feathers::theme::ThemeContext), propagated from
+//! containers, picks the theme's overrides for that surface.
 
 use bevy::feathers::theme::ThemeToken;
 
@@ -57,8 +61,11 @@ pub const DIAGNOSTIC_HINT: ThemeToken = ThemeToken::new_static("bevscode.diagnos
 
 // Syntax (editor captures and markdown code blocks)
 
-/// Keywords and control flow.
+/// Keywords.
 pub const SYNTAX_KEYWORD: ThemeToken = ThemeToken::new_static("bevscode.syntax.keyword");
+/// Control-flow keywords (`if`, `while`, `return`, ...). Editor only:
+/// markdown code blocks colour them as keywords.
+pub const SYNTAX_CONTROL: ThemeToken = ThemeToken::new_static("bevscode.syntax.control");
 /// Functions and methods.
 pub const SYNTAX_FUNCTION: ThemeToken = ThemeToken::new_static("bevscode.syntax.function");
 /// Types, modules and namespaces.
@@ -88,17 +95,13 @@ pub const SYNTAX_EMBEDDED: ThemeToken = ThemeToken::new_static("bevscode.syntax.
 
 /// Each syntax token with the editor captures it colours. A capture's
 /// dotted children without their own entry follow it
-/// (`keyword` → `keyword.return`).
+/// (`keyword` → `keyword.return`). The groups match the editor's presets,
+/// so a theme with one token keeps the preset's other distinctions.
 pub const SYNTAX_CAPTURES: &[(ThemeToken, &[&str])] = &[
+    (SYNTAX_KEYWORD, &["keyword"]),
     (
-        SYNTAX_KEYWORD,
-        &[
-            "keyword",
-            "keyword.control",
-            "conditional",
-            "repeat",
-            "exception",
-        ],
+        SYNTAX_CONTROL,
+        &["keyword.control", "conditional", "repeat", "exception"],
     ),
     (SYNTAX_FUNCTION, &["function", "method"]),
     (
