@@ -58,12 +58,34 @@ commands.entity(reply).insert(MarkdownDocument(blocks_so_far));
 
 - Headings, H1 to H6
 - Paragraphs, with **bold**, *italic*, `inline code` and links
-- Fenced code blocks, optionally syntax-highlighted
-- Ordered and unordered lists, including nested ones
+- Fenced code blocks, syntax-highlighted
+- Ordered lists (from any start number), bulleted lists, nested lists and GFM task lists
 - Blockquotes
 - Horizontal rules
+- GFM tables, with column alignment
+- Images: an image on its own line becomes an `ImageBlock` node showing its alt text, which you can swap for the picture (below); an image among text is drawn as its alt text
 
-Strikethrough, tables, images and task lists are not rendered yet.
+Strikethrough is not rendered yet.
+
+### Block markers
+
+Each block node carries a marker component from `bevy_markdown::blocks`: `Heading { level }`, `Paragraph`, `CodeBlock { lang }`, `Quote`, `List { start }`, `ListItem { checked }`, `TaskCheckbox` (plus Bevy's `Checked` when ticked), `Rule`, `Table { columns }`, `TableCell { row, column, header }` and `ImageBlock { src, title, alt }`. Query them to style or replace parts of a document. The crate loads no images, so to show them, observe `ImageBlock`:
+
+```rust
+fn load_images(
+    added: On<Add<ImageBlock>>,
+    blocks: Query<&ImageBlock>,
+    assets: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let entity = added.event().entity;
+    let Ok(block) = blocks.get(entity) else { return };
+    commands
+        .entity(entity)
+        .remove::<Text>() // the alt text
+        .insert(ImageNode::new(assets.load(block.src.clone())));
+}
+```
 
 ## Theming
 
@@ -128,7 +150,7 @@ The crate enables only the Bevy features it uses (`bevy_ui`, `bevy_text`, `bevy_
 
 ## Parsing without rendering
 
-`bevy_markdown::parse(source)` (or `MarkdownDocument::parse`) returns the document as a `Vec<Block>` of headings, paragraphs, code blocks, lists, blockquotes and rules, with `Inline` runs. Use it to build your own view, or to inspect a document without spawning anything.
+`bevy_markdown::parse(source)` (or `MarkdownDocument::parse`) returns the document as a `Vec<Block>` of headings, paragraphs, code blocks, lists, blockquotes, rules and tables, with `Inline` runs. Use it to build your own view, or to inspect a document without spawning anything.
 
 ## Example
 

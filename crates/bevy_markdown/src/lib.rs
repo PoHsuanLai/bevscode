@@ -46,6 +46,7 @@
 //! app needs Bevy's UI rendering (`bevy_ui_render`) and a font (Bevy's
 //! `default_font` feature, or [`MarkdownFonts`]).
 
+pub mod blocks;
 pub mod highlight;
 pub mod parse;
 pub mod spawn;
@@ -56,7 +57,7 @@ pub mod theme;
 use bevy::prelude::*;
 
 pub use highlight::{CodeColors, CodeHighlighter, CodeSpan, MarkdownHighlighter, NoHighlight};
-pub use parse::{parse, Block, Inline, InlineStyle};
+pub use parse::{parse, Block, ColumnAlignment, Inline, InlineStyle, ListEntry};
 pub use spawn::{spawn_markdown, MarkdownLink};
 pub use theme::{MarkdownColors, MarkdownFonts, MarkdownScales, MarkdownSpacing, MarkdownTheme};
 
@@ -135,6 +136,7 @@ pub struct BevyMarkdownPlugin;
 
 impl Plugin for BevyMarkdownPlugin {
     fn build(&self, app: &mut App) {
+        blocks::register(app);
         app.register_type::<Markdown>()
             .register_type::<MarkdownSource>()
             .register_type::<MarkdownDocument>()
@@ -142,6 +144,8 @@ impl Plugin for BevyMarkdownPlugin {
             .register_type::<Block>()
             .register_type::<Inline>()
             .register_type::<InlineStyle>()
+            .register_type::<ListEntry>()
+            .register_type::<ColumnAlignment>()
             .add_observer(parse_source)
             .add_observer(mark_stale::<MarkdownDocument>)
             .add_observer(mark_stale::<Markdown>)
