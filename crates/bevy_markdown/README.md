@@ -44,9 +44,9 @@ fn main() {
 |---|---|
 | **`MarkdownDocument(Vec<Block>)`** | The model: the parsed document. Immutable: insert a new one to change it. `Reflect` and `Clone`. |
 | **`MarkdownSource(String)`** | CommonMark text. Each insert parses it into the entity's `MarkdownDocument`. |
-| **`Markdown`** | The view: draws the entity's document as `Node`/`Text`/`TextSpan` children, rebuilt when the document is replaced or a theme component changes. |
+| **`Markdown`** | The view: draws the entity's document as `Node`/`Text`/`TextSpan` children. Inserting the view or a new document, or changing a theme component, rebuilds it once that frame, in `MarkdownSystems::Rebuild` (`PostUpdate`, before UI layout). |
 
-`MarkdownSource` brings `Markdown`, and `Markdown` brings an empty document and the theme components, so one `MarkdownSource` is enough. A provider that already has structure (a language server, a chat stream appending to a reply) can skip CommonMark and insert `MarkdownDocument` blocks directly:
+Use either a `MarkdownSource` or documents you insert yourself: each source insert replaces the document. `MarkdownSource` brings `Markdown`, and `Markdown` brings an empty document and the theme components, so one `MarkdownSource` is enough. A provider that already has structure (a language server, a chat stream appending to a reply) can skip CommonMark and insert `MarkdownDocument` blocks directly:
 
 ```rust
 commands.spawn((Markdown, MarkdownDocument::parse("Streaming…")));

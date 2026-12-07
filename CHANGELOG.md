@@ -875,9 +875,10 @@ the way span decorations are.
   immutable, `Reflect` and `Clone`. A provider can insert one directly.
 - `MarkdownSource(String)` is CommonMark text; each insert parses it into
   the entity's document.
-- `Markdown` is the view, now a marker: it draws the entity's document and
-  is rebuilt by an observer when a new document is inserted (or when a
-  theme component changes).
+- `Markdown` is the view, now a marker: it draws the entity's document.
+  Inserting the view or a new document marks it `MarkdownStale`, and
+  `MarkdownSystems::Rebuild` (`PostUpdate`, before UI layout) rebuilds each
+  stale or re-themed view once per frame.
 - `Block`, `Inline` and `InlineStyle` are `Reflect`; the new components are
   registered by `BevyMarkdownPlugin`. `spawn_markdown` takes `&[Block]`.
 

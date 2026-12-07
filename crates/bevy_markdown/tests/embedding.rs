@@ -183,3 +183,51 @@ fn the_document_is_reflected() {
     let cloned = document.reflect_clone().unwrap();
     assert!(cloned.reflect_partial_eq(&document).unwrap());
 }
+
+/// A theme change in the same frame as a new document still lands.
+#[test]
+fn a_theme_change_with_a_new_document_still_restyles() {
+    let mut app = host_app();
+    let view = spawn_document(&mut app, "one", LIGHT_TEXT);
+    app.update();
+
+    app.world_mut()
+        .entity_mut(view)
+        .insert(MarkdownSource::from("two"));
+    app.world_mut()
+        .get_mut::<MarkdownColors>(view)
+        .unwrap()
+        .text = DARK_TEXT;
+    app.update();
+    let drawn = spans(&mut app, view);
+    assert_eq!(joined(&drawn), "two");
+    assert!(drawn.iter().all(|(_, c)| *c == DARK_TEXT));
+}
+
+/// A view added to an entity that already holds a document draws it.
+#[test]
+fn a_view_added_after_its_document_draws_it() {
+    let mut app = host_app();
+    let entity = app
+        .world_mut()
+        .spawn(MarkdownDocument(vec![text_block("late view")]))
+        .id();
+    app.world_mut().entity_mut(entity).insert(Markdown);
+    app.update();
+    assert_eq!(joined(&spans(&mut app, entity)), "late view");
+}
+
+/// However many times a view is marked in a frame (its default document,
+/// then the parsed one), it is built once.
+#[test]
+fn a_new_source_builds_its_view_once() {
+    #[derive(Resource, Default)]
+    struct TextsSpawned(usize);
+    let mut app = host_app();
+    app.init_resource::<TextsSpawned>();
+    app.add_observer(|_: On<Add<Text>>, mut n: ResMut<TextsSpawned>| n.0 += 1);
+    let view = spawn_document(&mut app, "hello", LIGHT_TEXT);
+    app.update();
+    assert_eq!(joined(&spans(&mut app, view)), "hello");
+    assert_eq!(app.world().resource::<TextsSpawned>().0, 1);
+}

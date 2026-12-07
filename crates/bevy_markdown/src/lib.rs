@@ -80,7 +80,9 @@ impl MarkdownDocument {
 }
 
 /// CommonMark source: each insert parses it into the entity's
-/// [`MarkdownDocument`]. Immutable: insert a new one to change it.
+/// [`MarkdownDocument`], replacing whatever document was there. Use either a
+/// source or documents you insert yourself, not both. Immutable: insert a
+/// new one to change it.
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Default, Debug, PartialEq, Clone)]
 #[component(immutable)]
@@ -94,8 +96,9 @@ impl<S: Into<String>> From<S> for MarkdownSource {
 }
 
 /// The view: draws the entity's [`MarkdownDocument`] as `Node`/`Text`/
-/// `TextSpan` children, rebuilt when the document is replaced or a theme
-/// component changes.
+/// `TextSpan` children, rebuilt (once per frame, in
+/// [`MarkdownSystems::Rebuild`]) when the view or its document is inserted
+/// or a theme component changes.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug, Clone)]
 #[require(
@@ -108,8 +111,21 @@ impl<S: Into<String>> From<S> for MarkdownSource {
 )]
 pub struct Markdown;
 
-/// Adds the observers that parse sources and rebuild views, and the system
-/// that rebuilds a view whose theme changed. Adds no other plugin.
+/// The view's children are out of date: inserted when the view or its
+/// document is, cleared by [`MarkdownSystems::Rebuild`].
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
+pub struct MarkdownStale;
+
+/// Where views are rebuilt: in [`PostUpdate`], before UI layout, so a view
+/// changed this frame is laid out this frame.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MarkdownSystems {
+    Rebuild,
+}
+
+/// Adds the observers that parse sources and mark views stale, and the
+/// system that rebuilds stale or re-themed views. Adds no other plugin.
 pub struct BevyMarkdownPlugin;
 
 impl Plugin for BevyMarkdownPlugin {
@@ -117,12 +133,18 @@ impl Plugin for BevyMarkdownPlugin {
         app.register_type::<Markdown>()
             .register_type::<MarkdownSource>()
             .register_type::<MarkdownDocument>()
+            .register_type::<MarkdownStale>()
             .register_type::<Block>()
             .register_type::<Inline>()
             .register_type::<InlineStyle>()
             .add_observer(parse_source)
-            .add_observer(rebuild_on_new_document)
-            .add_systems(Update, rebuild_on_theme_change);
+            .add_observer(mark_stale::<MarkdownDocument>)
+            .add_observer(mark_stale::<Markdown>)
+            .configure_sets(
+                PostUpdate,
+                MarkdownSystems::Rebuild.before(bevy::ui::UiSystems::Prepare),
+            )
+            .add_systems(PostUpdate, rebuild_views.in_set(MarkdownSystems::Rebuild));
     }
 }
 
@@ -132,6 +154,9 @@ type ThemeChanged = Or<(
     Changed<MarkdownSpacing>,
     Changed<MarkdownScales>,
 )>;
+
+/// Marked stale, or re-themed.
+type NeedsRebuild = Or<(With<MarkdownStale>, ThemeChanged)>;
 
 fn parse_source(
     inserted: On<Insert<MarkdownSource>>,
@@ -146,26 +171,29 @@ fn parse_source(
     }
 }
 
-fn rebuild_on_new_document(
-    inserted: On<Insert<MarkdownDocument>>,
+/// A new view or document: rebuild the view this frame.
+fn mark_stale<C: Component>(
+    inserted: On<Insert<C>>,
     views: Query<(), With<Markdown>>,
     mut commands: Commands,
 ) {
     let entity = inserted.event().entity;
     if views.contains(entity) {
-        commands.entity(entity).queue_silenced(rebuild_view);
+        commands.entity(entity).try_insert(MarkdownStale);
     }
 }
 
-/// A theme change alone (a new document is handled by its observer).
-fn rebuild_on_theme_change(
-    views: Query<(Entity, Ref<MarkdownDocument>), (With<Markdown>, ThemeChanged)>,
+/// Rebuilds each stale or re-themed view once, however many times it was
+/// marked this frame.
+fn rebuild_views(
+    views: Query<Entity, (With<Markdown>, NeedsRebuild)>,
     mut commands: Commands,
 ) {
-    for (entity, document) in &views {
-        if !document.is_changed() {
-            commands.entity(entity).queue_silenced(rebuild_view);
-        }
+    for entity in &views {
+        commands
+            .entity(entity)
+            .queue_silenced(rebuild_view)
+            .try_remove::<MarkdownStale>();
     }
 }
 
@@ -206,6 +234,6 @@ pub mod prelude {
     pub use crate::{
         BevyMarkdownPlugin, CodeHighlighter, Markdown, MarkdownColors, MarkdownDocument,
         MarkdownFonts, MarkdownHighlighter, MarkdownLink, MarkdownScales, MarkdownSource,
-        MarkdownSpacing, NoHighlight,
+        MarkdownSpacing, MarkdownSystems, NoHighlight,
     };
 }
