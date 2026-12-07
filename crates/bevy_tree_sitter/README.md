@@ -13,48 +13,47 @@ What this crate is **not** for: deciding what color a `keyword` should be (that'
 
 ## Architecture
 
-The integration is per-entity components. Put a `TreeSitterGrammar`, a `ParseSourceComp` and a `SyntaxTree` on an entity; `TreeSitterPlugin` parses it off the main thread and triggers `SyntaxTreeUpdated` on the entity each time a new tree lands.
+The integration is per-entity components. Put a `TreeSitterGrammar` and a `ParseInput` on an entity (it brings a `SyntaxTree`); `TreeSitterPlugin` parses it off the main thread and triggers `SyntaxTreeUpdated` on the entity each time a new tree lands.
 
 | Item | What it is |
 |---|---|
 | **`TreeSitterGrammar`** | Grammar + highlight query. |
-| **`ParseSourceComp(Arc<dyn ParseSource>)`** | Your buffer: `content_version() -> u64` and `snapshot() -> Rope`. A version bump starts a parse. |
-| **`SyntaxTree`** | The latest tree (`tree()`), the source version it was parsed from (`content_version()`) and a counter bumped per landed tree (`tree_version()`). Report edits with `edit(InputEdit)`. Not `Reflect` (`tree_sitter::Tree` doesn't implement it). |
+| **`ParseInput(Rope)`** | The text to parse. Immutable: insert a new one per change (a `Rope` clone shares its chunks). Each insert is one input version and asks for a parse. |
+| **`SyntaxTree`** | The latest tree (`tree()`), the input version it was parsed from (`content_version()`, `None` before the first parse), the latest input version (`input_version()`) and a counter bumped per landed tree (`tree_version()`). Report edits with `edit(InputEdit)`. Not `Reflect` (`tree_sitter::Tree` doesn't implement it). |
 | **`SyntaxTreeUpdated { entity, changed_rows }`** | `EntityEvent` triggered when a parse lands. `changed_rows` is the rows its edits touched (end exclusive), or `None` for a full parse. |
 | **`Parsing`** | Marker on an entity while its parse runs. |
-| **`SyntaxParseSystems`** | The `Update` set parses start and land in. Order source edits `.before(SyntaxParseSystems)`. |
+| **`SyntaxParseSystems`** | The `Update` set parses start and land in. Insert inputs `.before(SyntaxParseSystems)` to parse them that frame. |
 
 One parse runs per entity at a time; entities parse concurrently. The plugin adds no other plugin; it needs Bevy's `TaskPoolPlugin` (part of `MinimalPlugins` and `DefaultPlugins`).
 
 ## Quick start
 
 ```rust
-use std::sync::{Arc, RwLock};
 use bevy::prelude::*;
 use bevy_tree_sitter::prelude::*;
 use ropey::Rope;
 
-struct MyBuffer { rope: Rope, version: u64 }
-
-struct MyParseSource(Arc<RwLock<MyBuffer>>);
-impl ParseSource for MyParseSource {
-    fn content_version(&self) -> u64 { self.0.read().unwrap().version }
-    fn snapshot(&self) -> Rope { self.0.read().unwrap().rope.clone() }
-}
-
 fn setup(mut commands: Commands) {
-    let buf = Arc::new(RwLock::new(MyBuffer {
-        rope: Rope::from_str("fn main() {}"),
-        version: 1,
-    }));
     commands.spawn((
         TreeSitterGrammar::new(
             arborium::lang_rust::language().into(),
             arborium::lang_rust::HIGHLIGHTS_QUERY,
         ),
-        SyntaxTree::default(),
-        ParseSourceComp::new(MyParseSource(buf)),
+        ParseInput(Rope::from_str("fn main() {}")),
     ));
+}
+
+// On every change: report the edit (without flagging the tree as changed;
+// new trees are announced by `SyntaxTreeUpdated`), then hand over the text.
+fn on_change(
+    commands: &mut Commands,
+    entity: Entity,
+    tree: &mut Mut<SyntaxTree>,
+    edit: ts::InputEdit,
+    text: Rope,
+) {
+    tree.bypass_change_detection().edit(edit);
+    commands.entity(entity).insert(ParseInput(text));
 }
 
 fn main() {
@@ -72,7 +71,7 @@ fn main() {
 
 ## Incremental parsing
 
-Report every change to the text with `SyntaxTree::edit(InputEdit)`, in order, in the same step that bumps the source's version (through `bypass_change_detection`). The tree is shifted at once, so highlight queries stay roughly aligned while the re-parse runs, and the next parse reuses it. Edits reported while a parse runs are replayed onto its result. A version bump with no edits reported gets a full parse, and so does an edit of more than 64 KiB. `byte_to_point` builds the `ts::Point`s of an `InputEdit` from a rope.
+Report every change to the text with `SyntaxTree::edit(InputEdit)`, in order, in the same step that inserts the new `ParseInput` (through `bypass_change_detection`). The tree is shifted at once, so highlight queries stay roughly aligned while the re-parse runs, and the next parse reuses it. Edits reported while a parse runs are replayed onto its result. A new input with no edits reported gets a full parse, and so does an edit of more than 64 KiB. `byte_to_point` builds the `ts::Point`s of an `InputEdit` from a rope.
 
 ## Capture names, not colors
 
@@ -107,7 +106,7 @@ Grammars come from [arborium](https://crates.io/crates/arborium); each `lang-*` 
 ## What's not here
 
 - **Themes.** The crate emits capture names; theming is the consumer's job. `bevscode` ships a default theme; AI / outline consumers can ignore colors entirely.
-- **Buffer storage.** Consumers expose their buffer via `ParseSource`. The crate doesn't own a `Rope` or `String` itself.
+- **Buffer storage.** Consumers hand over snapshots as `ParseInput`; the crate owns no buffer.
 - **Bevy reflection on `Tree` / `Parser` / `Task`.** Tree-sitter's C-binding types don't implement `Reflect`. The capture-name `Arc<str>` strings are reachable via the consumer's own reflected types.
 
 ## Re-export

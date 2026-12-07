@@ -18,19 +18,18 @@ use bevy_instanced_text_editor::{shift_line, LineShift, RopeBuffer};
 use bevy::tasks::{block_on, futures_lite, AsyncComputeTaskPool, Task};
 
 /// In-flight fold-detection task. Lives on a child entity so the parent's
-/// `Changed<FoldState>` doesn't fire on each task spawn/despawn. Mirrors
-/// the `bevy_tree_sitter::ParseTask` pattern.
+/// `Changed<FoldState>` doesn't fire on each task spawn/despawn.
 #[derive(Component)]
 pub(crate) struct FoldDetectTask {
     task: Task<Vec<FoldRange>>,
     /// `SyntaxTree::tree_version` at kick-off; recorded in
     /// [`TreeFoldsVersion`] on completion to single-flight.
     tree_version: usize,
-    /// Rope `content_version` at kick-off. Region line indices were computed
-    /// against the rope at this version; if the rope has since been edited
-    /// the task is stale and must be discarded — `shift_fold_regions_on_edit`
-    /// has already corrected the prior region indices.
-    rope_version: u64,
+    /// The text the walk ran on. Region line indices are this rope's; if
+    /// the buffer no longer matches it the task is stale and is discarded
+    /// (`shift_fold_regions_on_edit` has already moved the prior regions).
+    /// Compared by content, not a version a replaced `SyntaxTree` resets.
+    rope: ropey::Rope,
     /// The editor entity whose `FoldState` this task targets.
     target: Entity,
 }
@@ -63,7 +62,6 @@ type FoldDetectQuery<'w, 's> = Query<
         Option<&'static TreeFoldsVersion>,
         &'static InstancedText<RopeBuffer>,
         &'static bevy_tree_sitter::SyntaxTree,
-        &'static bevy_tree_sitter::ParseSourceComp,
         &'static crate::settings::Folding,
     ),
     With<CodeEditor>,
@@ -76,7 +74,7 @@ pub(crate) fn spawn_fold_detect_tasks(
 ) {
     let busy: std::collections::HashSet<Entity> = in_flight.iter().map(|t| t.target).collect();
 
-    for (entity, version, buffer, syntax_tree, parse_source, folding) in editor_query.iter() {
+    for (entity, version, buffer, syntax_tree, folding) in editor_query.iter() {
         if !tree_sitter_provides(folding) {
             // Another provider owns the ranges now: detect afresh if this
             // editor comes back to tree-sitter.
@@ -100,8 +98,8 @@ pub(crate) fn spawn_fold_detect_tasks(
         // chunks via Arc. Both are `Send + 'static`, suitable for the
         // worker.
         let tree_clone = tree.clone();
-        let rope_clone = buffer.rope().clone();
-        let rope_version = parse_source.0.content_version();
+        let rope = buffer.rope().clone();
+        let rope_clone = rope.clone();
         let task = AsyncComputeTaskPool::get().spawn(async move {
             let mut ranges: Vec<FoldRange> = Vec::new();
             let root = tree_clone.root_node();
@@ -114,7 +112,7 @@ pub(crate) fn spawn_fold_detect_tasks(
             FoldDetectTask {
                 task,
                 tree_version,
-                rope_version,
+                rope,
                 target: entity,
             },
             ChildOf(entity),
@@ -132,7 +130,7 @@ pub(crate) fn apply_fold_detect_tasks(
         (
             &mut FoldRanges,
             &crate::settings::Folding,
-            &bevy_tree_sitter::ParseSourceComp,
+            &InstancedText<RopeBuffer>,
         ),
         With<CodeEditor>,
     >,
@@ -142,13 +140,13 @@ pub(crate) fn apply_fold_detect_tasks(
             continue;
         };
         commands.entity(task_entity).despawn();
-        let Ok((mut fold_ranges, folding, parse_source)) = editors.get_mut(task.target) else {
+        let Ok((mut fold_ranges, folding, buffer)) = editors.get_mut(task.target) else {
             continue;
         };
         // Line indices are the snapshot's: if the text was edited since,
         // `shift_fold_regions_on_edit` has already moved the regions and the
         // next tick detects again against the current text.
-        if task.rope_version != parse_source.0.content_version() || !tree_sitter_provides(folding) {
+        if *buffer.rope() != task.rope || !tree_sitter_provides(folding) {
             continue;
         }
         commands
@@ -761,11 +759,6 @@ mod tests {
                 CodeEditor,
                 InstancedText::<RopeBuffer>::new(RopeBuffer::new("a\n")),
                 bevy_tree_sitter::SyntaxTree::default(),
-                bevy_tree_sitter::ParseSourceComp::new(
-                    crate::plugin::syntax_highlighting::EditorParseSource {
-                        buf: Default::default(),
-                    },
-                ),
                 TreeFoldsVersion(Some(5)),
                 Folding {
                     strategy: FoldingStrategy::Indentation,
@@ -775,6 +768,58 @@ mod tests {
             .id();
         app.update();
         assert_eq!(app.world().get::<TreeFoldsVersion>(editor).unwrap().0, None);
+    }
+
+    /// A walk's ranges are written only while the buffer still holds the
+    /// text it walked, whatever happened to versions meanwhile.
+    #[test]
+    fn a_walk_of_old_text_is_discarded() {
+        let mut app = App::new();
+        app.add_systems(Update, apply_fold_detect_tasks);
+        let pool = AsyncComputeTaskPool::get_or_init(Default::default);
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("a:\n    b\n")),
+                Folding::default(),
+            ))
+            .id();
+        let range = FoldRange {
+            start_line: 0,
+            end_line: 1,
+            kind: FoldKind::Block,
+        };
+        let walked = |text: &str| FoldDetectTask {
+            task: pool.spawn(async move { vec![range] }),
+            tree_version: 1,
+            rope: ropey::Rope::from_str(text),
+            target: editor,
+        };
+        let finish = |app: &mut App| {
+            for _ in 0..100 {
+                app.update();
+                if app
+                    .world_mut()
+                    .query::<&FoldDetectTask>()
+                    .iter(app.world())
+                    .count()
+                    == 0
+                {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("the walk never finished");
+        };
+
+        app.world_mut().spawn(walked("old text\n"));
+        finish(&mut app);
+        assert!(app.world().get::<FoldRanges>(editor).unwrap().0.is_empty());
+
+        app.world_mut().spawn(walked("a:\n    b\n"));
+        finish(&mut app);
+        assert_eq!(app.world().get::<FoldRanges>(editor).unwrap().0, [range]);
     }
 
     #[test]

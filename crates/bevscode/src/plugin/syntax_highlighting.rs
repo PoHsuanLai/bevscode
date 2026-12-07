@@ -6,8 +6,6 @@ use crate::types::LineSegment;
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
 
-use std::sync::{Arc, RwLock};
-
 type InitEditorSyntaxQuery<'w, 's> = Query<
     'w,
     's,
@@ -28,14 +26,15 @@ type ReactLanguageChangedQuery<'w, 's> = Query<
     ),
 >;
 
-type SyncEditorParseSourceQuery<'w, 's> = Query<
+type SyncParseInputQuery<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         Ref<'static, InstancedText<RopeBuffer>>,
-        &'static EditorParseBufferRef,
+        Has<bevy_tree_sitter::ParseInput>,
     ),
-    With<CodeEditor>,
+    (With<CodeEditor>, With<EditorSyntaxState>),
 >;
 
 #[derive(Component, Default)]
@@ -279,27 +278,7 @@ fn lines_to_segments(
     out
 }
 
-#[derive(Default)]
-pub(crate) struct EditorBufferSnapshot {
-    pub(crate) rope: ropey::Rope,
-    pub(crate) content_version: u64,
-}
-
-pub(crate) struct EditorParseSource {
-    pub(crate) buf: Arc<RwLock<EditorBufferSnapshot>>,
-}
-
-impl bevy_tree_sitter::ParseSource for EditorParseSource {
-    fn content_version(&self) -> u64 {
-        self.buf.read().unwrap().content_version
-    }
-
-    fn snapshot(&self) -> ropey::Rope {
-        self.buf.read().unwrap().rope.clone()
-    }
-}
-
-/// Give a new editor its syntax state and parse source, with a provider
+/// Give a new editor its syntax state and syntax tree, with a provider
 /// for its [`TreeSitterGrammar`](bevy_tree_sitter::TreeSitterGrammar) if it
 /// has one (a grammar set later goes through `react_language_changed`).
 pub fn init_editor_syntax(
@@ -334,20 +313,11 @@ fn insert_editor_syntax(
             }
         }
 
-        let buf = Arc::new(RwLock::new(EditorBufferSnapshot::default()));
-        let parse_source = EditorParseSource { buf: buf.clone() };
-
-        commands.entity(entity).insert((
-            syntax_state,
-            EditorParseBufferRef(buf),
-            bevy_tree_sitter::ParseSourceComp::new(parse_source),
-            bevy_tree_sitter::SyntaxTree::default(),
-        ));
+        commands
+            .entity(entity)
+            .insert((syntax_state, bevy_tree_sitter::SyntaxTree::default()));
     }
 }
-
-#[derive(Component)]
-pub(crate) struct EditorParseBufferRef(pub(crate) Arc<RwLock<EditorBufferSnapshot>>);
 
 pub(crate) fn react_language_changed(mut editors: ReactLanguageChangedQuery) {
     for (grammar, mut syntax_state) in editors.iter_mut() {
@@ -357,23 +327,17 @@ pub(crate) fn react_language_changed(mut editors: ReactLanguageChangedQuery) {
     }
 }
 
-pub(crate) fn sync_editor_parse_source(editors: SyncEditorParseSourceQuery) {
-    for (buffer, buf_ref) in editors.iter() {
-        // `is_changed()` can miss the first observation of a buffer when
-        // `EditorParseBufferRef` is attached on a later tick than the buffer
-        // itself (e.g. a host-side `CodeEdit::SetText`). Fall back to
-        // comparing rope byte length so we still resync after such a load.
-        let buffer_bytes = buffer.rope().len_bytes();
-        let needs_sync = buffer.is_changed() || {
-            let snap = buf_ref.0.read().unwrap();
-            snap.rope.len_bytes() != buffer_bytes
-        };
-        if !needs_sync {
-            continue;
+/// Hand a changed buffer to the parser: a new
+/// [`ParseInput`](bevy_tree_sitter::ParseInput) per change (the rope clone
+/// shares its chunks). An editor without one yet (its syntax state arrived
+/// after the buffer last changed) gets one too.
+pub(crate) fn sync_parse_input(editors: SyncParseInputQuery, mut commands: Commands) {
+    for (entity, buffer, has_input) in &editors {
+        if buffer.is_changed() || !has_input {
+            commands
+                .entity(entity)
+                .insert(bevy_tree_sitter::ParseInput(buffer.rope().clone()));
         }
-        let mut buf = buf_ref.0.write().unwrap();
-        buf.rope = buffer.rope().clone();
-        buf.content_version = buf.content_version.wrapping_add(1);
     }
 }
 
@@ -420,7 +384,7 @@ impl Plugin for SyntaxPlugin {
 
         app.add_systems(
             Update,
-            (react_language_changed, sync_editor_parse_source)
+            (react_language_changed, sync_parse_input)
                 .chain()
                 .in_set(crate::plugin::ApplyStateSet)
                 .before(bevy_tree_sitter::SyntaxParseSystems),
