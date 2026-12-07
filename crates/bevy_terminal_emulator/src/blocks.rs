@@ -7,18 +7,14 @@ use bevy::prelude::*;
 
 use crate::backend::{SemanticType, SemanticZone};
 use crate::messages::TerminalBlockFinished;
-use crate::text::{BlockStatus, TerminalBlock, TerminalBlockState, TerminalSession};
+use crate::text::{BlockStatus, TerminalBlock, TerminalBlockState, TerminalScreen};
 
 pub fn extract_blocks(
-    mut q: Query<(Entity, &TerminalSession, &mut TerminalBlockState)>,
+    mut q: Query<(Entity, &TerminalScreen, &mut TerminalBlockState)>,
     mut finished_w: MessageWriter<TerminalBlockFinished>,
 ) {
     for (entity, session, mut state) in q.iter_mut() {
-        let zones = session
-            .terminal
-            .lock()
-            .get_semantic_zones()
-            .unwrap_or_default();
+        let zones = session.vt.lock().get_semantic_zones().unwrap_or_default();
         let new_blocks = group_zones_into_blocks(&zones);
 
         for nb in &new_blocks {

@@ -4,10 +4,10 @@ use crate::backend::SharedWriter;
 
 /// Injects shell integration hooks (e.g. OSC 133) into a freshly-opened PTY.
 pub trait ShellIntegration: Send + Sync {
-    fn inject(&self, pty_input: &SharedWriter);
+    fn inject(&self, input: &SharedWriter);
 }
 
-/// Per-entity shell integration. Insert alongside `BevyTerminal` to enable
+/// Per-entity shell integration. Insert alongside `TerminalView` to enable
 /// OSC 133 command blocks.
 #[derive(Component)]
 pub struct ShellIntegrationComponent(pub Box<dyn ShellIntegration>);
@@ -31,7 +31,7 @@ impl ShellIntegration for NoIntegration {
 pub struct ZshIntegration;
 
 impl ShellIntegration for ZshIntegration {
-    fn inject(&self, pty_input: &SharedWriter) {
+    fn inject(&self, input: &SharedWriter) {
         let script = r#"__bevy_term_precmd() { print -Pn "\e]133;A\a"; }
 __bevy_term_preexec() { print -Pn "\e]133;C\a"; }
 typeset -ag precmd_functions preexec_functions
@@ -42,14 +42,14 @@ export BEVY_TERM_BOOTSTRAPPED=1"#;
             " [[ -z $BEVY_TERM_BOOTSTRAPPED ]] && eval '{}'\n",
             script.replace('\'', "'\\''")
         );
-        let _ = pty_input.write_bytes(cmd.as_bytes());
+        let _ = input.write_bytes(cmd.as_bytes());
     }
 }
 
 pub struct BashIntegration;
 
 impl ShellIntegration for BashIntegration {
-    fn inject(&self, pty_input: &SharedWriter) {
+    fn inject(&self, input: &SharedWriter) {
         let script = r#"__bevy_term_prompt_command() { printf '\e]133;A\a'; }
 __bevy_term_preexec() {
     if [[ "$BASH_COMMAND" != "$PROMPT_COMMAND" ]]; then
@@ -63,7 +63,7 @@ export BEVY_TERM_BOOTSTRAPPED=1"#;
             " [[ -z $BEVY_TERM_BOOTSTRAPPED ]] && eval '{}'\n",
             script.replace('\'', "'\\''")
         );
-        let _ = pty_input.write_bytes(cmd.as_bytes());
+        let _ = input.write_bytes(cmd.as_bytes());
     }
 }
 

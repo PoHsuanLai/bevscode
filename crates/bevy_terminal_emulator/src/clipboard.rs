@@ -15,7 +15,7 @@ use crate::messages::{
     TerminalResize, TerminalRunCommand, TerminalScrollFollowChanged, TerminalScrollTo,
     TerminalScrollToBottom, TerminalScrollToTop, TerminalWriteBytes,
 };
-use crate::text::{TerminalGridSnapshot, TerminalScrollFollow, TerminalSession};
+use crate::text::{TerminalGridSnapshot, TerminalScreen, TerminalScrollFollow, TerminalSession};
 
 pub fn handle_copy_selection(
     mut events: MessageReader<TerminalCopySelection>,
@@ -71,12 +71,12 @@ pub fn resolve_pending_paste(
     }
 }
 
-pub fn handle_paste(mut events: MessageReader<TerminalPaste>, q: Query<&TerminalSession>) {
+pub fn handle_paste(mut events: MessageReader<TerminalPaste>, q: Query<&TerminalScreen>) {
     for ev in events.read() {
         let Ok(session) = q.get(ev.entity) else {
             continue;
         };
-        let _ = session.terminal.lock().send_paste(&ev.text);
+        let _ = session.vt.lock().send_paste(&ev.text);
     }
 }
 
@@ -88,7 +88,7 @@ pub fn handle_write_bytes(
         let Ok(session) = q.get(ev.entity) else {
             continue;
         };
-        let _ = session.pty_input.write_bytes(&ev.bytes);
+        let _ = session.input.write_bytes(&ev.bytes);
     }
 }
 
@@ -103,14 +103,11 @@ pub fn handle_run_command(
         let mut bytes = Vec::with_capacity(ev.command.len() + 1);
         bytes.extend_from_slice(ev.command.as_bytes());
         bytes.push(b'\r');
-        let _ = session.pty_input.write_bytes(&bytes);
+        let _ = session.input.write_bytes(&bytes);
     }
 }
 
-pub fn handle_resize(
-    mut events: MessageReader<TerminalResize>,
-    mut q: Query<&mut TerminalSession>,
-) {
+pub fn handle_resize(mut events: MessageReader<TerminalResize>, mut q: Query<&mut TerminalScreen>) {
     for ev in events.read() {
         let Ok(mut session) = q.get_mut(ev.entity) else {
             continue;
@@ -127,7 +124,7 @@ pub fn handle_resize(
             pixel_height: (ev.rows * cell_h) as usize,
             dpi: session.size.dpi,
         };
-        session.terminal.lock().resize(new_size);
+        session.vt.lock().resize(new_size);
         session.size = new_size;
     }
 }
@@ -187,30 +184,30 @@ pub(crate) fn handle_scroll_to_top(
 
 pub fn handle_clear(
     mut events: MessageReader<TerminalClear>,
-    mut q: Query<(&mut TerminalSession, &mut TerminalGridSnapshot)>,
+    mut q: Query<(&mut TerminalScreen, &mut TerminalGridSnapshot)>,
 ) {
     const CLEAR_SEQUENCE: &[u8] = b"\x1b[3J\x1b[2J\x1b[H";
     for ev in events.read() {
         let Ok((session, mut snapshot)) = q.get_mut(ev.entity) else {
             continue;
         };
-        session.terminal.lock().advance_bytes(CLEAR_SEQUENCE);
+        session.vt.lock().advance_bytes(CLEAR_SEQUENCE);
         snapshot.version = snapshot.version.wrapping_add(1);
     }
 }
 
-pub fn handle_key_input(mut events: MessageReader<TerminalKeyInput>, q: Query<&TerminalSession>) {
+pub fn handle_key_input(mut events: MessageReader<TerminalKeyInput>, q: Query<&TerminalScreen>) {
     for ev in events.read() {
         let Ok(session) = q.get(ev.entity) else {
             continue;
         };
-        let _ = session.terminal.lock().key_down(ev.key, ev.mods);
+        let _ = session.vt.lock().key_down(ev.key, ev.mods);
     }
 }
 
 pub fn handle_focus(
     mut events: MessageReader<TerminalFocus>,
-    sessions: Query<(), With<TerminalSession>>,
+    sessions: Query<(), With<TerminalScreen>>,
     mut input_focus: ResMut<InputFocus>,
 ) {
     for ev in events.read() {

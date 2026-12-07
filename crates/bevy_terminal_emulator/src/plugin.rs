@@ -6,9 +6,9 @@ use bevy_instanced_text::TextLayoutSystems;
 use crate::drain::drain_pty_events;
 use crate::messages::*;
 use crate::text::{
-    BevyTerminal, TerminalBlockState, TerminalColorPalette, TerminalConfig,
-    TerminalDefaultBackground, TerminalGridSnapshot, TerminalInputMode, TerminalScrollFollow,
-    TerminalScrollback, TerminalShellInfo,
+    TerminalBlockState, TerminalColorPalette, TerminalConfig, TerminalDefaultBackground,
+    TerminalGridSnapshot, TerminalInputMode, TerminalScrollFollow, TerminalScrollback,
+    TerminalShellInfo, TerminalView,
 };
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -73,7 +73,7 @@ impl Plugin for TerminalPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        app.register_type::<BevyTerminal>()
+        app.register_type::<TerminalView>()
             .register_type::<TerminalConfig>()
             .register_type::<TerminalGridSnapshot>()
             .register_type::<TerminalShellInfo>()

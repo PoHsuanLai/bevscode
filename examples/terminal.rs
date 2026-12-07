@@ -1,6 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
-//! Single-pane terminal demo. Spawns a `BevyTerminal`, fills the
+//! Single-pane terminal demo. Spawns a `TerminalView`, fills the
 //! window. Type into it; resize it; drag-select; Cmd+C / Cmd+V (or
 //! Ctrl+Shift+C / Ctrl+Shift+V on Linux/Windows).
 //!
@@ -59,7 +59,7 @@ fn spawn_terminal(mut commands: Commands, asset_server: Res<AssetServer>, window
     let bold: Handle<bevy::text::Font> = asset_server.load("fonts/FiraMono-Medium.ttf");
 
     commands.spawn((
-        BevyTerminal,
+        TerminalView,
         TextFont::from_font_size(14.0).with_font(regular),
         MonoFontFaces::default().with_bold(bold),
         // Val::Px so Bevy UI layout can resolve size without a UI camera.
@@ -71,7 +71,7 @@ fn spawn_terminal(mut commands: Commands, asset_server: Res<AssetServer>, window
         },
     ));
 
-    info!("Spawned BevyTerminal");
+    info!("Spawned TerminalView");
 }
 
 fn log_events(

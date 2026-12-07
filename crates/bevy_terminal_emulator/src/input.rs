@@ -10,7 +10,7 @@ use bevy::prelude::*;
 
 use crate::backend;
 use crate::messages::{TerminalCopySelection, TerminalKeyInput, TerminalPaste};
-use crate::text::TerminalSession;
+use crate::text::TerminalScreen;
 use bevy_instanced_text::Clipboard;
 
 /// The messages a terminal keystroke can turn into.
@@ -23,7 +23,7 @@ pub struct TerminalInputWriters<'w> {
 
 pub fn on_focused_terminal_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
-    sessions: Query<(), With<TerminalSession>>,
+    sessions: Query<(), With<TerminalScreen>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut clipboard: ResMut<Clipboard>,

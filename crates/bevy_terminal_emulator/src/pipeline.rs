@@ -14,8 +14,8 @@ use wezterm_term::Line as VtLine;
 
 use crate::backend::{ColorAttribute, CursorVisibility, Intensity, Underline as VtUnderline};
 use crate::text::{
-    TerminalColorPalette, TerminalDefaultBackground, TerminalGridSnapshot, TerminalScrollFollow,
-    TerminalSession,
+    TerminalColorPalette, TerminalDefaultBackground, TerminalGridSnapshot, TerminalScreen,
+    TerminalScrollFollow,
 };
 
 #[derive(Clone)]
@@ -39,7 +39,7 @@ type SnapshotQuery<'w, 's> = Query<
     's,
     (
         Entity,
-        &'static TerminalSession,
+        &'static TerminalScreen,
         &'static mut InstancedText<String>,
         &'static ComputedNode,
         crate::metrics::CellMetrics,
@@ -79,7 +79,7 @@ pub(crate) fn sync_grid_snapshot(
         let (_, line_height) = cell.resolve(rem);
         let cache_entry = cache.entry(entity).or_default();
 
-        let term = session.terminal.lock();
+        let term = session.vt.lock();
         let screen = term.screen();
         let cols = screen.physical_cols;
         let rows = screen.physical_rows;

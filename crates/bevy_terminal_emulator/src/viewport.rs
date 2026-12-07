@@ -3,7 +3,7 @@ use bevy::ui::ComputedNode;
 use bevy_instanced_text::MonoCellWidth;
 
 use crate::backend;
-use crate::text::TerminalSession;
+use crate::text::TerminalScreen;
 
 pub const MIN_COLS: u16 = 2;
 pub const MIN_ROWS: u16 = 1;
@@ -31,7 +31,7 @@ pub fn cells_from_viewport(
 pub(crate) struct TerminalSizeRow {
     computed: &'static ComputedNode,
     cell: crate::metrics::CellMetrics,
-    session: &'static mut TerminalSession,
+    session: &'static mut TerminalScreen,
 }
 
 type TerminalSizeChanged = Or<(Changed<ComputedNode>, Changed<MonoCellWidth>)>;
@@ -73,7 +73,7 @@ pub(crate) fn sync_terminal_size(
             dpi: scale,
         };
 
-        session.terminal.lock().resize(new_size);
+        session.vt.lock().resize(new_size);
         session.size = new_size;
     }
 }
