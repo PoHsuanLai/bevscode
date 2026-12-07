@@ -447,7 +447,9 @@ fn a_gutter_spawned_late_is_filled() {
 fn press(app: &mut App, entity: Entity, size: Vec2, local_pos: Vec2) {
     let norm = local_pos / size - Vec2::splat(0.5);
     let camera = app.world_mut().spawn_empty().id();
-    let window = app.world_mut().spawn_empty().id();
+    // Pointer events bubble up `ChildOf` and then to the window, which
+    // must be a `Window` (bubbling stops there).
+    let window = app.world_mut().spawn(bevy::window::Window::default()).id();
     let target = bevy::window::WindowRef::Entity(window)
         .normalize(None)
         .unwrap();
@@ -753,4 +755,121 @@ fn a_part_whose_editor_despawns_is_emptied() {
         app.world().get::<Node>(numbers).unwrap().width,
         Val::Px(0.0)
     );
+}
+
+/// An editor with a fold on line 1 and a `FoldGutter` whose toggles are
+/// laid out (the toggle entity is returned).
+fn editor_with_fold_toggle(app: &mut App) -> (Entity, Entity, Entity) {
+    use crate::plugin::gutter_decorations::chevrons::sync_fold_chevron_icons;
+    app.insert_resource(crate::plugin::gutter_decorations::icons::IconAtlas::default());
+    let entity = spawn_wrapped_editor(app, WRAPPED_THEN_INDENTED);
+    app.world_mut()
+        .get_mut::<crate::settings::Folding>(entity)
+        .unwrap()
+        .show_controls = crate::settings::ShowFoldingControls::Always;
+    app.world_mut()
+        .get_mut::<FoldState>(entity)
+        .unwrap()
+        .add_region(crate::types::fold::FoldRegion::new(
+            1,
+            2,
+            crate::types::fold::FoldKind::Block,
+        ));
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    let gutter = spawn_part(app, entity, crate::gutter::FoldGutter);
+    app.world_mut()
+        .run_system_once(sync_fold_chevron_icons)
+        .unwrap();
+    let toggle = app.world().get::<Children>(gutter).unwrap()[0];
+    (entity, gutter, toggle)
+}
+
+/// Fold toggles are checkboxes: `Checked` while expanded, following
+/// `FoldState`.
+#[test]
+fn a_fold_toggle_is_checked_while_its_region_is_expanded() {
+    use crate::plugin::gutter_decorations::chevrons::sync_fold_chevron_icons;
+    let mut app = app();
+    let (entity, _, toggle) = editor_with_fold_toggle(&mut app);
+    let toggle_ref = app.world().entity(toggle);
+    assert!(toggle_ref.contains::<bevy::ui_widgets::Checkbox>());
+    assert_eq!(
+        toggle_ref
+            .get::<crate::plugin::gutter_decorations::GutterFoldChevron>()
+            .unwrap()
+            .line,
+        1
+    );
+    assert!(toggle_ref.contains::<bevy::ui::Checked>());
+
+    app.world_mut()
+        .get_mut::<FoldState>(entity)
+        .unwrap()
+        .toggle_fold_at_line(1);
+    app.world_mut()
+        .run_system_once(crate::display_map::publish_visible_lines)
+        .unwrap();
+    app.world_mut()
+        .run_system_once(sync_fold_chevron_icons)
+        .unwrap();
+    assert!(!app.world().entity(toggle).contains::<bevy::ui::Checked>());
+}
+
+/// The toggle proposes `ValueChange<bool>` (`true` = expanded); the editor
+/// applies it and takes focus back from the pressed checkbox.
+#[test]
+fn a_fold_toggles_value_change_folds_and_unfolds() {
+    let mut app = app();
+    app.add_observer(crate::gutter::on_fold_toggle_change);
+    let (entity, _, toggle) = editor_with_fold_toggle(&mut app);
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(toggle, FocusCause::Pressed);
+
+    let change = |app: &mut App, value| {
+        app.world_mut().trigger(bevy::ui_widgets::ValueChange {
+            source: toggle,
+            value,
+            is_final: true,
+        });
+        app.world_mut().flush();
+    };
+    change(&mut app, false);
+    assert!(app
+        .world()
+        .get::<FoldState>(entity)
+        .unwrap()
+        .is_folded_line(1));
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(entity));
+    // Already folded: proposing "collapsed" again changes nothing.
+    change(&mut app, false);
+    assert!(app
+        .world()
+        .get::<FoldState>(entity)
+        .unwrap()
+        .is_folded_line(1));
+    change(&mut app, true);
+    assert!(!app
+        .world()
+        .get::<FoldState>(entity)
+        .unwrap()
+        .is_folded_line(1));
+}
+
+/// Without Bevy's `CheckboxPlugin` a press on a toggle bubbles to the fold
+/// gutter, which toggles the toggle's line (not the line at the press's y,
+/// which is measured in the toggle).
+#[test]
+fn a_press_on_a_toggle_without_checkbox_plugin_toggles_its_line() {
+    let mut app = app();
+    app.add_observer(crate::gutter::on_fold_gutter_press);
+    let (entity, _, toggle) = editor_with_fold_toggle(&mut app);
+    press(&mut app, toggle, Vec2::splat(16.0), Vec2::new(1.0, 1.0));
+    assert!(app
+        .world()
+        .get::<FoldState>(entity)
+        .unwrap()
+        .is_folded_line(1));
 }

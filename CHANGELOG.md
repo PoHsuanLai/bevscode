@@ -649,6 +649,20 @@ the way span decorations are.
 - An editor spawned without parts has no gutter (before, every
   `CodeEditor` drew one).
 
+### Fold toggles
+
+- Fold chevrons are Bevy `Checkbox`es (`bevy::ui_widgets`): `Checked`
+  while the region is expanded, with checkbox accessibility and
+  Enter/Space when focused. A click proposes `ValueChange<bool>`
+  (`true` = expanded); the editor applies it to its `FoldState`, hands
+  focus back to the editor, and the toggle's `Checked` follows the state.
+  Needs Bevy's `CheckboxPlugin` (in `DefaultPlugins` and
+  `UiWidgetsPlugins`); without it a press on a toggle still reaches the
+  fold gutter, which toggles that line.
+- `EditorPartOf` derives `FromTemplate`, so a `bsn!` scene can name the
+  editor a part shows: `FoldGutter EditorPartOf(#editor)`.
+- bevscode turns on Bevy's `bevy_ui_widgets` feature.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -746,3 +760,6 @@ the way span decorations are.
   `Separator`, `HoveredInGutter` and `GutterLayoutView` are removed.
 - `GutterFoldChevron`, `GutterIcon` and `GutterDecorationBar` lost their
   `editor` field: they are children of the part, which names the editor.
+- `GutterFoldChevron` requires `Checkbox` and is pickable: code that
+  matched presses on the fold gutter by y now sees presses on the toggle
+  (the toggle stops them; `ValueChange<bool>` reports them).

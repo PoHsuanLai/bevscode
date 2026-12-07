@@ -15,10 +15,10 @@
 //! need to copy any asset files.
 
 mod bars;
-mod chevrons;
+pub(crate) mod chevrons;
 mod click;
 mod common;
-mod icons;
+pub(crate) mod icons;
 mod markers;
 
 #[cfg(feature = "lsp")]
