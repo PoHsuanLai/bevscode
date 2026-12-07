@@ -949,7 +949,7 @@ the way span decorations are.
   for the text's lightness.
 - `CodeColors` is optional: without it, `CodeColors::dark()` or
   `CodeColors::light()` applies, picked by the text colour's Oklab
-  lightness (the editor's rule). Removing it rebuilds the view.
+  lightness (above 0.6 is light text). Removing it rebuilds the view.
 - Changing the view's `TextColor` restyles it.
 - Inline code keeps the text colour on a `TextBackgroundColor`, instead
   of drawing its text in the background colour.

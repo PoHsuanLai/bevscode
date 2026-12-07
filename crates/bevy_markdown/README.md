@@ -96,7 +96,7 @@ Sizes come from the view's own Bevy text components, so one `font_size` scales t
 | **`TextFont`** | The body font and size. Headings are multiples of the size (`HEADING_SCALES`, 2× down to 0.85×) in the same unit, so `FontSize::Rem` documents follow `RemSize`. Gaps and padding are `Val::Em`, so they scale too. |
 | **`LineHeight`** | Line height of every text block (default 1.4× the font size). |
 | **`MarkdownFonts`** | Faces the body font doesn't cover: `mono` for code (Bevy's default font unless set), plus optional `bold`, `italic` and `bold_italic` faces (falling back to the body font). |
-| **`TextColor`** | The text colour. Every other colour derives from it, so a view reads on a light or dark host with no setup: dark text gets light-background defaults. |
+| **`TextColor`** | The text colour (Bevy's default is white, which suits a dark host). Every other colour derives from it, so on a light host set a dark `TextColor` and the rest follows: dark text gets light-background defaults. The view doesn't look at what is behind it. |
 | **`MarkdownColors`** | Overrides, each `None` by default: link, code-block background and border, inline-code background, blockquote border, rule. Unset ones are tints of the text colour (the link is a blue for its lightness). |
 | **`CodeColors`** | Optional code token colours (see below). Without it, `CodeColors::dark()` or `CodeColors::light()` applies, picked by the text colour. |
 

@@ -68,17 +68,19 @@ pub struct MarkdownPalette {
     pub hr: Color,
 }
 
-/// Whether `text` is light (so the host's background is dark): its Oklab
-/// lightness is above 0.6, about a 50% grey. The rule the editor uses.
-pub fn is_light(text: Color) -> bool {
+/// Whether `text` is light text, meant for a dark background: its Oklab
+/// lightness is above 0.6, about a 50% grey. Alpha is ignored. (The editor
+/// asks the opposite question of its background, with the same threshold.)
+pub fn is_light_text(text: Color) -> bool {
     bevy::color::Oklaba::from(text).lightness > 0.6
 }
 
 impl MarkdownColors {
-    /// Resolve every colour against the view's text colour.
+    /// Resolve every colour against the view's text colour. Derived tints
+    /// scale with the text's alpha, so fading the text fades them too.
     pub fn resolve(&self, text: Color) -> MarkdownPalette {
         let tint = |alpha: f32| text.with_alpha(text.alpha() * alpha);
-        let link = if is_light(text) {
+        let link = if is_light_text(text) {
             Color::srgb(0.40, 0.70, 1.00)
         } else {
             Color::srgb(0.05, 0.36, 0.80)

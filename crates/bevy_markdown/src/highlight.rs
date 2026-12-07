@@ -284,7 +284,7 @@ impl CodeColors {
     /// The preset for `text`: [`Self::dark`] for light text, [`Self::light`]
     /// for dark.
     pub fn for_text(text: Color) -> Self {
-        if crate::theme::is_light(text) {
+        if crate::theme::is_light_text(text) {
             Self::dark()
         } else {
             Self::light()
