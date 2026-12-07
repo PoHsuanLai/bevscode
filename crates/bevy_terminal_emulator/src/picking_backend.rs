@@ -1,5 +1,5 @@
 //! `On<PointerPress>` observer on the terminal root: hit-test the click
-//! against `TerminalBlockState` and emit `TerminalBlockSelected`.
+//! against `TerminalBlockState` and trigger `TerminalBlockSelected`.
 
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
@@ -18,7 +18,7 @@ pub fn on_terminal_block_press(
         &ScrollPosition,
         &ComputedNode,
     )>,
-    mut selected_w: MessageWriter<TerminalBlockSelected>,
+    mut commands: Commands,
 ) {
     if trigger.event().button != PointerButton::Primary {
         return;
@@ -53,7 +53,7 @@ pub fn on_terminal_block_press(
         return;
     };
 
-    selected_w.write(TerminalBlockSelected {
+    commands.trigger(TerminalBlockSelected {
         entity,
         block_id: block.id,
     });

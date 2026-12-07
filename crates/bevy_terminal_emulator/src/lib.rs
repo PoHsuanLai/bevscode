@@ -70,6 +70,8 @@ pub mod plugin;
 #[cfg(feature = "pty")]
 pub mod session;
 pub mod shell_integration;
+#[cfg(test)]
+mod test_support;
 pub mod text;
 pub mod viewport;
 

@@ -128,8 +128,6 @@ type PendingFilter = (
 pub(crate) fn open_pending_sessions(
     pending: Query<PendingSessionRow, PendingFilter>,
     mut commands: Commands,
-    mut ready_w: MessageWriter<TerminalReady>,
-    mut failed_w: MessageWriter<TerminalSpawnFailed>,
     rem_size: Option<Res<bevy::text::RemSize>>,
 ) {
     let rem = crate::metrics::rem(&rem_size);
@@ -166,38 +164,33 @@ pub(crate) fn open_pending_sessions(
                     si.0.inject(&session.input);
                 }
                 commands.entity(entity).insert((screen, session, pty));
-                ready_w.write(TerminalReady { entity, cols, rows });
+                commands.trigger(TerminalReady { entity, cols, rows });
             }
             Err(err) => {
                 let error = err.to_string();
                 error!("bevy_terminal: PTY spawn failed for {entity:?}: {error}");
-                failed_w.write(TerminalSpawnFailed {
-                    entity,
+                // Not despawned: the entity is the host's. Marked, so it
+                // isn't retried every frame; marked first, so an observer of
+                // the failure sees the marker and can remove it to retry.
+                commands.entity(entity).insert(TerminalSessionFailed {
                     error: error.clone(),
                 });
-                // Not despawned: the entity is the host's. Marked, so it
-                // isn't retried every frame.
-                commands
-                    .entity(entity)
-                    .insert(TerminalSessionFailed { error });
+                commands.trigger(TerminalSpawnFailed { entity, error });
             }
         }
     }
 }
 
-/// Write [`TerminalExited`](crate::messages::TerminalExited) for each shell
+/// Trigger [`TerminalExited`](crate::messages::TerminalExited) for each shell
 /// that exited, once.
-pub(crate) fn emit_exits(
-    mut ptys: Query<(Entity, &mut PtyHandle)>,
-    mut exited_w: MessageWriter<crate::messages::TerminalExited>,
-) {
+pub(crate) fn emit_exits(mut ptys: Query<(Entity, &mut PtyHandle)>, mut commands: Commands) {
     for (entity, mut pty) in &mut ptys {
         if pty.exit_reported {
             continue;
         }
         if let Ok(exit_code) = pty.exited.try_recv() {
             pty.exit_reported = true;
-            exited_w.write(crate::messages::TerminalExited { entity, exit_code });
+            commands.trigger(crate::messages::TerminalExited { entity, exit_code });
         }
     }
 }
@@ -343,50 +336,43 @@ impl Plugin for TerminalPtyPlugin {
                 .in_set(TerminalApplyStateSet),
         )
         .register_type::<TerminalSessionFailed>()
-        .add_systems(
-            Update,
-            (handle_send_signal, emit_exits).in_set(TerminalApplyStateSet),
-        )
-        .add_observer(on_terminal_removed);
+        .add_systems(Update, emit_exits.in_set(TerminalApplyStateSet))
+        .add_observer(on_terminal_removed)
+        .add_observer(on_send_signal);
     }
 }
 
 #[cfg(unix)]
-pub(crate) fn handle_send_signal(
-    mut events: MessageReader<crate::messages::TerminalSendSignal>,
-    ptys: Query<&PtyHandle>,
-) {
-    for ev in events.read() {
-        let Ok(pty) = ptys.get(ev.entity) else {
-            continue;
-        };
-        let pgid = pty.pty_master.lock().process_group_leader();
-        if let Some(pgid) = pgid {
-            unsafe {
-                libc::killpg(pgid as libc::pid_t, ev.signal);
-            }
+pub(crate) fn on_send_signal(ev: On<crate::messages::TerminalSendSignal>, ptys: Query<&PtyHandle>) {
+    let Ok(pty) = ptys.get(ev.entity) else {
+        return;
+    };
+    let pgid = pty.pty_master.lock().process_group_leader();
+    if let Some(pgid) = pgid {
+        // SAFETY: plain syscall on the PTY's foreground process group.
+        unsafe {
+            libc::killpg(pgid as libc::pid_t, ev.signal);
         }
     }
 }
 
 #[cfg(not(unix))]
-pub(crate) fn handle_send_signal(mut events: MessageReader<crate::messages::TerminalSendSignal>) {
-    for _ in events.read() {}
-}
+pub(crate) fn on_send_signal(_ev: On<crate::messages::TerminalSendSignal>) {}
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::messages::{TerminalExited, TerminalSpawnFailed};
+    use crate::test_support::Seen;
     use bevy::ecs::system::RunSystemOnce;
     use std::time::{Duration, Instant};
 
     fn app() -> App {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_message::<TerminalReady>()
-            .add_message::<TerminalSpawnFailed>()
-            .add_message::<TerminalExited>();
+        app.add_plugins(MinimalPlugins);
+        Seen::<TerminalReady>::watch(&mut app);
+        Seen::<TerminalSpawnFailed>::watch(&mut app);
+        Seen::<TerminalExited>::watch(&mut app);
         app
     }
 
@@ -408,11 +394,9 @@ mod tests {
             .id()
     }
 
-    fn messages<M: Message + Clone>(app: &mut App) -> Vec<M> {
-        app.world_mut()
-            .resource_mut::<Messages<M>>()
-            .drain()
-            .collect()
+    /// The `E`s triggered since last asked.
+    fn seen<E: bevy::ecs::event::EntityEvent + Clone>(app: &mut App) -> Vec<E> {
+        Seen::<E>::take(app)
     }
 
     /// B6: a failed spawn used to despawn the host's entity.
@@ -425,13 +409,13 @@ mod tests {
             .unwrap();
         assert!(app.world().get_entity(entity).is_ok(), "not despawned");
         assert!(app.world().get::<TerminalSessionFailed>(entity).is_some());
-        assert_eq!(messages::<TerminalSpawnFailed>(&mut app).len(), 1);
+        assert_eq!(seen::<TerminalSpawnFailed>(&mut app).len(), 1);
 
         app.world_mut()
             .run_system_once(open_pending_sessions)
             .unwrap();
         assert!(
-            messages::<TerminalSpawnFailed>(&mut app).is_empty(),
+            seen::<TerminalSpawnFailed>(&mut app).is_empty(),
             "not retried every frame"
         );
     }
@@ -451,7 +435,7 @@ mod tests {
             .unwrap();
         app.world_mut().flush();
         assert!(app.world().get::<TerminalSession>(entity).is_none());
-        assert!(messages::<TerminalReady>(&mut app).is_empty());
+        assert!(seen::<TerminalReady>(&mut app).is_empty());
         assert!(app.world().get::<PtyHandle>(entity).is_none());
     }
 
@@ -554,6 +538,31 @@ mod tests {
         assert_eq!((pty.pixel_width, pty.pixel_height), (u16::MAX, 9600));
     }
 
+    /// Review of #64: the failure was triggered before the marker was
+    /// queued, so an observer removing the marker to retry was undone.
+    #[test]
+    fn an_observer_of_a_failed_spawn_can_retry() {
+        let mut app = app();
+        app.add_observer(
+            |ev: On<TerminalSpawnFailed>,
+             marked: Query<(), With<TerminalSessionFailed>>,
+             mut commands: Commands| {
+                assert!(marked.contains(ev.entity), "marked when observed");
+                commands.entity(ev.entity).remove::<TerminalSessionFailed>();
+            },
+        );
+        let entity = terminal(&mut app, "/nonexistent/shell", &[]);
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        app.world_mut().flush();
+        assert_eq!(seen::<TerminalSpawnFailed>(&mut app).len(), 1);
+        assert!(
+            app.world().get::<TerminalSessionFailed>(entity).is_none(),
+            "the observer's removal stuck"
+        );
+    }
+
     /// B5: `TerminalExited` was never written.
     #[test]
     fn the_shell_exiting_writes_terminal_exited_with_its_code() {
@@ -586,7 +595,7 @@ mod tests {
                 while session.output.try_recv().is_ok() {}
             }
             app.world_mut().run_system_once(emit_exits).unwrap();
-            let exits = messages::<TerminalExited>(&mut app);
+            let exits = seen::<TerminalExited>(&mut app);
             if !exits.is_empty() || Instant::now() > deadline {
                 break exits;
             }
@@ -596,7 +605,7 @@ mod tests {
         assert_eq!(exits[0].entity, entity);
         // And only once.
         app.world_mut().run_system_once(emit_exits).unwrap();
-        assert!(messages::<TerminalExited>(&mut app).is_empty());
+        assert!(seen::<TerminalExited>(&mut app).is_empty());
         exits[0].exit_code
     }
 }

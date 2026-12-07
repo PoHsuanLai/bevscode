@@ -105,28 +105,6 @@ impl Plugin for TerminalPlugin {
             .register_type::<TerminalFocus>()
             .register_type::<TerminalClear>();
 
-        app.add_message::<TerminalExited>()
-            .add_message::<TerminalTitleChanged>()
-            .add_message::<TerminalBell>()
-            .add_message::<TerminalReady>()
-            .add_message::<TerminalSpawnFailed>()
-            .add_message::<TerminalCwdChanged>()
-            .add_message::<TerminalBlockFinished>()
-            .add_message::<TerminalBlockSelected>()
-            .add_message::<TerminalScrollFollowChanged>()
-            .add_message::<TerminalWriteBytes>()
-            .add_message::<TerminalRunCommand>()
-            .add_message::<TerminalCopySelection>()
-            .add_message::<TerminalPaste>()
-            .add_message::<TerminalResize>()
-            .add_message::<TerminalScrollTo>()
-            .add_message::<TerminalScrollToBottom>()
-            .add_message::<TerminalScrollToTop>()
-            .add_message::<TerminalKeyInput>()
-            .add_message::<TerminalSendSignal>()
-            .add_message::<TerminalFocus>()
-            .add_message::<TerminalClear>();
-
         app.configure_sets(
             Update,
             (
@@ -150,22 +128,22 @@ impl Plugin for TerminalPlugin {
         );
         app.add_systems(
             Update,
-            (
-                crate::clipboard::handle_copy_selection,
-                crate::clipboard::resolve_pending_paste,
-                crate::clipboard::handle_paste,
-                crate::clipboard::handle_write_bytes,
-                crate::clipboard::handle_run_command,
-                crate::clipboard::handle_resize,
-                crate::clipboard::handle_scroll_to,
-                crate::clipboard::handle_scroll_to_bottom,
-                crate::clipboard::handle_scroll_to_top,
-                crate::clipboard::handle_key_input,
-                crate::clipboard::handle_focus,
-                crate::clipboard::handle_clear,
-            )
-                .in_set(TerminalApplyStateSet),
+            crate::clipboard::resolve_pending_paste.in_set(TerminalApplyStateSet),
         );
+        {
+            use crate::clipboard::*;
+            app.add_observer(on_copy_selection)
+                .add_observer(on_paste)
+                .add_observer(on_write_bytes)
+                .add_observer(on_run_command)
+                .add_observer(on_resize)
+                .add_observer(on_scroll_to)
+                .add_observer(on_scroll_to_bottom)
+                .add_observer(on_scroll_to_top)
+                .add_observer(on_key_input)
+                .add_observer(on_focus)
+                .add_observer(on_clear);
+        }
         app.add_systems(
             Update,
             crate::clipboard::emit_scroll_follow_changed

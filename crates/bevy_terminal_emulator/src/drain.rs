@@ -19,12 +19,7 @@ type DrainRow<'a> = (
 );
 
 #[allow(clippy::too_many_arguments)]
-pub fn drain_pty_events(
-    mut q: Query<DrainRow>,
-    mut title_w: MessageWriter<TerminalTitleChanged>,
-    mut bell_w: MessageWriter<TerminalBell>,
-    mut cwd_w: MessageWriter<TerminalCwdChanged>,
-) {
+pub fn drain_pty_events(mut q: Query<DrainRow>, mut commands: Commands) {
     for (entity, session, screen, mut shell, mut mode, mut snapshot) in q.iter_mut() {
         {
             // A screen without a session (a replay fed directly) still
@@ -40,11 +35,11 @@ pub fn drain_pty_events(
         while let Ok(alert) = screen.alerts.try_recv() {
             match alert {
                 backend::Alert::Bell => {
-                    bell_w.write(TerminalBell { entity });
+                    commands.trigger(TerminalBell { entity });
                 }
                 backend::Alert::WindowTitleChanged(title) if shell.title != title => {
                     shell.title = title.clone();
-                    title_w.write(TerminalTitleChanged { entity, title });
+                    commands.trigger(TerminalTitleChanged { entity, title });
                 }
                 backend::Alert::CurrentWorkingDirectoryChanged => {
                     let term = screen.vt.lock();
@@ -52,7 +47,7 @@ pub fn drain_pty_events(
                         let cwd = url.path().to_string();
                         if shell.cwd.as_deref() != Some(&cwd) {
                             shell.cwd = Some(cwd.clone());
-                            cwd_w.write(TerminalCwdChanged { entity, cwd });
+                            commands.trigger(TerminalCwdChanged { entity, cwd });
                         }
                     }
                 }
@@ -91,7 +86,7 @@ mod tests {
     use parking_lot::Mutex;
 
     use super::*;
-    use crate::clipboard::handle_write_bytes;
+    use crate::clipboard::on_write_bytes;
 
     /// Bytes written to the screen's writer, for the test to read back.
     #[derive(Clone, Default)]
@@ -112,11 +107,7 @@ mod tests {
     #[test]
     fn a_host_supplied_session_drives_the_screen() {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_message::<TerminalTitleChanged>()
-            .add_message::<TerminalBell>()
-            .add_message::<TerminalCwdChanged>()
-            .add_message::<TerminalWriteBytes>();
+        app.add_plugins(MinimalPlugins).add_observer(on_write_bytes);
         let sent = Sent::default();
         let size = backend::TerminalSize {
             rows: 4,
@@ -152,11 +143,10 @@ mod tests {
             "remote"
         );
 
-        app.world_mut().write_message(TerminalWriteBytes {
+        app.world_mut().trigger(TerminalWriteBytes {
             entity,
             bytes: b"ls\r".to_vec(),
         });
-        app.world_mut().run_system_once(handle_write_bytes).unwrap();
         assert_eq!(&*sent.0.lock(), b"ls\r", "the input went out");
     }
 
@@ -165,10 +155,7 @@ mod tests {
     #[test]
     fn a_screen_without_a_session_still_reports_its_title() {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_message::<TerminalTitleChanged>()
-            .add_message::<TerminalBell>()
-            .add_message::<TerminalCwdChanged>();
+        app.add_plugins(MinimalPlugins);
         let config = Arc::new(backend::DefaultConfig::default());
         let (screen, _input) =
             TerminalScreen::new(Default::default(), config, Box::new(std::io::sink()));

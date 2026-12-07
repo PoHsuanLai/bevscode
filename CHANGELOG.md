@@ -1181,6 +1181,23 @@ the way span decorations are.
   unchanged value (the old map forgot terminals that didn't change that
   frame).
 
+### Terminal events target a terminal
+
+- The terminal's 21 messages are `EntityEvent`s naming the terminal
+  (`entity`, as before), like the editor's. Observe the outbound ones —
+  `TerminalReady`, `TerminalSpawnFailed`, `TerminalExited`,
+  `TerminalTitleChanged`, `TerminalBell`, `TerminalCwdChanged`,
+  `TerminalBlockFinished`, `TerminalBlockSelected`,
+  `TerminalScrollFollowChanged` — with `app.add_observer(|ev: On<…>| …)`
+  or on the terminal entity. Send the inbound ones — `TerminalWriteBytes`,
+  `TerminalRunCommand`, `TerminalResize`, `TerminalScrollTo{,Top,Bottom}`,
+  `TerminalClear`, `TerminalCopySelection`, `TerminalPaste`,
+  `TerminalKeyInput`, `TerminalSendSignal`, `TerminalFocus` — with
+  `commands.trigger(…)`. They act when the commands are applied, not in
+  the next `TerminalApplyStateSet`.
+- The `handle_*` systems are `on_*` observers (`clipboard::on_paste`, …);
+  `input::TerminalInputWriters` is gone.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1413,3 +1430,8 @@ the way span decorations are.
   on_terminal_removed}` and `clipboard::emit_scroll_follow_changed` are
   crate-private: order against `TerminalApplyStateSet` /
   `TerminalSnapshotSet` instead.
+- Terminal messages are `EntityEvent`s: replace `MessageReader<TerminalX>`
+  loops with `app.add_observer(|ev: On<TerminalX>| …)`, and
+  `MessageWriter<TerminalX>::write(…)` / `world.write_message(…)` with
+  `commands.trigger(…)` / `world.trigger(…)`. The systems
+  `clipboard::handle_*` are observers named `clipboard::on_*`.

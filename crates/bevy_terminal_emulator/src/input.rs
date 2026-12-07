@@ -1,7 +1,7 @@
 //! Keyboard → wezterm key encoding via `FocusedInput<KeyboardInput>` observer.
 //!
-//! The actual `key_down` call lives in `handle_key_input` so synthetic and
-//! physical keystrokes share one code path.
+//! The actual `key_down` call lives in the `clipboard::on_key_input`
+//! observer, so synthetic and physical keystrokes share one code path.
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::ButtonState;
@@ -13,21 +13,12 @@ use crate::messages::{TerminalCopySelection, TerminalKeyInput, TerminalPaste};
 use crate::text::TerminalScreen;
 use bevy_instanced_text::Clipboard;
 
-/// The messages a terminal keystroke can turn into.
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct TerminalInputWriters<'w> {
-    copy: MessageWriter<'w, TerminalCopySelection>,
-    paste: MessageWriter<'w, TerminalPaste>,
-    key: MessageWriter<'w, TerminalKeyInput>,
-}
-
 pub fn on_focused_terminal_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
     screens: Query<(), With<TerminalScreen>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut clipboard: ResMut<Clipboard>,
-    mut writers: TerminalInputWriters,
 ) {
     let entity = trigger.event().focused_entity;
     if screens.get(entity).is_err() {
@@ -48,14 +39,14 @@ pub fn on_focused_terminal_keyboard(
     let paste_combo = (cmd && event.key_code == KeyCode::KeyV)
         || (ctrl && shift && event.key_code == KeyCode::KeyV);
     if copy_combo {
-        writers.copy.write(TerminalCopySelection { entity });
+        commands.trigger(TerminalCopySelection { entity });
         return;
     }
     if paste_combo {
         let mut read = clipboard.fetch_text();
         match read.poll_result() {
             Some(Ok(text)) => {
-                writers.paste.write(TerminalPaste { entity, text });
+                commands.trigger(TerminalPaste { entity, text });
             }
             Some(Err(err)) => warn!("terminal paste failed: {err}"),
             None => {
@@ -76,7 +67,7 @@ pub fn on_focused_terminal_keyboard(
         return;
     };
 
-    writers.key.write(TerminalKeyInput {
+    commands.trigger(TerminalKeyInput {
         entity,
         key: wezterm_key,
         mods,

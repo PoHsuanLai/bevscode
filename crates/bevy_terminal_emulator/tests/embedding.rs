@@ -154,7 +154,7 @@ fn a_wide_resize_does_not_overflow() {
         screen.size.pixel_width = 20 * 16;
         screen.size.pixel_height = 4 * 32;
     }
-    app.world_mut().write_message(TerminalResize {
+    app.world_mut().trigger(TerminalResize {
         entity,
         cols: 4096,
         rows: 4,

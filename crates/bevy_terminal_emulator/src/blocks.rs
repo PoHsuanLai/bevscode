@@ -11,7 +11,7 @@ use crate::text::{BlockStatus, TerminalBlock, TerminalBlockState, TerminalScreen
 
 pub fn extract_blocks(
     mut q: Query<(Entity, &TerminalScreen, &mut TerminalBlockState)>,
-    mut finished_w: MessageWriter<TerminalBlockFinished>,
+    mut commands: Commands,
 ) {
     for (entity, screen, mut state) in q.iter_mut() {
         let zones = screen.vt.lock().get_semantic_zones().unwrap_or_default();
@@ -26,7 +26,7 @@ pub fn extract_blocks(
                 .iter()
                 .any(|ob| ob.id == nb.id && ob.status == BlockStatus::Completed);
             if !was_completed {
-                finished_w.write(TerminalBlockFinished {
+                commands.trigger(TerminalBlockFinished {
                     entity,
                     block_id: nb.id,
                     exit_code: nb.exit_code,
