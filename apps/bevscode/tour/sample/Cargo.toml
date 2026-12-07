@@ -1,0 +1,9 @@
+# The file the LSP tour opens. Its own workspace (not a member of
+# bevscode's), so rust-analyzer loads just this.
+[package]
+name = "tour_sample"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]

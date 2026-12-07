@@ -35,6 +35,29 @@ pub fn row_text_end(layout: &DisplayLayout, row: DisplayRow) -> Option<f32> {
         .and_then(|line| layout.x_at_byte(row, SourceByte(line.text.len())))
 }
 
+/// Whether node-local `local_pos` is past the text: right of the end of
+/// the row under it, or below the last row. Nothing is under the pointer
+/// there (VS Code shows no hover), though a click still lands on the
+/// row's end. `text_area_left` is the node's content inset and `scroll_x`
+/// its horizontal scroll, in logical px.
+pub fn is_past_text(
+    layout: &DisplayLayout,
+    local_pos: Vec2,
+    text_area_left: f32,
+    scroll_x: f32,
+) -> bool {
+    let Some(row) = row_at_y(layout, local_pos.y) else {
+        return layout
+            .lines
+            .last()
+            .is_some_and(|last| local_pos.y >= last.y_top);
+    };
+    let Some(end) = row_text_end(layout, row.display_row) else {
+        return false;
+    };
+    local_pos.x - text_area_left + scroll_x - row.x_offset > end
+}
+
 /// The laid-out row painted at node-local `local_y` (the space
 /// `input::mouse::hit_to_local_px` returns; `LayoutRow::y_top` already
 /// includes padding and scroll). `None` above the first or below the last

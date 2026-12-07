@@ -60,6 +60,7 @@ impl LspTransport for FakeTransport {
                     auxiliary_tasks: Vec::new(),
                     exited,
                     client_process_id: None,
+                    stderr: None,
                 },
             ))
         }

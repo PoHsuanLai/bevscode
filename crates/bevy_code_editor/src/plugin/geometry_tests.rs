@@ -1294,3 +1294,67 @@ fn a_range_highlight_covers_every_row_its_line_wraps_onto() {
         .collect();
     assert_eq!(banded, rows_of_line_0);
 }
+
+/// Review of #78: each display row of a wrapped line ends at its own text,
+/// not at the source line's end.
+#[test]
+fn the_pointer_is_past_each_wrapped_rows_own_text() {
+    let mut app = app();
+    let editor = spawn_wrapped_editor(&mut app, "aaaa bbbb cccc\nx");
+    let layout = layout(&app, editor);
+    let rows: Vec<_> = layout
+        .lines
+        .iter()
+        .filter(|r| r.buffer_row.0 == 0)
+        .collect();
+    assert_eq!(
+        rows.len(),
+        2,
+        "line 0 wraps once: {:?}",
+        rows.iter().map(|r| &r.text).collect::<Vec<_>>()
+    );
+    let mid = |r: &bevy_instanced_text::LayoutRow| r.y_top + LINE_H / 2.0;
+    let past = |x: f32, y: f32| crate::text_view::is_past_text(&layout, Vec2::new(x, y), 0.0, 0.0);
+    assert!(!past(CELL_W * 3.5, mid(rows[0])), "on the first row's `a`");
+    assert!(past(CELL_W * 12.0, mid(rows[0])), "right of the first row");
+    let continuation = rows[1];
+    let end = continuation.x_offset + CELL_W * continuation.text.trim_end().len() as f32;
+    assert!(
+        !past(end - CELL_W * 0.5, mid(continuation)),
+        "on `cccc`'s last c"
+    );
+    assert!(
+        past(end + CELL_W * 2.0, mid(continuation)),
+        "right of `cccc`"
+    );
+}
+
+/// Past a row's text, or below the last row, nothing is under the pointer
+/// (hover used to answer for the line's last char there).
+#[test]
+fn the_pointer_is_past_the_text_right_of_a_row_or_below_the_last() {
+    let mut app = app();
+    let editor = spawn_wrapped_editor(&mut app, "ab\ncd");
+    let layout = layout(&app, editor);
+    let row = |line: u32| {
+        layout
+            .lines
+            .iter()
+            .find(|r| r.buffer_row.0 == line)
+            .unwrap()
+            .y_top
+            + LINE_H / 2.0
+    };
+    let past = |x: f32, y: f32| crate::text_view::is_past_text(&layout, Vec2::new(x, y), 0.0, 0.0);
+    assert!(!past(CELL_W * 0.5, row(0)), "on `a`");
+    assert!(!past(CELL_W * 1.5, row(1)), "on `d`");
+    assert!(past(CELL_W * 6.0, row(0)), "right of `ab`");
+    assert!(past(CELL_W * 0.5, row(1) + LINE_H * 3.0), "below the text");
+    // Scrolled right, the same point is further along the row.
+    assert!(!crate::text_view::is_past_text(
+        &layout,
+        Vec2::new(CELL_W * 6.0, row(0)),
+        CELL_W * 5.0,
+        0.0
+    ));
+}

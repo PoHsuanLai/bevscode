@@ -1485,6 +1485,45 @@ editor driven against rust-analyzer headlessly.
 - bevscode's icons are 32 px, baked from the SVGs, so they stay sharp on
   a 2x display.
 
+### The app says when a language server isn't running, and runs headless
+
+The app was driven headless against rust-analyzer, by script, with real
+keys and pointer input; on this machine's default toolchain, which has no
+rust-analyzer, it showed nothing at all.
+
+- A status bar under the panels shows the open file's language server
+  (starting, running, or not running and why), the caret's line and
+  column, and the file's language. A server that can't start says what it
+  printed: `rust-analyzer isn't running: error: Unknown binary
+  'rust-analyzer' in official toolchain 'stable-…'`.
+- `bevy_lsp::LspServerCrashed` carries the server's last lines on stderr
+  (`stderr`), kept by the stdio transport (`TransportHandle::stderr`, a
+  `StderrTail`). The crash said only "exited unexpectedly"; the reason was
+  in the debug log. The stdio transport's `exited` now waits (up to half a
+  second) for stderr to be read to its end, so lines printed just before
+  the exit aren't lost to the race with the exit status.
+- A server crash despawned the app's editor: the crash also reaches each
+  document attached to the server, and the app despawned whatever entity
+  it named. It now handles only its own clients. A server that rejects
+  `initialize` is reported the same way (it showed as starting for ever).
+- The app's layout fits its window: the column was at least as tall as the
+  editor's text (a flex item's automatic minimum is its content), so with
+  a long file the terminal's bottom ran off the window. `ide_layout` is the
+  layout scene.
+- Hover past a line's end, or below the text, shows nothing, as in VS
+  Code; it hovered the line's last char (`text_view::is_past_text`,
+  `EditorRenderView::is_past_text`).
+- New `bevscode_headless` crate (not published), shared by the examples and
+  the app: `BEVSCODE_SCREENSHOT` saves a frame, as the examples did, and
+  `BEVSCODE_SCRIPT` plays a script of keys, typing, pointer moves, clicks
+  and wheel (through UI picking), waits, `until` conditions the app
+  registers (`add_script_condition`, run as `SystemId`s) and shots, exiting
+  with status 1 at the first step that fails. Going headless is said on
+  stderr. The app registers
+  `server-ready`, `server-failed`, `diagnostics`, `popup` and `no-popup`;
+  `apps/bevscode/tour/lsp.txt` is a tour of completion, the wheel over the
+  list, signature help and hover.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1771,3 +1810,10 @@ editor driven against rust-analyzer headlessly.
   `RenderSettings::diagnostic_glyphs` / `diagnostic_bars` to `true` for
   the old look.
 - bevscode's icon PNGs are 32×32 (were 96×96).
+- `bevy_lsp::LspServerCrashed` has `stderr: Vec<String>`; a struct literal
+  adds `stderr: Vec::new()`. A custom `LspTransport` sets
+  `TransportHandle::stderr` (`None` if it has no stderr).
+- `examples_common::screenshot` is the `bevscode_headless` crate
+  (re-exported under the same name); `HeadlessScreenshotPlugin` now adds
+  `HeadlessRenderPlugin`, whose `HeadlessTarget` resource holds the image.
+- `bevscode_app::language::Language` has `name` (shown in the status bar).

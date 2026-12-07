@@ -16,10 +16,13 @@ pub mod files;
 pub mod keymap;
 pub mod language;
 mod layout;
+pub mod script;
+pub mod status;
 pub mod terminal;
 
 use files::{OpenFile, Workspace};
 use keymap::{IdeAction, Keymap};
+pub use layout::ide_layout;
 
 /// The widgets: the editor with its language-server adapter and styled
 /// views, and the terminal. Add after `DefaultPlugins`.
@@ -55,6 +58,7 @@ impl Plugin for IdePlugin {
         app.add_plugins(PolicyPlugin {
             workspace: self.workspace.clone(),
         })
+        .add_plugins(script::ScriptConditionsPlugin)
         .add_observer(layout::on_editor_added)
         .add_systems(Startup, layout::spawn_layout);
         if let Some(file) = &self.file {
@@ -80,10 +84,16 @@ impl Plugin for PolicyPlugin {
             .add_observer(files::on_navigate_to_file)
             .add_observer(files::on_workspace_edit)
             .add_observer(language::forget_crashed_server)
+            .add_observer(language::forget_uninitialized_server)
             .add_systems(Startup, spawn_keymap)
             .add_systems(
                 Update,
-                (keymap::run_actions, files::reveal_pending, title_from_file),
+                (
+                    keymap::run_actions,
+                    files::reveal_pending,
+                    title_from_file,
+                    status::update_status_bar,
+                ),
             );
     }
 }

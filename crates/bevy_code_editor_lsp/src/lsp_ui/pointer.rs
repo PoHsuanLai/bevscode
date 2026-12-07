@@ -68,20 +68,20 @@ pub fn on_ctrl_click_goto_definition(
     });
 }
 
+type HoverPointerItem = (
+    &'static mut crate::lsp_ui::state::LspHoverPopup,
+    &'static mut crate::lsp_ui::state::HoverLifecycle,
+    Option<&'static bevy_lsp::LspServerCapabilities>,
+    Option<&'static mut crate::lsp_ui::state::LspDebounceTimers>,
+);
+
 /// LSP hover-trigger observer: when the pointer moves to a new character,
 /// hide the popup and trigger [`RequestHover`](crate::commands::RequestHover)
 /// there, the same command a "show hover" key uses.
 pub fn on_pointer_move_for_hover(
     trigger: On<PointerMove>,
     editor_query: HoverMoveQuery,
-    mut hover_query: Query<
-        (
-            &mut crate::lsp_ui::state::LspHoverPopup,
-            &mut crate::lsp_ui::state::HoverLifecycle,
-            Option<&bevy_lsp::LspServerCapabilities>,
-        ),
-        With<CodeEditor>,
-    >,
+    mut hover_query: Query<HoverPointerItem, With<CodeEditor>>,
     mut commands: Commands,
 ) {
     let entity = trigger.event().entity;
@@ -92,7 +92,8 @@ pub fn on_pointer_move_for_hover(
     if !hover_settings.hover.enabled {
         return;
     }
-    let Ok((mut hover_state, mut hover_lifecycle, capabilities)) = hover_query.get_mut(entity)
+    let Ok((mut hover_state, mut hover_lifecycle, capabilities, debounce)) =
+        hover_query.get_mut(entity)
     else {
         return;
     };
@@ -130,6 +131,19 @@ pub fn on_pointer_move_for_hover(
         }
     }
     hover_state.last_pointer_pos = Some(local_pos);
+
+    // Past a line's end, or below the text, there's nothing to hover: as
+    // when the pointer leaves the editor, a waiting request is dropped and
+    // a shown card goes after its hiding delay. (It used to hover the
+    // line's last char.)
+    if view.is_past_text(local_pos) {
+        if let Some(mut debounce) = debounce {
+            debounce.hover = None;
+        }
+        hover_lifecycle.arm_dismiss(hover_settings.hover.hiding_delay_ms);
+        hover_state.trigger_char_index = CharOffset(usize::MAX);
+        return;
+    }
 
     let char_pos = view.char_at(local_pos);
 

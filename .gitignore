@@ -17,3 +17,5 @@ CLAUDE.md
 *.mov
 vendor/*/target/
 /apps/bevscode_web/web/pkg/
+/apps/bevscode/tour/sample/target/
+/apps/bevscode/tour/sample/Cargo.lock

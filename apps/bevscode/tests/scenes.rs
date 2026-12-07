@@ -166,3 +166,56 @@ fn markdown_beside_an_editor() {
     assert_eq!(all::<With<CodeEditor>>(&mut app).len(), 1);
     assert_eq!(all::<With<bevscode::ThemedMarkdown>>(&mut app).len(), 1);
 }
+
+/// The app's layout fits its window with a file longer than the window:
+/// the column was at least as tall as the editor's text, so the terminal's
+/// bottom and the status bar ran off the window.
+#[test]
+fn the_layout_fits_the_window_whatever_the_file() {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+    use bevy::ui::UiGlobalTransform;
+    use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue};
+    let mut app = app();
+    let size = UVec2::new(1280, 800);
+    app.world_mut().spawn((
+        Camera2d,
+        Camera {
+            computed: ComputedCameraValues {
+                target_info: Some(RenderTargetInfo {
+                    physical_size: size,
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            viewport: Some(Viewport {
+                physical_size: size,
+                ..default()
+            }),
+            ..default()
+        },
+    ));
+    app.world_mut()
+        .spawn_scene(bevscode_app::ide_layout(TerminalConfig {
+            shell: Some("/bin/sh".into()),
+            ..default()
+        }))
+        .unwrap();
+    update(&mut app, 2);
+    let editor = all::<With<CodeEditor>>(&mut app)[0];
+    let long: String = (0..200).map(|i| format!("line {i}\n")).collect();
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(editor)
+        .unwrap()
+        .push(CodeEdit::SetText(long));
+    update(&mut app, 4);
+    let bar = all::<With<bevscode_app::status::StatusBar>>(&mut app)[0];
+    let world = app.world();
+    let node = world.get::<ComputedNode>(bar).unwrap();
+    let center = world.get::<UiGlobalTransform>(bar).unwrap().translation;
+    let bottom = center.y + node.size().y / 2.0;
+    assert!(node.size().y > 0.0);
+    assert!(
+        (bottom - size.y as f32).abs() < 0.5,
+        "the status bar ends at {bottom}, not the window's bottom"
+    );
+}

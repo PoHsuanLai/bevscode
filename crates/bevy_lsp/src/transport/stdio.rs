@@ -7,8 +7,11 @@ use bevy_log::debug;
 use bevy_tasks::AsyncComputeTaskPool;
 use futures::FutureExt;
 
-use super::{BoxedFuture, LspTransport, TransportHandle};
+use super::{BoxedFuture, LspTransport, StderrTail, TransportHandle};
 use crate::error::{LspTransportError, StdioStream};
+
+/// How long, after the server exits, to wait for the rest of its stderr.
+const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub struct StdioTransport {
     command: String,
@@ -62,6 +65,8 @@ impl LspTransport for StdioTransport {
 
             let pool = AsyncComputeTaskPool::get();
 
+            let tail = StderrTail::default();
+            let kept = tail.clone();
             let stderr_task = pool.spawn(async move {
                 use futures::AsyncBufReadExt;
                 let mut reader = futures::io::BufReader::new(stderr);
@@ -70,14 +75,25 @@ impl LspTransport for StdioTransport {
                     line.clear();
                     match reader.read_line(&mut line).await {
                         Ok(0) | Err(_) => break,
-                        Ok(_) => debug!("[LSP stderr] {}", line.trim_end()),
+                        Ok(_) => {
+                            let line = line.trim_end();
+                            debug!("[LSP stderr] {line}");
+                            if !line.is_empty() {
+                                kept.push(line);
+                            }
+                        }
                     }
                 }
             });
 
+            // Exited once the process has and its stderr is read to the end,
+            // so a crash carries the lines it printed just before exiting
+            // (the pipe and the exit status race). A grandchild holding the
+            // pipe open can delay this by `STDERR_DRAIN` at most.
             let exited = async move {
                 let mut child = child;
                 let _ = child.status().await;
+                futures::future::select(stderr_task, async_io::Timer::after(STDERR_DRAIN)).await;
             }
             .boxed();
 
@@ -85,9 +101,10 @@ impl LspTransport for StdioTransport {
                 stdout,
                 stdin,
                 TransportHandle {
-                    auxiliary_tasks: vec![stderr_task],
+                    auxiliary_tasks: Vec::new(),
                     exited,
                     client_process_id: Some(std::process::id()),
+                    stderr: Some(tail),
                 },
             ))
         }

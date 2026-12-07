@@ -42,6 +42,8 @@ bevy_instanced_text_editor = { path = "../../crates/bevy_instanced_text_editor" 
 bevy_lsp = { path = "../../crates/bevy_lsp" }
 bevy_terminal_emulator = { path = "../../crates/bevy_terminal_emulator" }
 bevscode_terminal = { path = "../../crates/bevscode_terminal" }
+# `BEVSCODE_SCREENSHOT` and `BEVSCODE_SCRIPT` runs.
+bevscode_headless = { path = "../../crates/bevscode_headless" }
 bevy_tree_sitter = { path = "../../crates/bevy_tree_sitter", features = ["lang-rust", "lang-c", "lang-python", "lang-toml"] }
 lsp-types = { workspace = true }
 ropey = { workspace = true }

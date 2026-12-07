@@ -21,8 +21,9 @@ pub mod language_service;
 pub mod lsp_keymap;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open_link;
+/// Headless runs (`BEVSCODE_SCREENSHOT`, `BEVSCODE_SCRIPT`).
 #[cfg(not(target_arch = "wasm32"))]
-pub mod screenshot;
+pub use bevscode_headless as screenshot;
 #[cfg(feature = "terminal")]
 pub mod terminal;
 
@@ -70,8 +71,7 @@ impl Plugin for ExamplePlugins {
 
 /// `DefaultPlugins` with a `title`d window of `size` logical pixels, and
 /// assets from the examples' `assets` folder. With `BEVSCODE_SCREENSHOT`
-/// set, the example runs headless and saves a frame instead
-/// ([`screenshot`]).
+/// or `BEVSCODE_SCRIPT` set, the example runs headless ([`screenshot`]).
 pub fn default_plugins(
     title: &str,
     size: impl Into<bevy::window::WindowResolution>,

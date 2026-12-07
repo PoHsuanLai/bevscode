@@ -1,0 +1,21 @@
+[package]
+name = "bevscode_headless"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Running bevscode's examples and app without a display: screenshots, and scripted keys and pointer input."
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "bevy_render",
+    "bevy_camera",
+    "bevy_picking",
+    "bevy_ui",
+    "bevy_window",
+    "bevy_log",
+    # Disabled in headless runs.
+    "bevy_winit",
+    "custom_cursor",
+    "x11",
+    "png",
+] }

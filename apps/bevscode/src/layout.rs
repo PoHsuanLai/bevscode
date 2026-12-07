@@ -1,5 +1,5 @@
-//! The window's layout: the themed editor over a terminal panel, in one
-//! flex column under one camera.
+//! The window's layout: the themed editor over a terminal panel, over the
+//! status bar, in one flex column under one camera.
 
 use bevscode::code_editor;
 use bevy::prelude::*;
@@ -7,7 +7,10 @@ use bevy::scene::bsn;
 use bevy_code_editor::settings::DEFAULT_BACKGROUND;
 use bevy_code_editor::types::CodeEditor;
 
+use bevy_terminal_emulator::prelude::TerminalConfig;
+
 use crate::files::{OpenPath, Workspace};
+use crate::status::{StatusBar, StatusPosition, StatusServer};
 use crate::terminal::user_shell;
 
 /// The file to open in the editor once it exists.
@@ -26,13 +29,22 @@ pub(crate) fn spawn_layout(workspace: Res<Workspace>, mut commands: Commands) {
             ..default()
         },
     ));
-    let shell = user_shell(&workspace.root);
+    commands.spawn_scene(ide_layout(user_shell(&workspace.root)));
+}
+
+/// The window's layout, with `shell` in the terminal panel: the editor
+/// over the terminal over the status bar, filling the window.
+pub fn ide_layout(shell: TerminalConfig) -> impl Scene {
     let divider = BorderColor::all(Color::srgb(0.25, 0.25, 0.28));
-    commands.spawn_scene(bsn! {
+    bsn! {
         #Ide
         Node {
             width: percent(100),
             height: percent(100),
+            // Without this the column is at least as tall as the editor's
+            // text (a flex item's automatic minimum is its content), so the
+            // panels below ran off the window's bottom.
+            min_height: px(0),
             flex_direction: FlexDirection::Column,
         }
         Children [
@@ -50,8 +62,15 @@ pub(crate) fn spawn_layout(workspace: Res<Workspace>, mut commands: Commands) {
                 border: UiRect::top(px(1)),
             }
             divider
+            --
+            StatusBar
+            Children [
+                StatusServer
+                --
+                StatusPosition
+            ]
         ]
-    });
+    }
 }
 
 /// The editor's focus, and the file it starts with.
