@@ -12,6 +12,7 @@ members = [
     "crates/bevy_tree_sitter",
     "examples",
     "examples/wasm_lsp",
+    "apps/bevscode",
 ]
 # `wasm_lsp` is built for wasm32 (`cargo clippy --target wasm32-unknown-unknown
 # -p wasm_lsp_example`), so a plain `cargo build` here leaves it out.
@@ -26,6 +27,7 @@ default-members = [
     "crates/bevy_markdown",
     "crates/bevy_tree_sitter",
     "examples",
+    "apps/bevscode",
 ]
 [profile.release]
 debug = true

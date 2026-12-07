@@ -7,7 +7,7 @@ Embeddable text editing and rendering plugins for Bevy. Drop them into any app a
 
 ![Demo](https://raw.githubusercontent.com/PoHsuanLai/bevscode/main/assets/demo.gif)
 
-**Scope:** this is a component library, not a standalone IDE. It gives you a capable code-editing widget you can embed inside a Bevy application — window management, project trees, debugger UIs, and similar IDE-level concerns are outside its scope.
+**Scope:** the crates are a component library: a capable code-editing widget you can embed inside a Bevy application, with no app policy (keymap beyond the essentials, file I/O, which language server to run, window). [`apps/bevscode`](apps/bevscode) is an IDE built from them that makes those choices; see [The app](#the-app).
 
 | Crate | What it does | |
 |---|---|---|
@@ -130,6 +130,16 @@ fn keymap(
 ```
 
 Save and open are your app's: read the buffer (`InstancedText<RopeBuffer>`) when your own shortcut fires. `examples/support/editor_keymap.rs` is a fuller keymap.
+
+## The app
+
+`apps/bevscode` assembles the widgets into an editor over a terminal, and holds the policy the crates leave out: a leafwing-input-manager keymap with VS Code's keys, opening and saving files, applying language servers' edits to files on disk, starting a server per language, the shell and the theme.
+
+```sh
+cargo run -p bevscode_app -- path/to/project   # or a file
+```
+
+Ctrl+` (Cmd stands in for Ctrl on macOS, except here and for Ctrl+Space) moves focus between the editor and the terminal; Ctrl+S saves; F12 goes to a definition, opening its file. Language servers are found on `PATH`: rust-analyzer, clangd, pyright-langserver.
 
 ## License
 
