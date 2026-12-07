@@ -463,6 +463,9 @@ pub enum LspRenamePopup {
         range: Range,
         original_text: String,
         new_name: String,
+        /// The whole name is selected: typing replaces it, Backspace
+        /// clears it. True when the field opens with the current name.
+        selected: bool,
     },
     Failed {
         message: String,
@@ -496,18 +499,51 @@ impl LspRenamePopup {
         *self = Self::Preparing { position };
     }
 
-    pub fn enter_editing(&mut self, range: Range, placeholder: Option<String>) {
+    /// Open the field on `range`, with `name` (the symbol's current name)
+    /// in it, selected.
+    pub fn enter_editing(&mut self, range: Range, name: String) {
         let Some(position) = self.position() else {
             return;
         };
-        let original = placeholder.clone().unwrap_or_default();
-        let new_name = placeholder.unwrap_or_default();
         *self = Self::Editing {
             position,
             range,
-            original_text: original,
-            new_name,
+            original_text: name.clone(),
+            selected: !name.is_empty(),
+            new_name: name,
         };
+    }
+
+    /// Type `text` into the field: it replaces a selected name.
+    pub fn type_text(&mut self, text: &str) {
+        if let Self::Editing {
+            new_name, selected, ..
+        } = self
+        {
+            let typed: String = text.chars().filter(|c| !c.is_control()).collect();
+            if typed.is_empty() {
+                return;
+            }
+            if std::mem::take(selected) {
+                new_name.clear();
+            }
+            new_name.push_str(&typed);
+        }
+    }
+
+    /// Backspace in the field: clears a selected name, or takes the last
+    /// char.
+    pub fn backspace(&mut self) {
+        if let Self::Editing {
+            new_name, selected, ..
+        } = self
+        {
+            if std::mem::take(selected) {
+                new_name.clear();
+            } else {
+                new_name.pop();
+            }
+        }
     }
 
     pub fn fail(&mut self, message: impl Into<String>) {
@@ -532,3 +568,37 @@ pub use super::lifecycle::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,
     RenameLifecycle, SignatureLifecycle,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editing(name: &str) -> LspRenamePopup {
+        let mut popup = LspRenamePopup::default();
+        popup.start_prepare(Position::default());
+        popup.enter_editing(Range::default(), name.into());
+        popup
+    }
+
+    fn name(popup: &LspRenamePopup) -> (&str, bool) {
+        match popup {
+            LspRenamePopup::Editing {
+                new_name, selected, ..
+            } => (new_name.as_str(), *selected),
+            _ => panic!("not editing"),
+        }
+    }
+
+    /// Typing replaces the selected name; a key that types nothing (only
+    /// control chars) leaves it, where it used to clear it.
+    #[test]
+    fn typing_replaces_the_selected_name_only_with_text() {
+        let mut popup = editing("origin");
+        popup.type_text("\r\t");
+        assert_eq!(name(&popup), ("origin", true));
+        popup.type_text("p");
+        assert_eq!(name(&popup), ("p", false));
+        popup.type_text("t");
+        assert_eq!(name(&popup), ("pt", false));
+    }
+}

@@ -85,25 +85,9 @@ pub fn on_focused_keyboard(
             // even after the popup closes on it (Enter, Escape).
             rename_keys.0.push(entity);
             match &event.logical_key {
-                Key::Character(text) => {
-                    if let Some(new_name) = rename_state.new_name_mut() {
-                        for c in text.chars() {
-                            if !c.is_control() {
-                                new_name.push(c);
-                            }
-                        }
-                    }
-                }
-                Key::Space => {
-                    if let Some(new_name) = rename_state.new_name_mut() {
-                        new_name.push(' ');
-                    }
-                }
-                Key::Backspace => {
-                    if let Some(new_name) = rename_state.new_name_mut() {
-                        new_name.pop();
-                    }
-                }
+                Key::Character(text) => rename_state.type_text(text),
+                Key::Space => rename_state.type_text(" "),
+                Key::Backspace => rename_state.backspace(),
                 Key::Enter => {
                     if rename_state.can_submit() {
                         if let (

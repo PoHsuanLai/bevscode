@@ -1,6 +1,8 @@
-//! Diagnostics in the gutter: each editor's [`Diagnostics`] become, per
-//! line, one [`GlyphMarkers`] icon and one [`GutterDecorations`] bar for its
-//! worst severity, tinted by [`DiagnosticColors`].
+//! Diagnostics in the gutter, when [`RenderSettings`] asks for them: each
+//! editor's [`Diagnostics`] become, per line, one [`GlyphMarkers`] icon
+//! (`diagnostic_glyphs`) and one [`GutterDecorations`] bar
+//! (`diagnostic_bars`) for its worst severity, tinted by
+//! [`DiagnosticColors`].
 
 use std::collections::BTreeMap;
 
@@ -56,6 +58,7 @@ pub(crate) fn sync_diagnostic_glyphs(mut editors: DiagnosticGlyphEditors) {
         }
         let new_markers: Vec<GlyphMarker> = per_line
             .iter()
+            .filter(|_| render.diagnostic_glyphs)
             .map(|(&line, &severity)| GlyphMarker {
                 line,
                 kind: glyph_for(severity),
@@ -64,6 +67,7 @@ pub(crate) fn sync_diagnostic_glyphs(mut editors: DiagnosticGlyphEditors) {
             .collect();
         let new_bars: Vec<LineDecoration> = per_line
             .iter()
+            .filter(|_| render.diagnostic_bars)
             .map(|(&line, &severity)| LineDecoration {
                 line,
                 kind: DecorationKind::DiagnosticBar,
@@ -129,6 +133,11 @@ mod tests {
             .spawn((
                 CodeEditor,
                 InstancedText::<RopeBuffer>::new(RopeBuffer::new(TEXT)),
+                RenderSettings {
+                    diagnostic_glyphs: true,
+                    diagnostic_bars: true,
+                    ..default()
+                },
             ))
             .id();
         (app, editor)
@@ -163,6 +172,19 @@ mod tests {
             .filter(|d| matches!(d.kind, DecorationKind::DiagnosticBar))
             .map(|d| d.line)
             .collect()
+    }
+
+    /// By default the gutter shows no diagnostics, as Monaco's doesn't:
+    /// the squiggle marks them.
+    #[test]
+    fn by_default_diagnostics_stay_out_of_the_gutter() {
+        let (mut app, editor) = app_with_editor();
+        app.world_mut()
+            .entity_mut(editor)
+            .insert(RenderSettings::default());
+        set(&mut app, editor, vec![on_line(3, Severity::Error)]);
+        assert_eq!(glyphs(&app, editor), []);
+        assert_eq!(bar_lines(&app, editor), Vec::<usize>::new());
     }
 
     #[test]

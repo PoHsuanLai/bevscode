@@ -166,6 +166,11 @@ impl EntryContext<'_> {
         };
         CompletionEntry {
             label: item.label.clone(),
+            label_detail: item.label_details.as_ref().and_then(|d| d.detail.clone()),
+            description: item
+                .label_details
+                .as_ref()
+                .and_then(|d| d.description.clone()),
             detail: item.detail.clone(),
             documentation: item.documentation.as_ref().and_then(documentation_text),
             kind: kind_from_lsp(item.kind),

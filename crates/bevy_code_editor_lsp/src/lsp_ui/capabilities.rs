@@ -48,6 +48,10 @@ pub fn client_capabilities() -> ClientCapabilities {
                     documentation_format: markdown(),
                     preselect_support: Some(true),
                     insert_replace_support: Some(true),
+                    // A label's signature and origin apart from it, to
+                    // draw dimmed; without it a server joins them to the
+                    // label (`clone()(as Clone)`).
+                    label_details_support: Some(true),
                     resolve_support: Some(CompletionItemCapabilityResolveSupport {
                         properties: vec![
                             "documentation".into(),

@@ -2401,6 +2401,7 @@ fn popup_keys_hand_off_to_the_editor_filter() {
         range: lsp_range(0, 0, 1),
         original_text: "f".into(),
         new_name: "f".into(),
+        selected: false,
     };
     app.update();
     assert!(app.world().get::<ModalOpen>(editor).is_some());

@@ -2,9 +2,9 @@
 //! language server.
 //!
 //! Diagnostics, inlay hints, document highlights, formatting, rename and
-//! navigation come through the editor's models. The completion, hover,
-//! signature-help and code-action popups are models without views until
-//! bevscode's popup views land. The app starts the language server
+//! navigation come through the editor's models; bevscode draws the
+//! completion, hover, signature-help, code-action and rename popups. The
+//! app starts the language server
 //! (`examples_common::language_service`), attaches the editor to it, opens
 //! ctrl-clicked links with the OS, and binds the LSP commands
 //! (`examples_common::lsp_keymap`).
