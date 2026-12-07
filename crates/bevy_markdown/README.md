@@ -63,7 +63,7 @@ commands.entity(reply).insert(MarkdownDocument(blocks_so_far));
 - Blockquotes
 - Horizontal rules
 - GFM tables, with column alignment
-- Images: an image on its own line becomes an `ImageBlock` node showing its alt text, which you can swap for the picture (below); an image among text is drawn as its alt text
+- Images: an image on its own line (linked or not, like a README badge) becomes an `ImageBlock` node showing its alt text, which you can swap for the picture (below); an image among text is drawn as its alt text
 
 Strikethrough is not rendered yet.
 

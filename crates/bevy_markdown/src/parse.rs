@@ -116,6 +116,9 @@ struct Walker {
     inline_stack: Vec<InlineFrame>,
     style: InlineStyle,
     code_buf: Option<CodeBuf>,
+    /// The last block pushed is a paragraph opened for stray inlines (a
+    /// tight list item has no paragraph tags), still taking more.
+    implicit_paragraph: bool,
 }
 
 enum BlockFrame {
@@ -362,22 +365,41 @@ impl Walker {
             | Some(InlineFrame::Heading { inlines: v, .. })
             | Some(InlineFrame::Link { children: v, .. })
             | Some(InlineFrame::Cell(v)) => v.push(inline),
-            Some(InlineFrame::Image { alt, .. }) => {
+            Some(InlineFrame::Image { alt, .. }) => match inline {
                 // Markup inside alt text (`![a *b*](x)`) keeps its text.
-                if let Inline::Text { text, .. } | Inline::Code(text) = inline {
-                    alt.push_str(&text);
-                }
-            }
+                Inline::Text { text, .. } | Inline::Code(text) => alt.push_str(&text),
+                Inline::SoftBreak | Inline::HardBreak => alt.push(' '),
+                _ => {}
+            },
             None => {
-                // Stray inline outside any paragraph (rare — usually only
-                // happens for top-level text in a list item without a
-                // wrapping paragraph). Wrap it in a fresh paragraph.
+                // Stray inlines outside any paragraph (a tight list item's
+                // text) gather into one paragraph until another block.
+                if self.implicit_paragraph {
+                    if let Some(Block::Paragraph(inlines)) =
+                        self.container().and_then(|c| c.last_mut())
+                    {
+                        inlines.push(inline);
+                        return;
+                    }
+                }
                 self.push_block(Block::Paragraph(vec![inline]));
+                self.implicit_paragraph = true;
             }
         }
     }
 
+    /// The blocks the next block goes into, if it is kept.
+    fn container(&mut self) -> Option<&mut Vec<Block>> {
+        match self.block_stack.last_mut() {
+            Some(BlockFrame::Item(ListEntry { blocks, .. }))
+            | Some(BlockFrame::Blockquote { children: blocks }) => Some(blocks),
+            Some(BlockFrame::List { .. }) | Some(BlockFrame::Table { .. }) => None,
+            None => Some(&mut self.blocks),
+        }
+    }
+
     fn push_block(&mut self, block: Block) {
+        self.implicit_paragraph = false;
         match self.block_stack.last_mut() {
             Some(BlockFrame::Item(ListEntry {
                 blocks: children, ..
@@ -586,6 +608,41 @@ mod tests {
                 alt: "a cat".into(),
             }]
         );
+    }
+
+    #[test]
+    fn a_tight_list_items_inlines_stay_one_paragraph() {
+        let blocks = parse("- see ![logo](logo.png) **here**\n- next");
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(items[0].blocks.len(), 1, "{:?}", items[0].blocks);
+        let Block::Paragraph(inlines) = &items[0].blocks[0] else {
+            panic!("{:?}", items[0].blocks)
+        };
+        assert!(inlines.len() >= 3, "{inlines:?}");
+        assert_eq!(items[1].blocks.len(), 1);
+    }
+
+    #[test]
+    fn a_tight_item_with_a_nested_list_starts_a_new_paragraph_after_it() {
+        let blocks = parse("- a\n  - b\n- c");
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(matches!(
+            items[0].blocks.as_slice(),
+            [Block::Paragraph(_), Block::List { .. }]
+        ));
+    }
+
+    #[test]
+    fn breaks_in_alt_text_become_spaces() {
+        let blocks = parse("![first\nsecond](x.png)");
+        let Block::Paragraph(inlines) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(matches!(&inlines[0], Inline::Image { alt, .. } if alt == "first second"));
     }
 
     fn default_style() -> InlineStyle {

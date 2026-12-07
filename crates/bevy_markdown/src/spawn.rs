@@ -376,8 +376,12 @@ fn spawn_table(
             Table { columns },
             Node {
                 display: Display::Grid,
-                grid_template_columns: vec![RepeatedGridTrack::auto(columns as u16)],
+                grid_template_columns: vec![RepeatedGridTrack::auto(
+                    u16::try_from(columns).unwrap_or(u16::MAX),
+                )],
                 align_self: AlignSelf::Start,
+                // Wider than its parent, cells wrap instead.
+                max_width: Val::Percent(100.0),
                 margin: UiRect {
                     bottom: Val::Px(theme.spacing.block_gap),
                     ..default()
@@ -439,12 +443,18 @@ fn spawn_table(
         });
 }
 
-/// A paragraph of only images (and the breaks between them).
+/// A paragraph of only images, linked or not (and the breaks between).
 fn is_image_line(inlines: &[Inline]) -> bool {
     let mut images = 0;
     for inline in inlines {
         match inline {
             Inline::Image { .. } => images += 1,
+            Inline::Link { children, .. }
+                if !children.is_empty()
+                    && children.iter().all(|c| matches!(c, Inline::Image { .. })) =>
+            {
+                images += children.len()
+            }
             Inline::SoftBreak | Inline::HardBreak => {}
             Inline::Text { text, .. } if text.trim().is_empty() => {}
             _ => return false,
@@ -458,13 +468,18 @@ fn spawn_images(
     inlines: &[Inline],
     theme: &MarkdownTheme<'_>,
 ) {
-    for inline in inlines {
-        let Inline::Image { src, title, alt } = inline else {
+    let images = inlines.iter().flat_map(|inline| match inline {
+        Inline::Image { .. } => vec![(inline, None)],
+        Inline::Link { href, children } => children.iter().map(|c| (c, Some(href))).collect(),
+        _ => Vec::new(),
+    });
+    for (image, href) in images {
+        let Inline::Image { src, title, alt } = image else {
             continue;
         };
         // The alt text is on the block itself, not a child, so a host's
         // `On<Add<ImageBlock>>` observer can swap it for the picture.
-        parent.spawn((
+        let mut block = parent.spawn((
             ImageBlock {
                 src: src.clone(),
                 title: title.clone(),
@@ -492,6 +507,10 @@ fn spawn_images(
                 ..default()
             },
         ));
+        // A linked image (a README badge) keeps its link.
+        if let Some(href) = href {
+            block.insert(MarkdownLink(href.clone()));
+        }
     }
 }
 

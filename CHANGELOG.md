@@ -918,8 +918,11 @@ the way span decorations are.
 - GFM task lists are parsed (`ListEntry::checked`) and drawn with a
   checkbox node (Bevy's `Checked` when ticked) instead of a bullet.
 - Ordered lists keep their start number (`Block::List { start }`).
+- A tight list item's text, emphasis and links stay one paragraph; each
+  run was its own block before.
 - Images are parsed (`Inline::Image`). An image on its own line becomes an
-  `ImageBlock` node showing its alt text; the crate loads nothing, and a host
+  `ImageBlock` node showing its alt text (a linked image keeps its
+  `MarkdownLink`); the crate loads nothing, and a host
   swaps in an `ImageNode` from an `On<Add<ImageBlock>>` observer. An image
   among text is drawn as its alt text.
 

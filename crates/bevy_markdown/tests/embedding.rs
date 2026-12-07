@@ -601,3 +601,31 @@ fn a_host_can_replace_an_image_block_from_an_observer() {
     assert_eq!(loaded, ["cat.png"]);
     assert_eq!(joined(&spans(&mut app, view)), "");
 }
+
+#[test]
+fn a_linked_image_line_is_an_image_block_keeping_its_link() {
+    use bevy_markdown::blocks::ImageBlock;
+    use bevy_markdown::MarkdownLink;
+    let mut app = host_app();
+    let view = view_with(
+        &mut app,
+        "[![build](badge.svg)](https://ci) [![docs](d.svg)](https://docs)",
+    );
+    let images = markers::<ImageBlock>(&mut app, view);
+    assert_eq!(images.len(), 2);
+    assert_eq!(images[0].src, "badge.svg");
+    let links: Vec<String> = markers::<MarkdownLink>(&mut app, view)
+        .into_iter()
+        .map(|l| l.0)
+        .collect();
+    assert_eq!(links, ["https://ci", "https://docs"]);
+}
+
+#[test]
+fn an_image_inside_a_tight_list_item_stays_inline() {
+    use bevy_markdown::blocks::ImageBlock;
+    let mut app = host_app();
+    let view = view_with(&mut app, "- see ![logo](logo.png) here");
+    assert!(markers::<ImageBlock>(&mut app, view).is_empty());
+    assert!(joined(&spans(&mut app, view)).contains("see logo here"));
+}
