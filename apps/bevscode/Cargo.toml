@@ -1,0 +1,47 @@
+[package]
+name = "bevscode_app"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "The bevscode IDE: the widgets assembled with an app's policy (keymap, shell, files, language servers, window, theme)."
+
+[[bin]]
+name = "bevscode"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_asset",
+    "bevy_text",
+    "default_font",
+    "bevy_color",
+    "bevy_camera",
+    "bevy_input_focus",
+    "bevy_picking",
+    "bevy_scene",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_window",
+    "bevy_winit",
+    # Feathers (through bevscode) turns on custom cursors in bevy_window;
+    # bevy_winit needs the matching feature.
+    "custom_cursor",
+    "x11",
+    "wayland",
+    "bevy_log",
+    "multi_threaded",
+] }
+bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
+bevscode = { path = "../../crates/bevscode", features = ["lsp"] }
+bevy_code_editor = { path = "../../crates/bevy_code_editor" }
+bevy_code_editor_lsp = { path = "../../crates/bevy_code_editor_lsp" }
+bevy_instanced_text_editor = { path = "../../crates/bevy_instanced_text_editor" }
+bevy_lsp = { path = "../../crates/bevy_lsp" }
+bevy_terminal_emulator = { path = "../../crates/bevy_terminal_emulator" }
+bevy_tree_sitter = { path = "../../crates/bevy_tree_sitter", features = ["lang-rust", "lang-c", "lang-python", "lang-toml"] }
+lsp-types = { workspace = true }
+ropey = { workspace = true }
+# The keymap. Keyboard only: no gamepad (gilrs) or mouse bindings.
+leafwing-input-manager = { version = "0.22", default-features = false, features = ["keyboard"] }
