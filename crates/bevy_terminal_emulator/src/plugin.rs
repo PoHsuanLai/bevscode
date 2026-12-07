@@ -138,7 +138,12 @@ impl Plugin for TerminalPlugin {
         );
         app.configure_sets(Update, TextLayoutSystems.after(TerminalSnapshotSet));
 
-        app.add_systems(Update, drain_pty_events.in_set(TerminalPtyDrainSet));
+        app.add_systems(
+            Update,
+            (warn_session_without_screen, drain_pty_events)
+                .chain()
+                .in_set(TerminalPtyDrainSet),
+        );
         app.add_systems(
             Update,
             crate::viewport::sync_terminal_size.in_set(TerminalApplyStateSet),
@@ -192,6 +197,25 @@ impl Plugin for TerminalPlugin {
 
         app.add_observer(crate::input::on_focused_terminal_keyboard);
         app.add_observer(crate::picking_backend::on_terminal_block_press);
+    }
+}
+
+/// A session with no screen does nothing (nothing reads its output, and the
+/// PTY backend leaves the view alone), so say so instead of failing quietly.
+fn warn_session_without_screen(
+    q: Query<
+        Entity,
+        (
+            Added<crate::TerminalSession>,
+            Without<crate::TerminalScreen>,
+        ),
+    >,
+) {
+    for entity in &q {
+        warn!(
+            "bevy_terminal: {entity:?} has a TerminalSession but no TerminalScreen; \
+             insert the screen made with TerminalScreen::new alongside it"
+        );
     }
 }
 

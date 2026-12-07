@@ -31,7 +31,7 @@ pub fn cells_from_viewport(
 pub(crate) struct TerminalSizeRow {
     computed: &'static ComputedNode,
     cell: crate::metrics::CellMetrics,
-    session: &'static mut TerminalScreen,
+    screen: &'static mut TerminalScreen,
 }
 
 type TerminalSizeChanged = Or<(Changed<ComputedNode>, Changed<MonoCellWidth>)>;
@@ -51,7 +51,7 @@ pub(crate) fn sync_terminal_size(
     for mut row in q.iter_mut() {
         let computed = row.computed;
         let (char_width, line_height) = row.cell.resolve(rem);
-        let session = &mut row.session;
+        let screen = &mut row.screen;
         let Some((raw_cols, raw_rows)) = cells_from_viewport(computed, char_width, line_height)
         else {
             continue;
@@ -59,7 +59,7 @@ pub(crate) fn sync_terminal_size(
         let cols = raw_cols.max(MIN_COLS);
         let rows = raw_rows.max(MIN_ROWS);
 
-        if session.size.cols as u16 == cols && session.size.rows as u16 == rows {
+        if screen.size.cols as u16 == cols && screen.size.rows as u16 == rows {
             continue;
         }
 
@@ -73,7 +73,7 @@ pub(crate) fn sync_terminal_size(
             dpi: scale,
         };
 
-        session.vt.lock().resize(new_size);
-        session.size = new_size;
+        screen.vt.lock().resize(new_size);
+        screen.size = new_size;
     }
 }

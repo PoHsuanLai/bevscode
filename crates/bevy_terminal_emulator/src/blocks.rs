@@ -13,8 +13,8 @@ pub fn extract_blocks(
     mut q: Query<(Entity, &TerminalScreen, &mut TerminalBlockState)>,
     mut finished_w: MessageWriter<TerminalBlockFinished>,
 ) {
-    for (entity, session, mut state) in q.iter_mut() {
-        let zones = session.vt.lock().get_semantic_zones().unwrap_or_default();
+    for (entity, screen, mut state) in q.iter_mut() {
+        let zones = screen.vt.lock().get_semantic_zones().unwrap_or_default();
         let new_blocks = group_zones_into_blocks(&zones);
 
         for nb in &new_blocks {

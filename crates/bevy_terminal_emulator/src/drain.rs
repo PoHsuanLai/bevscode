@@ -8,25 +8,32 @@ use crate::text::{
     TerminalGridSnapshot, TerminalInputMode, TerminalScreen, TerminalSession, TerminalShellInfo,
 };
 
+/// A screen, its session if it has one, and the state mirrored from it.
+type DrainRow<'a> = (
+    Entity,
+    Option<&'a TerminalSession>,
+    &'a TerminalScreen,
+    &'a mut TerminalShellInfo,
+    &'a mut TerminalInputMode,
+    &'a mut TerminalGridSnapshot,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub fn drain_pty_events(
-    mut q: Query<(
-        Entity,
-        &TerminalSession,
-        &TerminalScreen,
-        &mut TerminalShellInfo,
-        &mut TerminalInputMode,
-        &mut TerminalGridSnapshot,
-    )>,
+    mut q: Query<DrainRow>,
     mut title_w: MessageWriter<TerminalTitleChanged>,
     mut bell_w: MessageWriter<TerminalBell>,
     mut cwd_w: MessageWriter<TerminalCwdChanged>,
 ) {
     for (entity, session, screen, mut shell, mut mode, mut snapshot) in q.iter_mut() {
         {
-            let mut term = screen.vt.lock();
-            while let Ok(bytes) = session.output.try_recv() {
-                term.advance_bytes(&bytes);
+            // A screen without a session (a replay fed directly) still
+            // gets its notifications drained below.
+            if let Some(session) = session {
+                let mut term = screen.vt.lock();
+                while let Ok(bytes) = session.output.try_recv() {
+                    term.advance_bytes(&bytes);
+                }
             }
         }
 
@@ -151,5 +158,34 @@ mod tests {
         });
         app.world_mut().run_system_once(handle_write_bytes).unwrap();
         assert_eq!(&*sent.0.lock(), b"ls\r", "the input went out");
+    }
+
+    /// Review of #61: a screen with no session (fed directly) lost its
+    /// title, bell and cwd notifications.
+    #[test]
+    fn a_screen_without_a_session_still_reports_its_title() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<TerminalTitleChanged>()
+            .add_message::<TerminalBell>()
+            .add_message::<TerminalCwdChanged>();
+        let config = Arc::new(backend::DefaultConfig::default());
+        let (screen, _input) =
+            TerminalScreen::new(Default::default(), config, Box::new(std::io::sink()));
+        screen.vt.lock().advance_bytes(b"\x1b]0;replay\x07");
+        let entity = app
+            .world_mut()
+            .spawn((
+                screen,
+                TerminalShellInfo::default(),
+                TerminalInputMode::default(),
+                TerminalGridSnapshot::default(),
+            ))
+            .id();
+        app.world_mut().run_system_once(drain_pty_events).unwrap();
+        assert_eq!(
+            app.world().get::<TerminalShellInfo>(entity).unwrap().title,
+            "replay"
+        );
     }
 }

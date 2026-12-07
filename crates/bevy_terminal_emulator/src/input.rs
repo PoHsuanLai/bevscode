@@ -23,14 +23,14 @@ pub struct TerminalInputWriters<'w> {
 
 pub fn on_focused_terminal_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
-    sessions: Query<(), With<TerminalScreen>>,
+    screens: Query<(), With<TerminalScreen>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut clipboard: ResMut<Clipboard>,
     mut writers: TerminalInputWriters,
 ) {
     let entity = trigger.event().focused_entity;
-    if sessions.get(entity).is_err() {
+    if screens.get(entity).is_err() {
         return;
     }
     let event = &trigger.event().input;
