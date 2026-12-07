@@ -1198,6 +1198,23 @@ the way span decorations are.
 - The `handle_*` systems are `on_*` observers (`clipboard::on_paste`, …);
   `input::TerminalInputWriters` is gone.
 
+### Terminal input, command blocks and palette
+
+- `TerminalInput` marks a view that takes keyboard input (typed keys and
+  the platform copy/paste shortcuts). `TerminalView` requires it, so a
+  terminal is interactive as before; remove it for a read-only view (a
+  replay, a log). The `Terminal*` events act either way.
+- `encode_key(KeyCode, &Key) -> Option<backend::KeyCode>` is the pure
+  Bevy-to-VT key mapping (with the modifiers it becomes a
+  `TerminalKeyInput`). The bytes still come from the screen: they depend
+  on modes wezterm keeps private (application cursor keys, newline mode,
+  modifyOtherKeys).
+- `TerminalBlockState` → `CommandBlocks`, and it is opt-in: insert it on
+  the terminal to have OSC 133 blocks extracted, `TerminalBlockFinished`
+  triggered and blocks selectable by click. A terminal without it no
+  longer asks the VT for its semantic zones every frame.
+- `TerminalColorPalette` → `TerminalPalette` (xterm's colours by default).
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1435,3 +1452,8 @@ the way span decorations are.
   `MessageWriter<TerminalX>::write(…)` / `world.write_message(…)` with
   `commands.trigger(…)` / `world.trigger(…)`. The systems
   `clipboard::handle_*` are observers named `clipboard::on_*`.
+- `TerminalBlockState` → `CommandBlocks`, now opt-in: insert
+  `CommandBlocks::default()` on terminals whose blocks you read or whose
+  `TerminalBlockFinished`/`TerminalBlockSelected` you observe.
+  `TerminalColorPalette` → `TerminalPalette`. A spawn that listed
+  `TerminalBlockState` explicitly keeps working once renamed.

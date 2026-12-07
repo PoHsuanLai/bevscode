@@ -74,6 +74,8 @@ fn spawn_terminal(mut commands: Commands, asset_server: Res<AssetServer>, window
     commands.spawn((
         TerminalView,
         user_shell(),
+        // Opt in to OSC 133 command blocks (logged below).
+        CommandBlocks::default(),
         TextFont::from_font_size(14.0).with_font(regular),
         MonoFontFaces::default().with_bold(bold),
         // Val::Px so Bevy UI layout can resolve size without a UI camera.

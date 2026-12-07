@@ -163,3 +163,83 @@ fn a_wide_resize_does_not_overflow() {
     let size = app.world().get::<TerminalScreen>(entity).unwrap().size;
     assert_eq!((size.cols, size.pixel_width), (4096, 4096 * 16));
 }
+
+/// Press `key` on the focused terminal, the way `InputDispatchPlugin` does,
+/// and count the key events it turned into.
+fn press(
+    app: &mut App,
+    entity: Entity,
+    key: KeyCode,
+    logical: bevy::input::keyboard::Key,
+) -> usize {
+    use bevy::input::keyboard::KeyboardInput;
+    #[derive(Resource, Default)]
+    struct Keys(usize);
+    app.init_resource::<Keys>();
+    app.world_mut().resource_mut::<Keys>().0 = 0;
+    let observer = app
+        .world_mut()
+        .add_observer(|_: On<TerminalKeyInput>, mut keys: ResMut<Keys>| keys.0 += 1)
+        .id();
+    let input = KeyboardInput {
+        key_code: key,
+        logical_key: logical,
+        state: bevy::input::ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    };
+    app.world_mut()
+        .trigger(bevy::input_focus::FocusedInput::new(
+            entity,
+            input,
+            Entity::PLACEHOLDER,
+        ));
+    app.world_mut().flush();
+    app.world_mut().despawn(observer);
+    app.world().resource::<Keys>().0
+}
+
+/// D18: typing reaches a terminal by default; a read-only view (no
+/// `TerminalInput`) takes no keys.
+#[test]
+fn a_view_without_terminal_input_takes_no_keys() {
+    use bevy::input::keyboard::Key;
+    let mut app = host_app();
+    let (entity, _tx) = spawn_terminal(&mut app);
+    assert_eq!(
+        press(&mut app, entity, KeyCode::KeyA, Key::Character("a".into())),
+        1
+    );
+    app.world_mut().entity_mut(entity).remove::<TerminalInput>();
+    assert_eq!(
+        press(&mut app, entity, KeyCode::KeyA, Key::Character("a".into())),
+        0
+    );
+}
+
+/// D18: command blocks are opt-in data on the screen, filled from OSC 133.
+#[test]
+fn command_blocks_are_opt_in_and_filled_from_osc_133() {
+    #[derive(Resource, Default)]
+    struct Finished(Vec<Option<i32>>);
+    let mut app = host_app();
+    app.init_resource::<Finished>().add_observer(
+        |ev: On<TerminalBlockFinished>, mut finished: ResMut<Finished>| {
+            finished.0.push(ev.exit_code)
+        },
+    );
+    let (plain, plain_tx) = spawn_terminal(&mut app);
+    let (blocks, blocks_tx) = spawn_terminal(&mut app);
+    app.world_mut()
+        .entity_mut(blocks)
+        .insert(CommandBlocks::default());
+    let session = b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ";
+    plain_tx.send(session.to_vec()).unwrap();
+    blocks_tx.send(session.to_vec()).unwrap();
+    app.update();
+    assert!(app.world().get::<CommandBlocks>(plain).is_none());
+    let state = app.world().get::<CommandBlocks>(blocks).unwrap();
+    assert_eq!(state.blocks.len(), 2, "a finished block and the new prompt");
+    assert_eq!(app.world().resource::<Finished>().0.len(), 1);
+}

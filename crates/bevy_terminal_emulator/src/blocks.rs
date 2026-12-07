@@ -1,4 +1,4 @@
-//! OSC 133 → [`TerminalBlockState`].
+//! OSC 133 → [`CommandBlocks`].
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -7,10 +7,10 @@ use bevy::prelude::*;
 
 use crate::backend::{SemanticType, SemanticZone};
 use crate::messages::TerminalBlockFinished;
-use crate::text::{BlockStatus, TerminalBlock, TerminalBlockState, TerminalScreen};
+use crate::text::{BlockStatus, CommandBlocks, TerminalBlock, TerminalScreen};
 
 pub fn extract_blocks(
-    mut q: Query<(Entity, &TerminalScreen, &mut TerminalBlockState)>,
+    mut q: Query<(Entity, &TerminalScreen, &mut CommandBlocks)>,
     mut commands: Commands,
 ) {
     for (entity, screen, mut state) in q.iter_mut() {

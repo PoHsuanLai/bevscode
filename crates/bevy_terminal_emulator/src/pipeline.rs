@@ -12,7 +12,7 @@ use wezterm_term::Line as VtLine;
 
 use crate::backend::{ColorAttribute, CursorVisibility, Intensity, Underline as VtUnderline};
 use crate::text::{
-    TerminalColorPalette, TerminalDefaultBackground, TerminalGridSnapshot, TerminalScreen,
+    TerminalDefaultBackground, TerminalGridSnapshot, TerminalPalette, TerminalScreen,
     TerminalScrollFollow,
 };
 
@@ -43,7 +43,7 @@ type SnapshotQuery<'w, 's> = Query<
         &'static ComputedNode,
         crate::metrics::CellMetrics,
         &'static mut ScrollPosition,
-        &'static TerminalColorPalette,
+        &'static TerminalPalette,
         &'static TextColor,
         &'static TerminalDefaultBackground,
         &'static mut TerminalGridSnapshot,
@@ -202,7 +202,7 @@ fn anchor_scroll_to_bottom(
 fn shape_phys_line(
     line: &VtLine,
     cols: usize,
-    palette: &TerminalColorPalette,
+    palette: &TerminalPalette,
     fg: &TextColor,
     bg: &TerminalDefaultBackground,
 ) -> (String, Vec<FormattedSpan>) {
@@ -270,7 +270,7 @@ fn style_run_matches(a: &TextStyle, b: &TextStyle) -> bool {
 
 fn resolve_color(
     color: ColorAttribute,
-    palette: &TerminalColorPalette,
+    palette: &TerminalPalette,
     fg: &TextColor,
     bg: &TerminalDefaultBackground,
     is_fg: bool,
