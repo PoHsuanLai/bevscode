@@ -16,7 +16,7 @@ use crate::messages::{TerminalReady, TerminalSpawnFailed};
 use crate::plugin::TerminalApplyStateSet;
 use crate::shell_integration::ShellIntegrationComponent;
 use crate::text::{
-    BevyTerminal, TerminalConfig, TerminalEventChannel, TerminalScrollback, TerminalSession,
+    TerminalConfig, TerminalScreen, TerminalScrollback, TerminalSession, TerminalView,
 };
 use crate::viewport::{cells_from_viewport, MIN_COLS, MIN_ROWS};
 
@@ -57,9 +57,11 @@ pub(crate) struct PendingSessionRow {
     integration: Option<&'static ShellIntegrationComponent>,
 }
 
-/// Terminals still waiting for a session that hasn't failed.
+/// Terminals still waiting for a session that hasn't failed. A view the host
+/// gave a screen or session of its own is left alone.
 type PendingFilter = (
-    With<BevyTerminal>,
+    With<TerminalView>,
+    Without<TerminalScreen>,
     Without<TerminalSession>,
     Without<TerminalSessionFailed>,
 );
@@ -102,12 +104,12 @@ pub(crate) fn open_pending_sessions(
         let cmd = build_command(config);
 
         match build_session(cols, rows, cell_w, cell_h, scale, scrollback_lines, cmd) {
-            Ok((session, channel, reader_handle)) => {
+            Ok((screen, session, reader_handle)) => {
                 if let Some(si) = integration {
-                    si.0.inject(&session.pty_input);
+                    si.0.inject(&session.input);
                 }
                 registry.handles.insert(entity, reader_handle);
-                commands.entity(entity).insert((session, channel));
+                commands.entity(entity).insert((screen, session));
                 ready_w.write(TerminalReady { entity, cols, rows });
             }
             Err(err) => {
@@ -145,14 +147,14 @@ pub(crate) fn emit_exits(
 }
 
 pub fn sync_pty_size(
-    q: Query<(Entity, &TerminalSession), Changed<TerminalSession>>,
+    q: Query<(Entity, &TerminalScreen), Changed<TerminalScreen>>,
     registry: Res<TerminalEventLoopRegistry>,
 ) {
-    for (entity, session) in &q {
+    for (entity, screen) in &q {
         let Some(handle) = registry.handles.get(&entity) else {
             continue;
         };
-        let s = &session.size;
+        let s = &screen.size;
         let pty_size = PtySize {
             cols: s.cols as u16,
             rows: s.rows as u16,
@@ -172,7 +174,7 @@ fn build_session(
     scale: u32,
     scrollback_lines: usize,
     cmd: CommandBuilder,
-) -> std::io::Result<(TerminalSession, TerminalEventChannel, ReaderHandle)> {
+) -> std::io::Result<(TerminalScreen, TerminalSession, ReaderHandle)> {
     let pty_system = native_pty_system();
     let pty_pair = pty_system
         .openpty(PtySize {
@@ -198,8 +200,7 @@ fn build_session(
         ..Default::default()
     }) as Arc<dyn backend::TerminalConfiguration + Send + Sync>;
 
-    let (terminal, alerts_rx, pty_input) = backend::make_terminal(size, config, writer);
-    let terminal = Arc::new(Mutex::new(terminal));
+    let (screen, input) = TerminalScreen::new(size, config, writer);
 
     let mut child = pty_pair.slave.spawn_command(cmd).map_err(io_error)?;
     let killer = child.clone_killer();
@@ -233,15 +234,8 @@ fn build_session(
         })?;
 
     Ok((
-        TerminalSession {
-            terminal,
-            pty_input,
-            size,
-        },
-        TerminalEventChannel {
-            rx,
-            alerts: alerts_rx,
-        },
+        screen,
+        TerminalSession { input, output: rx },
         ReaderHandle {
             join,
             waiter,
@@ -288,7 +282,7 @@ fn default_shell() -> String {
 }
 
 pub fn on_terminal_removed(
-    trigger: On<Remove<BevyTerminal>>,
+    trigger: On<Remove<TerminalView>>,
     mut registry: ResMut<TerminalEventLoopRegistry>,
 ) {
     let entity = trigger.entity;
@@ -387,7 +381,7 @@ mod tests {
     fn terminal(app: &mut App, shell: &str, args: &[&str]) -> Entity {
         app.world_mut()
             .spawn((
-                BevyTerminal,
+                TerminalView,
                 ComputedNode {
                     size: Vec2::new(800.0, 600.0),
                     inverse_scale_factor: 1.0,
@@ -430,6 +424,29 @@ mod tests {
         );
     }
 
+    /// D18: a view the host gave its own screen (a replay, a remote
+    /// session) is not handed a PTY on top.
+    #[test]
+    fn a_view_with_its_own_screen_gets_no_pty() {
+        let mut app = app();
+        let entity = terminal(&mut app, "/bin/sh", &[]);
+        let size = backend::TerminalSize::default();
+        let config = Arc::new(backend::DefaultConfig::default());
+        let (screen, _input) = TerminalScreen::new(size, config, Box::new(std::io::sink()));
+        app.world_mut().entity_mut(entity).insert(screen);
+        app.world_mut()
+            .run_system_once(open_pending_sessions)
+            .unwrap();
+        app.world_mut().flush();
+        assert!(app.world().get::<TerminalSession>(entity).is_none());
+        assert!(messages::<TerminalReady>(&mut app).is_empty());
+        assert!(app
+            .world()
+            .resource::<TerminalEventLoopRegistry>()
+            .handles
+            .is_empty());
+    }
+
     /// B5: `TerminalExited` was never written.
     #[test]
     fn the_shell_exiting_writes_terminal_exited_with_its_code() {
@@ -458,8 +475,8 @@ mod tests {
         let exits = loop {
             // The reader thread blocks until the PTY closes; keep the
             // channel drained so it can reach the end.
-            if let Some(channel) = app.world().get::<TerminalEventChannel>(entity) {
-                while channel.rx.try_recv().is_ok() {}
+            if let Some(session) = app.world().get::<TerminalSession>(entity) {
+                while session.output.try_recv().is_ok() {}
             }
             app.world_mut().run_system_once(emit_exits).unwrap();
             let exits = messages::<TerminalExited>(&mut app);

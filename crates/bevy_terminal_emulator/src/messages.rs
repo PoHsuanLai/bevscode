@@ -69,14 +69,17 @@ pub struct TerminalScrollFollowChanged {
     pub stick_to_bottom: bool,
 }
 
-/// Write raw bytes to the PTY — no interpretation, no newline appended.
+/// Write raw bytes to the terminal's [`TerminalSession`](crate::TerminalSession)
+/// input — no interpretation, no newline appended. Needs a session; keys
+/// and pastes go through the screen and don't.
 #[derive(Message, Clone, Debug, Reflect)]
 pub struct TerminalWriteBytes {
     pub entity: Entity,
     pub bytes: Vec<u8>,
 }
 
-/// Write a string + Enter to the PTY.
+/// Write a string + Enter to the terminal's
+/// [`TerminalSession`](crate::TerminalSession) input. Needs a session.
 #[derive(Message, Clone, Debug, Reflect)]
 pub struct TerminalRunCommand {
     pub entity: Entity,

@@ -8,8 +8,13 @@ use parking_lot::Mutex;
 
 use crate::backend;
 
-/// Marker component for a terminal. PTY opens lazily once the viewport
-/// produces a non-zero size. Configure via [`TerminalConfig`].
+/// A terminal view: the grid drawn as instanced text, with its caret,
+/// scrolling and selection (design D18). It shows the [`TerminalScreen`] on
+/// its own entity, and carries the screen's mirrored state
+/// ([`TerminalGridSnapshot`], [`TerminalShellInfo`], [`TerminalInputMode`],
+/// [`TerminalBlockState`]). With the `pty` feature a native PTY session
+/// opens once the view has a non-zero size; configure it with
+/// [`TerminalConfig`].
 #[derive(Component, Default, Reflect)]
 #[reflect(Component, Default)]
 #[require(
@@ -36,7 +41,7 @@ use crate::backend;
     crate::cursor::TerminalCursorCell,
     Pickable
 )]
-pub struct BevyTerminal;
+pub struct TerminalView;
 
 /// Per-spawn shell configuration. Read once when the PTY opens; mutating
 /// after the session exists has no effect.
@@ -52,18 +57,48 @@ pub struct TerminalConfig {
     pub cwd: Option<String>,
 }
 
+/// The terminal's model: the VT (screen, scrollback, modes), its size in
+/// cells and pixels, and its notifications (title, bell, cwd). No UI and no
+/// transport: bytes are fed to it, and it writes its replies (key
+/// encodings, device reports) through the writer it was made with.
 #[derive(Component)]
-pub struct TerminalSession {
-    pub terminal: Arc<Mutex<backend::Terminal>>,
-    pub pty_input: backend::SharedWriter,
+pub struct TerminalScreen {
+    pub vt: Arc<Mutex<backend::Terminal>>,
     pub size: backend::TerminalSize,
+    /// The VT's notifications, drained each frame.
+    pub alerts: crossbeam_channel::Receiver<backend::Alert>,
 }
 
-/// Channels from the PTY reader thread to the ECS drain system.
+impl TerminalScreen {
+    /// A screen of `size` whose replies go to `writer`, and that writer
+    /// shared, for the session to write input through.
+    pub fn new(
+        size: backend::TerminalSize,
+        config: Arc<dyn backend::TerminalConfiguration + Send + Sync>,
+        writer: Box<dyn std::io::Write + Send>,
+    ) -> (Self, backend::SharedWriter) {
+        let (vt, alerts, input) = backend::make_terminal(size, config, writer);
+        (
+            Self {
+                vt: Arc::new(Mutex::new(vt)),
+                size,
+                alerts,
+            },
+            input,
+        )
+    }
+}
+
+/// The terminal's transport: bytes from the process (or a WebSocket, or a
+/// replay) to feed the screen, and the writer input goes out through. The
+/// native PTY backend (`pty` feature) makes one; supply your own for other
+/// transports.
 #[derive(Component)]
-pub struct TerminalEventChannel {
-    pub rx: crossbeam_channel::Receiver<Vec<u8>>,
-    pub alerts: crossbeam_channel::Receiver<backend::Alert>,
+pub struct TerminalSession {
+    /// Where typed and pasted bytes go (shared with the screen's replies).
+    pub input: backend::SharedWriter,
+    /// Bytes for the screen, drained each frame.
+    pub output: crossbeam_channel::Receiver<Vec<u8>>,
 }
 
 /// Grid dimensions and cursor position, updated each frame from the term lock.

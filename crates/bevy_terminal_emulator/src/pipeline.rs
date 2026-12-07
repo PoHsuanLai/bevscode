@@ -14,8 +14,8 @@ use wezterm_term::Line as VtLine;
 
 use crate::backend::{ColorAttribute, CursorVisibility, Intensity, Underline as VtUnderline};
 use crate::text::{
-    TerminalColorPalette, TerminalDefaultBackground, TerminalGridSnapshot, TerminalScrollFollow,
-    TerminalSession,
+    TerminalColorPalette, TerminalDefaultBackground, TerminalGridSnapshot, TerminalScreen,
+    TerminalScrollFollow,
 };
 
 #[derive(Clone)]
@@ -39,7 +39,7 @@ type SnapshotQuery<'w, 's> = Query<
     's,
     (
         Entity,
-        &'static TerminalSession,
+        &'static TerminalScreen,
         &'static mut InstancedText<String>,
         &'static ComputedNode,
         crate::metrics::CellMetrics,
@@ -63,7 +63,7 @@ pub(crate) fn sync_grid_snapshot(
     cache.retain(|e, _| q.contains(*e));
     for (
         entity,
-        session,
+        screen,
         mut buffer,
         computed,
         cell,
@@ -79,11 +79,11 @@ pub(crate) fn sync_grid_snapshot(
         let (_, line_height) = cell.resolve(rem);
         let cache_entry = cache.entry(entity).or_default();
 
-        let term = session.terminal.lock();
-        let screen = term.screen();
-        let cols = screen.physical_cols;
-        let rows = screen.physical_rows;
-        let total_lines = screen.scrollback_rows();
+        let term = screen.vt.lock();
+        let grid = term.screen();
+        let cols = grid.physical_cols;
+        let rows = grid.physical_rows;
+        let total_lines = grid.scrollback_rows();
         let scrollback_offset = total_lines.saturating_sub(rows);
         let seqno = term.current_seqno();
         let needs_rebuild = cache_entry.last_seqno != Some(seqno) || cache_entry.last_rows != rows;
@@ -111,7 +111,7 @@ pub(crate) fn sync_grid_snapshot(
             bevy::platform::collections::HashMap::with_capacity(total_lines);
         let mut next_lines: Vec<CachedLine> = Vec::with_capacity(total_lines);
 
-        screen.for_each_phys_line(|phys_y, line| {
+        grid.for_each_phys_line(|phys_y, line| {
             if cache_valid && !line.changed_since(prev_seqno) {
                 let cached = &cache_entry.lines[phys_y];
                 text.push_str(&cached.text);

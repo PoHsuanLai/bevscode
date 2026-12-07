@@ -7,7 +7,7 @@
 > Tracked upstream at [wezterm/wezterm#6663](https://github.com/wezterm/wezterm/issues/6663).
 > This restriction will be lifted as soon as `wezterm-term` is available on crates.io.
 
-Embeddable PTY-backed terminal for Bevy. Spawn `BevyTerminal` into any app and it runs as a normal ECS entity.
+Embeddable PTY-backed terminal for Bevy. Spawn `TerminalView` into any app and it runs as a normal ECS entity.
 
 **Scope:** `bevy_terminal_emulator` is a widget, not a standalone terminal emulator application. Shell session management, tabs, and window chrome are left to the host application.
 
@@ -30,7 +30,7 @@ fn main() {
             TerminalPlugins,
         ))
         .add_systems(Startup, |mut commands: Commands| {
-            commands.spawn(BevyTerminal);
+            commands.spawn(TerminalView);
         })
         .run();
 }
@@ -43,12 +43,18 @@ Real PTY, VT100/VT220 + xterm extensions, 256-color + truecolor, drag-select, co
 ## Reading state
 
 ```rust
-fn tab_bar(terminals: Query<(&TerminalShellInfo, &TerminalGridSnapshot), With<BevyTerminal>>) {
+fn tab_bar(terminals: Query<(&TerminalShellInfo, &TerminalGridSnapshot), With<TerminalView>>) {
     for (info, grid) in &terminals {
         // info.title, info.cwd, grid.cols, grid.rows, grid.cursor_row
     }
 }
 ```
+
+A terminal is three parts: `TerminalScreen` (the VT: grid, scrollback,
+modes, size), `TerminalSession` (the byte transport: output to feed the
+screen, a writer for input) and `TerminalView` (draws the screen). The
+`pty` feature supplies the screen and session; for a WebSocket or replay,
+insert your own, made with `TerminalScreen::new`.
 
 | Component | What it holds |
 |---|---|

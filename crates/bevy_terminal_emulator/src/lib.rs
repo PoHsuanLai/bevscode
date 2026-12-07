@@ -13,35 +13,34 @@
 //!     .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<String>::default())
 //!     .add_plugins(TerminalPlugins)   // renderer + PTY backend
 //!     .add_systems(Startup, |mut commands: Commands| {
-//!         commands.spawn(BevyTerminal);
+//!         commands.spawn(TerminalView);
 //!     })
 //!     .run();
 //! ```
 //!
 //! ## WASM / custom IO
 //!
-//! Add only [`TerminalPlugin`] (renderer), then insert
-//! [`TerminalSession`] and [`TerminalEventChannel`] on the entity yourself
-//! with channels backed by a WebSocket or other transport:
+//! A terminal is three parts (design D18): the [`TerminalScreen`] (the VT
+//! model: grid, scrollback, modes, size), the [`TerminalSession`] (the byte
+//! transport: output to feed the screen, an input writer), and the
+//! [`TerminalView`] that draws the screen on its entity. The PTY backend
+//! supplies the screen and session; for other transports add only
+//! [`TerminalPlugin`] and insert them yourself:
 //!
 //! ```rust,no_run
 //! # use bevy::prelude::*;
 //! # use bevy_terminal_emulator::prelude::*;
-//! # use bevy_terminal_emulator::{TerminalSession, TerminalEventChannel};
+//! # use bevy_terminal_emulator::{TerminalScreen, TerminalSession};
 //! # fn setup(mut commands: Commands) {
-//! let (tx, rx) = crossbeam_channel::unbounded();
-//! let (alerts_tx, alerts_rx) = crossbeam_channel::unbounded();
+//! let (tx, output) = crossbeam_channel::unbounded::<Vec<u8>>();
 //! let writer = /* Box<dyn std::io::Write + Send> backed by WebSocket */
 //! # Box::new(std::io::sink());
 //! let size = bevy_terminal_emulator::backend::TerminalSize { rows: 24, cols: 80, ..Default::default() };
 //! let config = std::sync::Arc::new(bevy_terminal_emulator::backend::DefaultConfig::default());
-//! let (terminal, _, pty_input) = bevy_terminal_emulator::backend::make_terminal(size, config, writer);
-//! let terminal = std::sync::Arc::new(parking_lot::Mutex::new(terminal));
-//! commands.spawn((
-//!     BevyTerminal,
-//!     TerminalSession { terminal, pty_input, size },
-//!     TerminalEventChannel { rx, alerts: alerts_rx },
-//! ));
+//! let (screen, input) = TerminalScreen::new(size, config, writer);
+//! commands.spawn((TerminalView, screen, TerminalSession { input, output }));
+//! // Send received bytes with `tx.send(bytes)`.
+//! # drop(tx);
 //! # }
 //! ```
 //!
@@ -75,10 +74,9 @@ pub use crate::plugin::{TerminalPlugin, TerminalPlugins};
 #[cfg(feature = "pty")]
 pub use crate::session::{TerminalPtyPlugin, TerminalSessionFailed};
 pub use crate::text::{
-    BevyTerminal, BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette,
-    TerminalConfig, TerminalDefaultBackground, TerminalEventChannel, TerminalGridSnapshot,
-    TerminalInputMode, TerminalScrollFollow, TerminalScrollback, TerminalSession,
-    TerminalShellInfo,
+    BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette, TerminalConfig,
+    TerminalDefaultBackground, TerminalGridSnapshot, TerminalInputMode, TerminalScreen,
+    TerminalScrollFollow, TerminalScrollback, TerminalSession, TerminalShellInfo, TerminalView,
 };
 
 pub mod prelude {
@@ -89,10 +87,9 @@ pub mod prelude {
         TerminalSnapshotSet,
     };
     pub use crate::text::{
-        BevyTerminal, BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette,
-        TerminalConfig, TerminalDefaultBackground, TerminalEventChannel, TerminalGridSnapshot,
-        TerminalInputMode, TerminalScrollFollow, TerminalScrollback, TerminalSession,
-        TerminalShellInfo,
+        BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette, TerminalConfig,
+        TerminalDefaultBackground, TerminalGridSnapshot, TerminalInputMode, TerminalScreen,
+        TerminalScrollFollow, TerminalScrollback, TerminalSession, TerminalShellInfo, TerminalView,
     };
     pub use bevy::text::TextFont;
     pub use bevy_instanced_text::{MonoCellWidth, MonoFontFaces};

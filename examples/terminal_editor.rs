@@ -1,4 +1,4 @@
-//! Side-by-side: a `CodeEditor` on the left, a `BevyTerminal` on the
+//! Side-by-side: a `CodeEditor` on the left, a `TerminalView` on the
 //! right, separated by a thin 1-px divider.
 //!
 //! Each pane gets its own `Camera2d` with a `viewport` rect so they
@@ -173,7 +173,7 @@ fn layout_panes(
 
     // Terminal — right pane.
     commands.spawn((
-        BevyTerminal,
+        TerminalView,
         font,
         faces,
         Node {

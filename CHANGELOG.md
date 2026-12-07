@@ -1117,6 +1117,27 @@ the way span decorations are.
   retried every frame; remove it to try again. (B6)
 - The unused `leafwing-input-manager` dependency is gone.
 
+### The terminal is a screen, a session and a view
+
+- The terminal's one fused component is split in three (design D18):
+  `TerminalScreen { vt, size, alerts }` is the VT model (grid, scrollback,
+  modes, size, and its title/bell/cwd notifications); `TerminalSession
+  { input, output }` is the byte transport (the writer input goes out
+  through, and the bytes to feed the screen); `TerminalView` (was
+  `BevyTerminal`) draws the screen on its entity and requires the same
+  components as before, so a terminal is still one spawn.
+  `TerminalEventChannel` is merged into `TerminalSession`.
+- `TerminalScreen::new(size, config, writer)` makes a screen and the
+  shared writer for its session, so a WebSocket or replay transport needs
+  no PTY and no wezterm calls. The old docs example built an alerts channel
+  nothing fed; the screen now keeps the VT's own.
+- The PTY backend leaves a view alone when the host gave it a screen or a
+  session of its own.
+- No behaviour change otherwise. Not split yet: the view still carries
+  the mirrored screen state (`TerminalShellInfo`, `TerminalInputMode`,
+  `TerminalGridSnapshot`, `TerminalBlockState`), and a view always shows
+  the screen on its own entity (D18's `target` waits for a second view).
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1330,3 +1351,11 @@ the way span decorations are.
   `TerminalExited::exit_code`. A terminal whose spawn failed is no longer
   despawned: despawn it yourself on `TerminalSpawnFailed` if you relied on
   that.
+- `BevyTerminal` → `TerminalView`. `TerminalSession { terminal, pty_input,
+  size }` and `TerminalEventChannel { rx, alerts }` → `TerminalScreen { vt,
+  size, alerts }` and `TerminalSession { input, output }`: VT access
+  (`session.terminal.lock()`) is `screen.vt.lock()`, `session.pty_input`
+  is `session.input`, `channel.rx` is `session.output`, and `size` and
+  `alerts` are on the screen. For a custom transport, make the screen
+  with `TerminalScreen::new(size, config, writer)` instead of
+  `backend::make_terminal`.
