@@ -34,9 +34,11 @@ impl ParseSourceComp {
 /// Not Reflect: `ts::Tree` owns FFI-side state.
 ///
 /// Tell the tree about every change to the source text with
-/// [`SyntaxTree::edit`] before bumping the source's version; the next parse
-/// then reuses the tree and only re-parses what changed. A version bump with
-/// no edits reported gets a full parse.
+/// [`SyntaxTree::edit`] in the same step that bumps the source's version
+/// (not between a version bump and the next [`ParseSet`](crate::ParseSet)
+/// run); the next parse then reuses the tree and only re-parses what
+/// changed. A version bump with no edits reported gets a full parse. A host
+/// that reports edits must report all of them.
 #[derive(Component, Default)]
 #[require(ParseState)]
 pub struct SyntaxTree {
@@ -51,14 +53,23 @@ pub struct SyntaxTree {
     edits: Vec<ts::InputEdit>,
     /// Rows the edits since the latest parse started touched.
     pending_rows: Option<(u32, u32)>,
-    /// An edit since the latest parse started was too big to re-parse
-    /// incrementally.
+    /// The next parse can't reuse the tree: an edit was too big, too many
+    /// piled up, or the last parse failed.
     needs_full_parse: bool,
+    /// A parse is running; edits reported now are replayed onto its result.
+    parsing: bool,
+    /// The source version that failed to parse (or found no parser), so it
+    /// isn't retried every frame.
+    failed_version: Option<u64>,
 }
 
 /// An edit replacing or inserting more than this many bytes gets a full
 /// re-parse instead of an incremental one.
 const HUGE_EDIT_BYTES: usize = 64 * 1024;
+
+/// More edits than this between parses (an editor whose grammar went away
+/// mid-parse, say) are dropped for a full parse instead of kept.
+const MAX_PENDING_EDITS: usize = 1024;
 
 impl SyntaxTree {
     /// Records a change to the source text. Call it for every edit, in
@@ -67,6 +78,10 @@ impl SyntaxTree {
     /// Call it through `bypass_change_detection` to keep `Changed<SyntaxTree>`
     /// meaning "a new tree landed".
     pub fn edit(&mut self, edit: ts::InputEdit) {
+        if self.tree.is_none() && !self.parsing {
+            // The next parse is a full one; nothing to keep.
+            return;
+        }
         if let Some(tree) = self.tree.as_mut() {
             tree.edit(&edit);
         }
@@ -81,7 +96,14 @@ impl SyntaxTree {
             Some((lo, hi)) => (lo.min(start_row), hi.max(end_row)),
             None => (start_row, end_row),
         });
-        self.edits.push(edit);
+        if self.edits.len() < MAX_PENDING_EDITS {
+            self.edits.push(edit);
+        } else {
+            // Past the cap a landing parse's result can't be replayed in
+            // full; it is replaced by the full parse right after.
+            self.edits.clear();
+            self.needs_full_parse = true;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -91,6 +113,7 @@ impl SyntaxTree {
         self.edits.clear();
         self.pending_rows = None;
         self.needs_full_parse = false;
+        self.failed_version = None;
     }
 
     /// Starts a parse: the tree to reuse (if the reported edits allow it)
@@ -100,11 +123,21 @@ impl SyntaxTree {
         let rows = self.pending_rows.take();
         self.edits.clear();
         self.needs_full_parse = false;
+        self.parsing = true;
         if reuse {
             (self.tree.clone(), rows)
         } else {
             (None, None)
         }
+    }
+
+    /// A parse of `content_version` produced no tree: keep the old one,
+    /// re-parse it all next time, and don't retry this version.
+    fn fail_parse(&mut self, content_version: u64) {
+        self.parsing = false;
+        self.needs_full_parse = true;
+        self.pending_rows = None;
+        self.failed_version = Some(content_version);
     }
 
     /// Takes a finished parse's tree, replaying the edits reported while
@@ -113,6 +146,8 @@ impl SyntaxTree {
         for edit in &self.edits {
             tree.edit(edit);
         }
+        self.parsing = false;
+        self.failed_version = None;
         self.tree = Some(tree);
         self.content_version = content_version;
         self.tree_version = self.tree_version.wrapping_add(1);
@@ -149,7 +184,9 @@ pub(crate) fn parse_dirty(
         match &mut *state {
             ParseState::Idle(ref mut stored_parser) => {
                 let source_version = source.0.content_version();
-                if source_version == syntax.content_version {
+                if source_version == syntax.content_version
+                    || Some(source_version) == syntax.failed_version
+                {
                     continue;
                 }
 
@@ -162,7 +199,9 @@ pub(crate) fn parse_dirty(
                                 "tree-sitter: can't build a parser for {entity}'s grammar \
                                  (ABI mismatch?); not parsing this version"
                             );
-                            syntax.bypass_change_detection().content_version = source_version;
+                            let syntax = syntax.bypass_change_detection();
+                            syntax.start_parse();
+                            syntax.fail_parse(source_version);
                             continue;
                         }
                     },
@@ -196,7 +235,7 @@ pub(crate) fn parse_dirty(
                     syntax.finish_parse(tree, content_version, dirty_rows);
                 } else {
                     warn!("tree-sitter: parsing {entity}'s text failed; keeping its old tree");
-                    syntax.bypass_change_detection().content_version = content_version;
+                    syntax.bypass_change_detection().fail_parse(content_version);
                 }
             }
         }
@@ -224,4 +263,82 @@ pub fn byte_to_point(rope: &Rope, byte_offset: usize) -> ts::Point {
     let line_start_byte = rope.char_to_byte(line_start_char);
     let column_byte = byte_offset - line_start_byte;
     ts::Point::new(line, column_byte)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn insert_at_row(row: usize) -> ts::InputEdit {
+        ts::InputEdit {
+            start_byte: 0,
+            old_end_byte: 0,
+            new_end_byte: 1,
+            start_position: ts::Point::new(row, 0),
+            old_end_position: ts::Point::new(row, 0),
+            new_end_position: ts::Point::new(row, 1),
+        }
+    }
+
+    fn parsed(text: &str) -> ts::Tree {
+        let mut parser = ts::Parser::new();
+        parser
+            .set_language(&arborium::lang_rust::language().into())
+            .unwrap();
+        parser.parse(text, None).unwrap()
+    }
+
+    /// An editor with no tree and no parse running (no grammar, say) keeps
+    /// nothing per keystroke.
+    #[test]
+    fn edits_without_a_tree_or_a_parse_are_not_kept() {
+        let mut syntax = SyntaxTree::default();
+        for _ in 0..10 {
+            syntax.edit(insert_at_row(0));
+        }
+        assert!(syntax.edits.is_empty());
+        assert_eq!(syntax.pending_rows, None);
+    }
+
+    /// A tree that never re-parses keeps at most `MAX_PENDING_EDITS`, then
+    /// asks for a full parse.
+    #[test]
+    fn pending_edits_are_capped() {
+        let mut syntax = SyntaxTree {
+            tree: Some(parsed("fn a() {}\n")),
+            ..Default::default()
+        };
+        for _ in 0..MAX_PENDING_EDITS * 3 {
+            syntax.edit(insert_at_row(0));
+        }
+        assert!(syntax.edits.len() <= MAX_PENDING_EDITS);
+        assert!(syntax.needs_full_parse);
+        assert_eq!(syntax.start_parse().0.map(|_| ()), None);
+    }
+
+    /// A failed parse leaves `content_version` alone, isn't retried for the
+    /// same version, and makes the next parse a full one (its rows would
+    /// otherwise be lost).
+    #[test]
+    fn a_failed_parse_asks_for_a_full_one() {
+        let mut syntax = SyntaxTree {
+            tree: Some(parsed("fn a() {}\n")),
+            content_version: 1,
+            ..Default::default()
+        };
+        syntax.edit(insert_at_row(3));
+        let (reused, rows) = syntax.start_parse();
+        assert!(reused.is_some());
+        assert_eq!(rows, Some((3, 3)));
+
+        syntax.fail_parse(2);
+        assert_eq!(syntax.content_version, 1);
+        assert_eq!(syntax.failed_version, Some(2));
+        assert!(syntax.tree.is_some(), "the old tree is kept");
+
+        syntax.edit(insert_at_row(7));
+        let (reused, rows) = syntax.start_parse();
+        assert!(reused.is_none());
+        assert_eq!(rows, None);
+    }
 }

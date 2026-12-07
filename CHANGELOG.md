@@ -816,7 +816,12 @@ the way span decorations are.
 - An edit of more than 64 KiB forces a full re-parse. The old tree is kept,
   shifted, until the new one lands.
 - A grammar the parser can't load, or a parse that fails, logs a warning
-  once per version instead of retrying every frame.
+  once per version instead of retrying every frame. It keeps the old tree,
+  leaves `content_version` alone, and makes the next parse a full one.
+- Edits are kept only while there's a tree or a parse to apply them to, and
+  at most 1024 between parses (past that the next parse is a full one).
+- Report edits in the same step that bumps the source's version, and report
+  all of them once you report any.
 - `futures-lite` is no longer a dependency.
 
 ### Migration
