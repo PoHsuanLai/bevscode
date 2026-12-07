@@ -1,6 +1,5 @@
 //! Starting a language server is the app's job: it spawns a process. The
-//! examples' way, shared through `#[path]`. Needs the examples' `lsp`
-//! feature (`bevy_code_editor_lsp`), and not on the web.
+//! examples' way. Needs the `lsp` feature, and not on the web.
 
 use bevy::prelude::*;
 use bevy_lsp::{LspClient, LspOutbound, LspRequest};

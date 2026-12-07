@@ -22,42 +22,13 @@ use bevy_code_editor::prelude::*;
 const WINDOW_WIDTH: f32 = 1600.0;
 const WINDOW_HEIGHT: f32 = 900.0;
 
-#[path = "support/editor_keymap.rs"]
-mod editor_keymap;
-#[cfg(feature = "lsp")]
-#[path = "support/editor_lsp_keymap.rs"]
-mod editor_lsp_keymap;
-#[path = "support/open_link.rs"]
-mod open_link;
-
 fn main() {
     App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "bevy_code_editor — multi-editor".into(),
-                        resolution: [WINDOW_WIDTH as u32, WINDOW_HEIGHT as u32].into(),
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(bevy::asset::AssetPlugin {
-                    file_path: "assets".into(),
-                    ..default()
-                }),
-        )
-        // bevy_code_editor adds no other crate's plugins: these are what it needs.
-        .add_plugins(bevy_instanced_text::InstancedTextPlugins)
-        .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
-        .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-        .add_plugins(bevy::picking::cursor::CursorIconPlugin)
-        .add_observer(editor_keymap::editor_keymap)
-        .add_observer(open_link::open_link)
-        .add_plugins(CodeEditorPlugins)
-        // Draws the gutter's icons and fold chevrons.
-        .add_plugins(bevscode::BevscodePlugin)
-        .add_plugins(lsp_prerequisites)
+        .add_plugins(examples_common::default_plugins(
+            "bevy_code_editor — multi-editor",
+            [WINDOW_WIDTH as u32, WINDOW_HEIGHT as u32],
+        ))
+        .add_plugins(examples_common::ExamplePlugins)
         .add_systems(Startup, spawn_two_editors)
         .run();
 }
@@ -77,9 +48,7 @@ fn spawn_two_editors(
     let log_half = phys_half as f32 / scale;
     let log_h = window.height();
 
-    let font =
-        TextFont::from_font_size(14.0).with_font(asset_server.load("fonts/FiraMono-Regular.ttf"));
-    let faces = MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf"));
+    let (font, faces) = examples_common::fira_mono(&asset_server, 14.0);
 
     let left_layer = RenderLayers::layer(0);
     let right_layer = RenderLayers::layer(1);
@@ -158,12 +127,4 @@ fn spawn_two_editors(
         "Spawned multi-editor demo: left = {:?}, right = {:?}. Click either side to focus.",
         left, right
     );
-}
-
-/// With the examples' `lsp` feature: the language-server adapter and its
-/// keys (inert until an editor is attached to a server).
-fn lsp_prerequisites(_app: &mut App) {
-    #[cfg(feature = "lsp")]
-    _app.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
-        .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 }

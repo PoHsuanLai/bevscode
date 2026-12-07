@@ -74,7 +74,7 @@ fn link_index_at_pointer(
 
 /// Triggered on an editor when a link in its text is ctrl/cmd-clicked.
 /// Opening it is the app's: observe this (the examples hand the URL to the
-/// platform's handler in `examples/support/open_link.rs`).
+/// platform's handler in `examples/common/src/open_link.rs`).
 #[derive(EntityEvent, Clone, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]
 pub struct OpenLinkRequested {

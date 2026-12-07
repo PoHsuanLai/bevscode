@@ -48,6 +48,7 @@ bevy_lsp = { path = "../../crates/bevy_lsp" }
 bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 bevy_instanced_text_editor = { path = "../../crates/bevy_instanced_text_editor" }
 lsp-types = { workspace = true }
+examples_common = { path = "../common", features = ["lsp"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

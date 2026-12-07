@@ -3,7 +3,7 @@
 //! bevscode doesn't depend on `bevy_terminal_emulator` (it isn't published:
 //! wezterm's crates aren't on crates.io), so it doesn't write the
 //! terminal's components itself. The app copies [`TerminalColors`] into
-//! them; `examples/support/terminal_theme.rs` in the repository is that
+//! them; `examples/common/src/terminal.rs` in the repository is that
 //! system (it follows theme changes, new terminals and their surface
 //! context, like bevscode's own sync).
 

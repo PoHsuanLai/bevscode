@@ -1,5 +1,4 @@
-//! The examples' LSP keys, VS Code's defaults. Needs the examples' `lsp`
-//! feature (`bevy_code_editor_lsp`). Shared through `#[path]`.
+//! The examples' LSP keys, VS Code's defaults. Needs the `lsp` feature.
 //!
 //! - Ctrl+Space: completion (Ctrl on every platform: Cmd+Space is
 //!   Spotlight on macOS)

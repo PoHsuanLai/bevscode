@@ -14,44 +14,13 @@ use bevy_terminal_emulator::prelude::*;
 
 const DIVIDER_PX: u32 = 1;
 
-#[path = "support/editor_keymap.rs"]
-mod editor_keymap;
-#[cfg(feature = "lsp")]
-#[path = "support/editor_lsp_keymap.rs"]
-mod editor_lsp_keymap;
-#[path = "support/open_link.rs"]
-mod open_link;
-#[path = "support/terminal_theme.rs"]
-mod terminal_theme;
-
 fn main() {
     App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "bevy_terminal_emulator — editor + terminal".into(),
-                        resolution: [1280u32, 720u32].into(),
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(bevy::asset::AssetPlugin {
-                    file_path: "assets".into(),
-                    ..default()
-                }),
-        )
-        // bevy_code_editor adds no other crate's plugins: these are what it needs.
-        .add_plugins(bevy_instanced_text::InstancedTextPlugins)
-        .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
-        .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-        .add_plugins(bevy::picking::cursor::CursorIconPlugin)
-        .add_observer(editor_keymap::editor_keymap)
-        .add_observer(open_link::open_link)
-        .add_plugins(CodeEditorPlugins)
-        // Draws the gutter's icons and fold chevrons.
-        .add_plugins(bevscode::BevscodePlugin)
-        .add_plugins(lsp_prerequisites)
+        .add_plugins(examples_common::default_plugins(
+            "bevy_terminal_emulator — editor + terminal",
+            [1280u32, 720u32],
+        ))
+        .add_plugins(examples_common::ExamplePlugins)
         // The terminal's read-only selection on its `String` grid.
         .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<
             String,
@@ -61,7 +30,7 @@ fn main() {
         .insert_resource(bevy::feathers::theme::UiTheme(bevscode::dark_theme()))
         .add_systems(
             Update,
-            terminal_theme::theme_terminals.before(TerminalSnapshotSet),
+            examples_common::terminal::theme_terminals.before(TerminalSnapshotSet),
         )
         .add_systems(Startup, layout_panes)
         .add_systems(PostStartup, setup_editor_content)
@@ -90,9 +59,7 @@ fn layout_panes(
     let editor_layer = RenderLayers::layer(0);
     let terminal_layer = RenderLayers::layer(1);
 
-    let font =
-        TextFont::from_font_size(14.0).with_font(asset_server.load("fonts/FiraMono-Regular.ttf"));
-    let faces = MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf"));
+    let (font, faces) = examples_common::fira_mono(&asset_server, 14.0);
 
     // Left camera → editor.
     commands.spawn((
@@ -182,7 +149,7 @@ fn layout_panes(
     // Terminal — right pane.
     commands.spawn((
         TerminalView,
-        user_shell(),
+        examples_common::terminal::user_shell(),
         font,
         faces,
         Node {
@@ -236,25 +203,4 @@ fn setup(mut commands: Commands) {
         bevy_tree_sitter::grammars::rust::language().into(),
         bevy_tree_sitter::grammars::rust::HIGHLIGHTS_QUERY,
     ));
-}
-
-/// With the examples' `lsp` feature: the language-server adapter and its
-/// keys (inert until an editor is attached to a server).
-fn lsp_prerequisites(_app: &mut App) {
-    #[cfg(feature = "lsp")]
-    _app.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
-        .add_observer(editor_lsp_keymap::editor_lsp_keymap);
-}
-
-/// The shell is the app's choice; the terminal ships no default.
-fn user_shell() -> TerminalConfig {
-    let shell = if cfg!(windows) {
-        "powershell.exe".to_string()
-    } else {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
-    };
-    TerminalConfig {
-        shell: Some(shell),
-        ..default()
-    }
 }

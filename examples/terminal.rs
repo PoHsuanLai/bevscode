@@ -9,26 +9,12 @@
 use bevy::prelude::*;
 use bevy_terminal_emulator::prelude::*;
 
-#[cfg(feature = "profile")]
-use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
-
 fn main() {
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "bevy_terminal_emulator — basic".into(),
-                    resolution: [960u32, 600u32].into(),
-                    ..default()
-                }),
-                ..default()
-            })
-            .set(bevy::asset::AssetPlugin {
-                file_path: "assets".into(),
-                ..default()
-            }),
-    )
+    app.add_plugins(examples_common::default_plugins(
+        "bevy_terminal_emulator — basic",
+        (960, 600),
+    ))
     // The terminal adds no other crate's plugins: these are what it needs.
     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
     .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<
@@ -52,9 +38,7 @@ fn main() {
     });
 
     #[cfg(feature = "profile")]
-    app.add_plugins(FrameTimeDiagnosticsPlugin::default())
-        .add_systems(Startup, spawn_perf_overlay)
-        .add_systems(Update, update_perf_overlay);
+    app.add_plugins(examples_common::PerfOverlayPlugin);
 
     app.run();
 }
@@ -68,16 +52,12 @@ fn spawn_terminal(mut commands: Commands, asset_server: Res<AssetServer>, window
     let w = window.width();
     let h = window.height();
 
-    let regular: Handle<bevy::text::Font> = asset_server.load("fonts/FiraMono-Regular.ttf");
-    let bold: Handle<bevy::text::Font> = asset_server.load("fonts/FiraMono-Medium.ttf");
-
     commands.spawn((
         TerminalView,
-        user_shell(),
+        examples_common::terminal::user_shell(),
         // Opt in to OSC 133 command blocks (logged below).
         CommandBlocks::default(),
-        TextFont::from_font_size(14.0).with_font(regular),
-        MonoFontFaces::default().with_bold(bold),
+        examples_common::fira_mono(&asset_server, 14.0),
         // Val::Px so Bevy UI layout can resolve size without a UI camera.
         Node {
             width: Val::Px(w),
@@ -94,58 +74,4 @@ fn spawn_terminal(mut commands: Commands, asset_server: Res<AssetServer>, window
 fn focus_when_ready(ev: On<TerminalReady>, mut input_focus: ResMut<bevy::input_focus::InputFocus>) {
     info!("ready({:?}): {}x{}", ev.entity, ev.cols, ev.rows);
     input_focus.set(ev.entity, bevy::input_focus::FocusCause::Pressed);
-}
-
-#[cfg(feature = "profile")]
-#[derive(Component)]
-struct PerfOverlay;
-
-#[cfg(feature = "profile")]
-fn spawn_perf_overlay(mut commands: Commands, windows: Query<&Window>) {
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    let x = window.width() / 2.0 - 12.0;
-    let y = window.height() / 2.0 - 12.0;
-
-    commands.spawn((
-        PerfOverlay,
-        Text2d::new("fps: -"),
-        TextFont::from_font_size(14.0),
-        TextColor(Color::srgb(0.9, 0.9, 0.2)),
-        bevy::sprite::Anchor::TOP_RIGHT,
-        Transform::from_xyz(x, y, 1000.0),
-    ));
-}
-
-#[cfg(feature = "profile")]
-fn update_perf_overlay(
-    diagnostics: Res<DiagnosticsStore>,
-    mut overlay: Query<&mut Text2d, With<PerfOverlay>>,
-) {
-    let Ok(mut text) = overlay.single_mut() else {
-        return;
-    };
-    let fps = diagnostics
-        .get(&FrameTimeDiagnosticsPlugin::FPS)
-        .and_then(|d| d.smoothed())
-        .unwrap_or(0.0);
-    let frame_ms = diagnostics
-        .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
-        .and_then(|d| d.smoothed())
-        .unwrap_or(0.0);
-    text.0 = format!("fps {fps:>5.1}   frame {frame_ms:>5.2} ms");
-}
-
-/// The shell is the app's choice; the terminal ships no default.
-fn user_shell() -> TerminalConfig {
-    let shell = if cfg!(windows) {
-        "powershell.exe".to_string()
-    } else {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
-    };
-    TerminalConfig {
-        shell: Some(shell),
-        ..default()
-    }
 }

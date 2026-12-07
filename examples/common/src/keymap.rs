@@ -1,7 +1,7 @@
 //! The examples' editor keymap. The editor maps only the keys it can't work
 //! without (typing, motion, copy/paste, undo/redo, Tab, paging, Escape); an
 //! app binds every other command itself. This is one way to do that, with a
-//! plain Bevy observer. Shared by the examples through `#[path]`.
+//! plain Bevy observer (`apps/bevscode` uses leafwing-input-manager).
 
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::FocusedInput;

@@ -129,7 +129,7 @@ fn keymap(
 }
 ```
 
-Save and open are your app's: read the buffer (`InstancedText<RopeBuffer>`) when your own shortcut fires. `examples/support/editor_keymap.rs` is a fuller keymap.
+Save and open are your app's: read the buffer (`InstancedText<RopeBuffer>`) when your own shortcut fires. `examples/common/src/keymap.rs` is a fuller keymap, and `apps/bevscode` binds every command with leafwing-input-manager.
 
 ## The app
 

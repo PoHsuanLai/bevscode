@@ -1,15 +1,31 @@
-//! Copies the theme's `bevscode.terminal.*` colours into each terminal.
-//! bevscode can't do it itself (it doesn't depend on the unpublished
-//! terminal crate), so the app does, with [`bevscode::terminal_colors`].
-//!
-//! Add it to `Update` before `TerminalSnapshotSet`, so a new terminal's
-//! first frame is already themed.
+//! The terminal's app-side jobs: its shell (the terminal ships no default)
+//! and its colours. bevscode can't colour the terminal itself (it doesn't
+//! depend on the unpublished terminal crate), so [`theme_terminals`] copies
+//! the theme's `bevscode.terminal.*` colours in, with
+//! [`bevscode::terminal_colors`]. Add it to `Update` before
+//! `TerminalSnapshotSet`, so a new terminal's first frame is already themed.
 
 use bevy::ecs::entity::EntityHashSet;
 use bevy::feathers::theme::{ThemeContext, UiTheme};
 use bevy::prelude::*;
 use bevy_instanced_text::{TextCursorColor, TextSelectionColor};
 use bevy_terminal_emulator::prelude::*;
+
+/// The user's shell: `$SHELL`, else `/bin/sh`; PowerShell on Windows.
+pub fn user_shell() -> TerminalConfig {
+    let shell = if cfg!(windows) {
+        "powershell.exe".to_string()
+    } else {
+        std::env::var("SHELL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/bin/sh".into())
+    };
+    TerminalConfig {
+        shell: Some(shell),
+        ..default()
+    }
+}
 
 type ThemedTerminal = (
     Entity,
