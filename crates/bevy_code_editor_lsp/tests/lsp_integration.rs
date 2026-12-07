@@ -288,6 +288,11 @@ fn server_crash_emits_message() {
 // ─── Full EditorLspPlugin + CodeEditor Pipeline Tests ───────────────────────
 
 fn make_editor_lsp_app() -> App {
+    make_editor_lsp_app_with(|_| {})
+}
+
+/// [`make_editor_lsp_app`], with `more` added before the plugins finish.
+fn make_editor_lsp_app_with(more: impl FnOnce(&mut App)) -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins.build().disable::<TimePlugin>());
     app.add_plugins(TimePlugin);
@@ -315,6 +320,7 @@ fn make_editor_lsp_app() -> App {
     ));
     // These tests stand in for a host that draws the popups.
     app.init_resource::<bevy_code_editor_lsp::lsp_ui::LspPopupsPresented>();
+    more(&mut app);
     app.finish();
     app.cleanup();
     app.world_mut()
@@ -397,13 +403,15 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
     use bevy_code_editor::completion::CompletionMenu;
     use bevy_code_editor_lsp::lsp_ui::{attach_lsp, LspRenamePopup};
     use bevy_lsp::LspServerCapabilities as BevyLspCaps;
-    use lsp_types::request::{Completion, PrepareRenameRequest};
+    use lsp_types::request::{Completion, PrepareRenameRequest, Rename};
     use lsp_types::{
         CompletionItem, CompletionOptions, CompletionResponse, PrepareRenameResponse, Range,
     };
     use std::sync::{Arc, Mutex};
 
-    let mut app = make_editor_lsp_app();
+    let mut app = make_editor_lsp_app_with(|app| {
+        app.add_observer(text_input_lets_keys_bubble);
+    });
     let caps = ServerCapabilities {
         completion_provider: Some(CompletionOptions::default()),
         rename_provider: Some(lsp_types::OneOf::Right(lsp_types::RenameOptions {
@@ -429,6 +437,13 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
                 lsp_types::Position::new(0, 7),
             ))))
         }
+    });
+
+    let renamed_to = Arc::new(Mutex::new(None::<String>));
+    let renamed_to_clone = renamed_to.clone();
+    fake.set_request_handler::<Rename, _, _>(move |params| {
+        *renamed_to_clone.lock().unwrap() = Some(params.new_name);
+        async move { Ok(None) }
     });
 
     let mut client = LspClient::new();
@@ -528,6 +543,39 @@ fn attach_lsp_wires_service_routing_and_completion_and_rename_round_trips() {
         .get::<LspRenamePopup>(editor)
         .unwrap()
         .is_visible());
+
+    // 32d: the app's field, with a new name typed into it; Enter renames
+    // to it and types nothing into the editor.
+    let frame = app.world_mut().spawn(ChildOf(editor)).id();
+    let field = app
+        .world_mut()
+        .spawn((
+            bevy::text::EditableText::new("start"),
+            bevy_code_editor_lsp::lsp_ui::RenameField { editor },
+            ChildOf(frame),
+        ))
+        .id();
+    app.update();
+    assert_eq!(focused(&app), Some(field), "the field takes focus");
+    send_key(
+        &mut app,
+        editor,
+        KeyCode::Enter,
+        bevy::input::keyboard::Key::Enter,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && renamed_to.lock().unwrap().is_none() {
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(renamed_to.lock().unwrap().as_deref(), Some("start"));
+    assert!(!app
+        .world()
+        .get::<LspRenamePopup>(editor)
+        .unwrap()
+        .is_visible());
+    assert_eq!(focused(&app), Some(editor));
+    assert_eq!(editor_text(&app, editor), "fn main() {}");
 }
 
 /// `on_lsp_request_failed` must hide visible popups, clear in-flight highlights/inlays,
@@ -2401,7 +2449,6 @@ fn popup_keys_hand_off_to_the_editor_filter() {
         range: lsp_range(0, 0, 1),
         original_text: "f".into(),
         new_name: "f".into(),
-        selected: false,
     };
     app.update();
     assert!(app.world().get::<ModalOpen>(editor).is_some());
@@ -2561,4 +2608,154 @@ fn typing_a_trigger_character_sends_the_edit_before_signature_help() {
         !sent.iter().any(|s| s.contains("insert \"fn main")),
         "the text inserted again: {sent:?}"
     );
+}
+
+/// What Bevy's `TextInput` does with the keys a field doesn't take (its
+/// plugin needs the whole UI stack): Enter and Escape keep bubbling, and
+/// Escape blurs the field.
+fn text_input_lets_keys_bubble(
+    mut input: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
+    fields: Query<(), With<bevy::text::EditableText>>,
+    mut focus: ResMut<bevy::input_focus::InputFocus>,
+) {
+    use bevy::input::keyboard::Key;
+    if !fields.contains(input.event().focused_entity) {
+        return;
+    }
+    if input.event().input.logical_key == Key::Escape {
+        focus.clear();
+    }
+    input.propagate(true);
+}
+
+/// A go-to-line field under `editor`, with `text` in it, as the app spawns
+/// it; the app has a stand-in for `TextInput`'s key observer.
+fn go_to_line_field(text: &str) -> (App, Entity, Entity) {
+    use bevy_code_editor::types::{GotoLineField, GotoLineState};
+    let mut app = make_editor_lsp_app_with(|app| {
+        app.add_observer(text_input_lets_keys_bubble);
+    });
+    let editor = spawn_focused_code_editor(&mut app, "a\nb\nc\n");
+    app.update();
+    app.world_mut()
+        .get_mut::<GotoLineState>(editor)
+        .unwrap()
+        .active = true;
+    // In a box, as the app draws it.
+    let frame = app.world_mut().spawn(ChildOf(editor)).id();
+    let field = app
+        .world_mut()
+        .spawn((
+            bevy::text::EditableText::new(text),
+            GotoLineField { editor },
+            ChildOf(frame),
+        ))
+        .id();
+    app.update();
+    (app, editor, field)
+}
+
+fn focused(app: &App) -> Option<Entity> {
+    app.world()
+        .resource::<bevy::input_focus::InputFocus>()
+        .get()
+}
+
+/// 32d: Enter in the go-to-line field moves the caret and gives the editor
+/// focus back, without also reaching the editor as a newline (the key
+/// bubbled up to it, and Bevy retargets a bubbling event).
+#[test]
+fn enter_in_the_go_to_line_field_goes_to_the_line_and_types_nothing() {
+    use bevy::input::keyboard::Key;
+    use bevy_code_editor::types::GotoLineState;
+
+    let (mut app, editor, field) = go_to_line_field("2");
+    assert_eq!(focused(&app), Some(field), "the field takes focus");
+
+    send_key(&mut app, editor, KeyCode::Enter, Key::Enter);
+    app.update();
+    app.update();
+    assert_eq!(focused(&app), Some(editor));
+    assert!(!app.world().get::<GotoLineState>(editor).unwrap().active);
+    assert_eq!(editor_text(&app, editor), "a\nb\nc\n");
+    assert_eq!(
+        app.world()
+            .get::<bevy_code_editor::types::CursorState>(editor)
+            .unwrap()
+            .position
+            .0,
+        2
+    );
+}
+
+/// 32d: Escape closes the field and the editor keeps focus (`TextInput`
+/// blurs the field on Escape).
+#[test]
+fn escape_in_the_go_to_line_field_closes_it_and_refocuses_the_editor() {
+    use bevy::input::keyboard::Key;
+    use bevy_code_editor::types::GotoLineState;
+
+    let (mut app, editor, _) = go_to_line_field("2");
+    send_key(&mut app, editor, KeyCode::Escape, Key::Escape);
+    app.update();
+    app.update();
+    assert_eq!(focused(&app), Some(editor));
+    assert!(!app.world().get::<GotoLineState>(editor).unwrap().active);
+    assert_eq!(
+        app.world()
+            .get::<bevy_code_editor::types::CursorState>(editor)
+            .unwrap()
+            .position
+            .0,
+        0,
+        "the caret stays"
+    );
+}
+
+/// Review of #79: a field closed from outside (its state cleared by a
+/// command, the host despawning it) took focus with it; the editor gets it.
+#[test]
+fn a_field_closed_from_outside_gives_the_editor_focus() {
+    use bevy_code_editor::types::GotoLineState;
+
+    let (mut app, editor, field) = go_to_line_field("2");
+    assert_eq!(focused(&app), Some(field));
+    app.world_mut()
+        .get_mut::<GotoLineState>(editor)
+        .unwrap()
+        .clear();
+    // The host takes the field down with its state.
+    let frame = app.world().get::<ChildOf>(field).unwrap().parent();
+    app.world_mut().entity_mut(frame).despawn();
+    app.update();
+    assert_eq!(focused(&app), Some(editor));
+}
+
+/// Review of #79: with no field drawn for it, a rename popup kept the
+/// editor's keys and nothing could close it; Escape in the editor does.
+#[test]
+fn escape_closes_a_rename_popup_with_no_field() {
+    use bevy::input::keyboard::Key;
+    use bevy_code_editor::types::ModalOpen;
+    use bevy_code_editor_lsp::lsp_ui::LspRenamePopup;
+
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "f");
+    *app.world_mut().get_mut::<LspRenamePopup>(editor).unwrap() = LspRenamePopup::Editing {
+        position: lsp_types::Position::new(0, 0),
+        range: lsp_range(0, 0, 1),
+        original_text: "f".into(),
+        new_name: "f".into(),
+    };
+    app.update();
+    assert!(app.world().get::<ModalOpen>(editor).is_some());
+    send_key(&mut app, editor, KeyCode::Escape, Key::Escape);
+    app.update();
+    app.update();
+    assert!(!app
+        .world()
+        .get::<LspRenamePopup>(editor)
+        .unwrap()
+        .is_visible());
+    assert!(app.world().get::<ModalOpen>(editor).is_none());
 }

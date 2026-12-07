@@ -11,7 +11,9 @@ use bevy::picking::events::{
 };
 use bevy::picking::pointer::{Location, PointerButton, PointerId};
 use bevy::prelude::*;
+use bevy::text::EditableText;
 use bevy::ui_widgets::popover::Popover;
+use bevy::ui_widgets::TextInput;
 use bevy_code_editor::completion::{CompletionEntry, CompletionMenu, CompletionSource};
 use bevy_code_editor::input::commands::ApplyCompletion;
 use bevy_code_editor::popup::TextAnchor;
@@ -20,7 +22,7 @@ use bevy_code_editor_lsp::commands::ApplyCodeAction;
 use bevy_code_editor_lsp::lsp_ui::state::HoverContentView;
 use bevy_code_editor_lsp::lsp_ui::{
     CodeActionOrCommand, HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspPopupsPresented,
-    LspRenamePopup, LspSignatureHelpPopup,
+    LspRenamePopup, LspSignatureHelpPopup, RenameField,
 };
 use bevy_code_editor_lsp::settings::LspConfig;
 use bevy_instanced_text_editor::RopeBuffer;
@@ -626,10 +628,10 @@ fn signature_help_emphasises_the_active_parameter() {
     assert_eq!(token(spans[2]), TEXT_DIM);
 }
 
-/// The field opens with the current name selected, as Monaco's does;
-/// typing replaces it, and the caret follows the name.
+/// The rename card holds Bevy's text input, with the current name, marked
+/// for the adapter's rename field; typing (the field's) doesn't rebuild it.
 #[test]
-fn the_rename_field_shows_the_new_name_at_the_caret() {
+fn the_rename_field_is_a_text_input_with_the_name() {
     let mut app = app();
     let editor = editor(&mut app);
     let mut rename = LspRenamePopup::Preparing {
@@ -645,26 +647,28 @@ fn the_rename_field_shows_the_new_name_at_the_caret() {
     app.update();
     let (anchor, card) = the_card(&mut app, editor);
     assert_eq!(app.world().get::<TextAnchor>(anchor).unwrap().offset, 7);
-    assert_eq!(texts(&app, card), ["origin"]);
-    let field = app.world().get::<Children>(card).unwrap()[0];
-    let parts: Vec<Entity> = app.world().get::<Children>(field).unwrap().to_vec();
-    assert_eq!(parts.len(), 1, "no caret while the name is selected");
-    assert!(
-        app.world().get::<ThemedBackground>(parts[0]).is_some(),
-        "the name is selected"
-    );
+    let mut fields = app
+        .world_mut()
+        .query::<(Entity, &EditableText, &RenameField)>();
+    let fields: Vec<_> = fields
+        .iter(app.world())
+        .map(|(e, text, field)| (e, text.value().to_string(), field.editor))
+        .collect();
+    assert_eq!(fields.len(), 1);
+    let (field, name, of) = fields[0].clone();
+    assert_eq!((name.as_str(), of), ("origin", editor));
+    assert!(app.world().get::<TextInput>(field).is_some());
 
-    app.world_mut()
+    // What's typed is the field's: the state's name changing doesn't
+    // rebuild the card.
+    *app.world_mut()
         .get_mut::<LspRenamePopup>(editor)
         .unwrap()
-        .type_text("start");
+        .new_name_mut()
+        .unwrap() = "start".into();
     app.update();
-    let (_, card) = the_card(&mut app, editor);
-    assert_eq!(texts(&app, card), ["start"], "typing replaced the name");
-    let field = app.world().get::<Children>(card).unwrap()[0];
-    let parts: Vec<Entity> = app.world().get::<Children>(field).unwrap().to_vec();
-    assert_eq!(parts.len(), 2, "the name, then the caret");
-    assert!(app.world().get::<ThemedBackground>(parts[0]).is_none());
+    assert!(app.world().get_entity(field).is_ok(), "the field stays");
+    assert_eq!(the_card(&mut app, editor).1, card);
 
     *app.world_mut().get_mut::<LspRenamePopup>(editor).unwrap() = LspRenamePopup::Idle;
     app.update();

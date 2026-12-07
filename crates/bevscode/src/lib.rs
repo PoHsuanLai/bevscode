@@ -38,6 +38,7 @@
 use bevy::feathers::theme::UiTheme;
 use bevy::prelude::*;
 
+pub mod fields;
 pub mod gutter;
 #[cfg(feature = "lsp")]
 pub mod popups;
@@ -71,7 +72,9 @@ pub enum BevscodeSystems {
 /// Feathers' [`UiTheme`] (inserting an empty one if the app has none yet,
 /// so a theme inserted later, from a `Startup` system say, still applies),
 /// and draws the editor gutter's icons and fold chevrons (when the app has
-/// image assets).
+/// image assets), and an editor's go-to-line box while it's open. Its text
+/// fields (go to line, rename) are Bevy's `TextInput`: they take keys with
+/// `TextInputPlugin`, in `UiWidgetsPlugins`.
 ///
 /// With the `lsp` feature it also draws the language-server adapter's
 /// popups, and inserts the adapter's `LspPopupsPresented` so they take keys.
@@ -89,6 +92,7 @@ impl Plugin for BevscodePlugin {
             .register_type::<ThemedText>()
             .register_type::<ThemedBorder>()
             .register_type::<gutter::ChevronTurn>()
+            .register_type::<fields::GotoLineBox>()
             // Feathers inits it too; without Feathers every token falls
             // back to the widgets' own colours until the app inserts one.
             .init_resource::<UiTheme>()
@@ -99,6 +103,7 @@ impl Plugin for BevscodePlugin {
             .add_systems(
                 PostUpdate,
                 (
+                    fields::sync_goto_line_boxes,
                     sync::sync_editors,
                     sync::sync_markdown,
                     sync::sync_themed::<ThemedBackground>,

@@ -52,7 +52,6 @@ impl Plugin for EditorLspPlugin {
         // completion (the menu itself is bevy_code_editor's).
         app.init_resource::<crate::lsp_ui::keyboard::TypedChars>()
             .init_resource::<crate::lsp_ui::keyboard::SignatureTriggers>()
-            .init_resource::<crate::lsp_ui::keyboard::RenameOwnedKeys>()
             // The keys read the menu's row count from it.
             .register_required_components::<
                 bevy_code_editor::completion::CompletionMenu,
@@ -69,10 +68,22 @@ impl Plugin for EditorLspPlugin {
                 .in_set(bevy_code_editor::input::queue_filter::AfterEditSet),
         );
         app.add_observer(crate::lsp_ui::keyboard::on_focused_keyboard)
-            .add_observer(crate::lsp_ui::rename::on_rename_symbol);
+            .add_observer(crate::lsp_ui::rename::on_rename_symbol)
+            .add_observer(crate::lsp_ui::rename::on_rename_field_added)
+            .add_observer(crate::lsp_ui::rename::on_rename_field_key)
+            .add_observer(crate::lsp_ui::rename::on_rename_field_blur)
+            .add_observer(
+                bevy_code_editor::input::keep_field_keys::<crate::lsp_ui::state::RenameField>,
+            )
+            .add_observer(
+                bevy_code_editor::input::refocus_editor_when_field_goes::<
+                    crate::lsp_ui::state::RenameField,
+                >,
+            );
         // Popups take keys only while something draws them.
         let presented = resource_exists::<crate::lsp_ui::interceptors::LspPopupsPresented>;
-        app.register_type::<crate::lsp_ui::interceptors::LspPopupsPresented>();
+        app.register_type::<crate::lsp_ui::interceptors::LspPopupsPresented>()
+            .register_type::<crate::lsp_ui::state::RenameField>();
         app.add_systems(
             PreUpdate,
             crate::lsp_ui::interceptors::sync_rename_modal.run_if(presented),

@@ -155,8 +155,9 @@ pub fn code_actions_popup_intercept(
 /// Present while something draws the LSP popups from their state on the
 /// editor (bevscode's styled layer, or the host's own views). Only then do
 /// the popups take keys: a shown completion menu or code actions list takes
-/// Up, Down, Enter, Tab and Escape, signature help takes Escape, and the
-/// rename field takes typing. Without it the state still fills, but keys
+/// Up, Down, Enter, Tab and Escape, signature help takes Escape, and a
+/// shown rename popup keeps the editor's keys from it (the host's field,
+/// marked `RenameField`, has focus and takes them). Without it the state still fills, but keys
 /// reach the editor as if no popup were open (a popup nobody can see
 /// mustn't swallow Enter).
 #[derive(Resource, Default, Debug, Clone, Copy, Reflect)]
@@ -216,7 +217,6 @@ type PopupKeysQuery<'w, 's> = Query<
 
 /// Let the focused editor's popups take their keys from its queue before
 /// the editor's own filter (`input::queue_filter`) runs:
-/// - the keys the rename field typed into are dropped;
 /// - a shown code actions popup takes Up, Down, Enter, Tab and Escape;
 /// - a shown completion menu takes Up, Down, Enter, Tab and Escape, and a
 ///   typed commit character accepts its selected entry;
@@ -229,16 +229,9 @@ pub fn filter_popup_keys(
     input_focus: Res<bevy::input_focus::InputFocus>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut editors: PopupKeysQuery,
-    mut rename_keys: ResMut<crate::lsp_ui::keyboard::RenameOwnedKeys>,
     mut escapes: ResMut<EscapePressed>,
     mut commands: Commands,
 ) {
-    for entity in rename_keys.0.drain(..) {
-        if let Ok((mut text, mut code, ..)) = editors.get_mut(entity) {
-            text.clear();
-            code.retain(|_| false);
-        }
-    }
     let Some(focused) = input_focus.get() else {
         return;
     };

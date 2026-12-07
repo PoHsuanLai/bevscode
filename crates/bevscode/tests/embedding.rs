@@ -662,3 +662,55 @@ fn terminal_colors_come_only_from_the_theme() {
     assert!(dark.caret.is_some() && dark.selection.is_some());
     assert!(dark.ansi.iter().all(Option::is_some));
 }
+
+/// 32d: an editor's go-to-line box opens with its state, holding a text
+/// input marked for the editor's go-to-line field, and closes with it.
+#[test]
+fn the_go_to_line_box_follows_its_state() {
+    use bevscode::fields::GotoLineBox;
+    use bevy_code_editor::types::{GotoLineField, GotoLineState};
+
+    let mut app = app(bevscode::dark_theme());
+    let editor = app
+        .world_mut()
+        .spawn((CodeEditor, GotoLineState::default()))
+        .id();
+    app.update();
+    let boxes = |app: &mut App| {
+        app.world_mut()
+            .query::<(Entity, &GotoLineBox)>()
+            .iter(app.world())
+            .map(|(e, b)| (e, b.editor))
+            .collect::<Vec<_>>()
+    };
+    assert!(boxes(&mut app).is_empty());
+
+    app.world_mut()
+        .get_mut::<GotoLineState>(editor)
+        .unwrap()
+        .active = true;
+    app.update();
+    let open = boxes(&mut app);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].1, editor);
+    assert_eq!(
+        app.world().get::<ChildOf>(open[0].0).map(ChildOf::parent),
+        Some(editor)
+    );
+    let fields: Vec<Entity> = app
+        .world_mut()
+        .query::<(Entity, &GotoLineField, &bevy::ui_widgets::TextInput)>()
+        .iter(app.world())
+        .filter(|(_, f, _)| f.editor == editor)
+        .map(|(e, ..)| e)
+        .collect();
+    assert_eq!(fields.len(), 1);
+
+    app.world_mut()
+        .get_mut::<GotoLineState>(editor)
+        .unwrap()
+        .clear();
+    app.update();
+    assert!(boxes(&mut app).is_empty());
+    assert!(app.world().get_entity(fields[0]).is_err());
+}
