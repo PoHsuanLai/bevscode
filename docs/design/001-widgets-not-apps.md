@@ -248,9 +248,9 @@ Two principles drive everything below:
   instanced text, caret, scroll, per-view rebuild cache; `target` defaults to
   its own entity, so the common case is one spawn, and a separate screen
   entity enables several views of one session later) · `TerminalInput`
-  (opt-in on the view: key encoding as a pure
-  `encode_key(KeyEvent, &InputMode) -> Vec<u8>`, paste, mouse reporting; a
-  read-only replay view omits it) · `CommandBlocks` (opt-in data on the screen
+  (on the view, required by it; a read-only replay view removes it: keys
+  mapped by a pure `encode_key(KeyCode, &Key) -> Option<VtKey>` and
+  encoded by the VT, paste, mouse reporting; copy works without it) · `CommandBlocks` (opt-in data on the screen
   + `TerminalBlockFinished`/`Selected` events; block gutter/navigator UI
   deferred) · `TerminalPalette` (ANSI 16 style component). Scrolling is Bevy's
   `Scrollbar { target: view }` (U6). Not worth it: exposing the VT as a
@@ -503,7 +503,7 @@ component on the target widget.
 | `TerminalScreen` | model | VT state, scrollback, size, title, cwd, input mode; fed bytes; no UI; headless-testable. |
 | `TerminalSession` | backend | PTY (`pty` feature), WebSocket or replay: bytes in, writer out. |
 | `TerminalView` | view, targets a screen (default: own entity) | Grid → instanced text, caret, scroll. |
-| `TerminalInput` | opt-in on view | Key encoding, paste, mouse reporting. |
+| `TerminalInput` | on view (required; remove for read-only) | Key encoding, paste, mouse reporting. Copy works without it. |
 | `CommandBlocks` | opt-in on screen | OSC 133 blocks + `TerminalBlockFinished`/`Selected`. |
 | `TerminalPalette` | style component | ANSI 16 colours, derived/standard default. |
 | — | Bevy's own | `Scrollbar { target: view }` (needs U6). |

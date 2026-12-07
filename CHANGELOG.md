@@ -1203,7 +1203,8 @@ the way span decorations are.
 - `TerminalInput` marks a view that takes keyboard input (typed keys and
   the platform copy/paste shortcuts). `TerminalView` requires it, so a
   terminal is interactive as before; remove it for a read-only view (a
-  replay, a log). The `Terminal*` events act either way.
+  replay, a log); its copy shortcut still works. The `Terminal*` events
+  act either way.
 - `encode_key(KeyCode, &Key) -> Option<backend::KeyCode>` is the pure
   Bevy-to-VT key mapping (with the modifiers it becomes a
   `TerminalKeyInput`). The bytes still come from the screen: they depend
@@ -1212,7 +1213,8 @@ the way span decorations are.
 - `TerminalBlockState` → `CommandBlocks`, and it is opt-in: insert it on
   the terminal to have OSC 133 blocks extracted, `TerminalBlockFinished`
   triggered and blocks selectable by click. A terminal without it no
-  longer asks the VT for its semantic zones every frame.
+  longer asks the VT for its semantic zones every frame. Blocks already
+  finished when it is inserted aren't reported.
 - `TerminalColorPalette` → `TerminalPalette` (xterm's colours by default).
 
 ### Migration

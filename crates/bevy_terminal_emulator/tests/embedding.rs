@@ -234,6 +234,8 @@ fn command_blocks_are_opt_in_and_filled_from_osc_133() {
     app.world_mut()
         .entity_mut(blocks)
         .insert(CommandBlocks::default());
+    // Opted in before the output, as at spawn.
+    app.update();
     let session = b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ";
     plain_tx.send(session.to_vec()).unwrap();
     blocks_tx.send(session.to_vec()).unwrap();
@@ -242,4 +244,79 @@ fn command_blocks_are_opt_in_and_filled_from_osc_133() {
     let state = app.world().get::<CommandBlocks>(blocks).unwrap();
     assert_eq!(state.blocks.len(), 2, "a finished block and the new prompt");
     assert_eq!(app.world().resource::<Finished>().0.len(), 1);
+}
+
+/// Review of #65: a terminal opted in to command blocks after it had output
+/// reported every old finished block at once.
+#[test]
+fn a_late_opt_in_to_command_blocks_reports_no_old_blocks() {
+    #[derive(Resource, Default)]
+    struct Finished(usize);
+    let mut app = host_app();
+    app.init_resource::<Finished>()
+        .add_observer(|_: On<TerminalBlockFinished>, mut f: ResMut<Finished>| f.0 += 1);
+    let (entity, tx) = spawn_terminal(&mut app);
+    let block = |code: u8| {
+        format!("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07out\r\n\x1b]133;D;{code}\x07")
+    };
+    tx.send(format!("{}{}\x1b]133;A\x07$ ", block(0), block(1)).into_bytes())
+        .unwrap();
+    app.update();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(CommandBlocks::default());
+    app.update();
+    assert_eq!(
+        app.world()
+            .get::<CommandBlocks>(entity)
+            .unwrap()
+            .blocks
+            .len(),
+        3
+    );
+    assert_eq!(
+        app.world().resource::<Finished>().0,
+        0,
+        "old blocks not reported"
+    );
+    // A block finished after opting in is.
+    tx.send(b"\x1b]133;B\x07x\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ".to_vec())
+        .unwrap();
+    app.update();
+    assert_eq!(app.world().resource::<Finished>().0, 1);
+}
+
+/// Review of #65: a read-only view (no `TerminalInput`) couldn't copy its
+/// selection with the keyboard either.
+#[test]
+fn a_read_only_view_still_copies() {
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    #[derive(Resource, Default)]
+    struct Copies(usize);
+    let mut app = host_app();
+    app.init_resource::<Copies>()
+        .add_observer(|_: On<TerminalCopySelection>, mut c: ResMut<Copies>| c.0 += 1);
+    let (entity, _tx) = spawn_terminal(&mut app);
+    app.world_mut().entity_mut(entity).remove::<TerminalInput>();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ControlLeft);
+        keys.press(KeyCode::ShiftLeft);
+    }
+    let input = KeyboardInput {
+        key_code: KeyCode::KeyC,
+        logical_key: Key::Character("C".into()),
+        state: bevy::input::ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    };
+    app.world_mut()
+        .trigger(bevy::input_focus::FocusedInput::new(
+            entity,
+            input,
+            Entity::PLACEHOLDER,
+        ));
+    app.world_mut().flush();
+    assert_eq!(app.world().resource::<Copies>().0, 1);
 }

@@ -15,15 +15,15 @@ use bevy_instanced_text::Clipboard;
 
 pub fn on_focused_terminal_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
-    inputs: Query<(), (With<TerminalScreen>, With<TerminalInput>)>,
+    screens: Query<Has<TerminalInput>, With<TerminalScreen>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut clipboard: ResMut<Clipboard>,
 ) {
     let entity = trigger.event().focused_entity;
-    if !inputs.contains(entity) {
+    let Ok(takes_input) = screens.get(entity) else {
         return;
-    }
+    };
     let event = &trigger.event().input;
     if event.state != ButtonState::Pressed {
         return;
@@ -38,8 +38,13 @@ pub fn on_focused_terminal_keyboard(
         || (ctrl && shift && event.key_code == KeyCode::KeyC);
     let paste_combo = (cmd && event.key_code == KeyCode::KeyV)
         || (ctrl && shift && event.key_code == KeyCode::KeyV);
+    // Copying works on a read-only view too (one without `TerminalInput`):
+    // it is what a log or replay view is for.
     if copy_combo {
         commands.trigger(TerminalCopySelection { entity });
+        return;
+    }
+    if !takes_input {
         return;
     }
     if paste_combo {

@@ -10,14 +10,18 @@ use crate::messages::TerminalBlockFinished;
 use crate::text::{BlockStatus, CommandBlocks, TerminalBlock, TerminalScreen};
 
 pub fn extract_blocks(
-    mut q: Query<(Entity, &TerminalScreen, &mut CommandBlocks)>,
+    mut q: Query<(Entity, &TerminalScreen, Mut<CommandBlocks>)>,
     mut commands: Commands,
 ) {
     for (entity, screen, mut state) in q.iter_mut() {
         let zones = screen.vt.lock().get_semantic_zones().unwrap_or_default();
         let new_blocks = group_zones_into_blocks(&zones);
+        // Inserted on a terminal that already has output: its finished
+        // blocks were finished before anyone asked, so they're taken as
+        // they are, not reported.
+        let report = !state.is_added();
 
-        for nb in &new_blocks {
+        for nb in new_blocks.iter().filter(|_| report) {
             if nb.status != BlockStatus::Completed {
                 continue;
             }
