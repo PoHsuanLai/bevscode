@@ -943,26 +943,16 @@ fn a_press_on_a_toggle_without_checkbox_plugin_toggles_its_line() {
 
 /// A `TextAnchor` sits at its character's left edge and its row's top, as
 /// tall as the row, after a wrapped line.
-#[test]
-fn a_text_anchor_sits_on_its_character() {
-    let mut app = app();
-    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+/// Where a caret at `offset` is drawn: its row-relative x plus the row's
+/// offset, and the row.
+fn caret_x_and_row(
+    app: &mut App,
+    entity: Entity,
+    offset: usize,
+) -> (f32, bevy_instanced_text::LayoutRow) {
     app.world_mut()
         .run_system_once(crate::display_map::publish_visible_lines)
         .unwrap();
-    // `x` on line 1, after four spaces.
-    let offset = WRAPPED_THEN_INDENTED.find('x').unwrap();
-    let anchor = app
-        .world_mut()
-        .spawn((crate::popup::TextAnchor { offset }, ChildOf(entity)))
-        .id();
-    app.world_mut()
-        .run_system_once(crate::popup::place_text_anchors)
-        .unwrap();
-    let node = app.world().get::<Node>(anchor).unwrap();
-    assert_eq!(node.display, Display::Flex);
-    // Where a caret at the same character is drawn (row-relative x, plus
-    // the row's offset; this node has no inset and no scroll).
     {
         let world = app.world_mut();
         let mut e = world.entity_mut(entity);
@@ -984,19 +974,109 @@ fn a_text_anchor_sits_on_its_character() {
         .get::<RowDecorations>(entity)
         .unwrap()
         .rects(RowPlacement::Over, RowLayer::Carets)[0];
-    let layout = layout(&app, entity);
+    let layout = layout(app, entity);
     let row = layout
         .lines
         .iter()
         .find(|r| r.display_row == caret.display_row)
-        .unwrap();
+        .unwrap()
+        .clone();
     let caret_x = match caret.horizontal {
         bevy_instanced_text::RowSpanX::Range { start, .. }
         | bevy_instanced_text::RowSpanX::ToLineEnd { start } => start,
     };
+    (caret_x + row.x_offset, row)
+}
+
+#[test]
+fn a_text_anchor_sits_on_its_character() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    // `x` on line 1, after four spaces.
+    let offset = WRAPPED_THEN_INDENTED.find('x').unwrap();
+    let anchor = app
+        .world_mut()
+        .spawn((crate::popup::TextAnchor { offset }, ChildOf(entity)))
+        .id();
+    app.world_mut()
+        .run_system_once(crate::popup::place_text_anchors)
+        .unwrap();
+    let (caret_x, _) = caret_x_and_row(&mut app, entity, offset);
+    // This node has no inset and no scroll.
     let node = app.world().get::<Node>(anchor).unwrap();
-    assert_eq!(node.left, Val::Px(caret_x + row.x_offset));
+    assert_eq!(node.display, Display::Flex);
+    assert_eq!(node.left, Val::Px(caret_x));
     assert_eq!(node.top, Val::Px(row_y(&app, entity, 1)));
     assert_eq!(node.height, Val::Px(LINE_H));
     assert_eq!(node.width, Val::Px(0.0));
+}
+
+#[test]
+fn a_text_anchor_allows_for_the_editors_border_and_moves_its_popup_now() {
+    let mut app = app();
+    let entity = spawn_wrapped_editor(&mut app, WRAPPED_THEN_INDENTED);
+    let border = Vec2::new(3.0, 2.0);
+    let padding = Vec2::new(5.0, 7.0);
+    {
+        let mut computed = app.world_mut().get_mut::<ComputedNode>(entity).unwrap();
+        computed.border.min_inset = border;
+        computed.padding.min_inset = padding;
+    }
+    relayout(&mut app);
+    // The editor was laid out with its border-box corner at (100, 50).
+    let corner = Vec2::new(100.0, 50.0);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(UiGlobalTransform::from_translation(corner + NODE * 0.5));
+    let offset = WRAPPED_THEN_INDENTED.find('x').unwrap();
+    // The anchor and its popup, still where the last layout put them.
+    let anchor = app
+        .world_mut()
+        .spawn((
+            crate::popup::TextAnchor { offset },
+            ChildOf(entity),
+            UiGlobalTransform::from_translation(Vec2::ZERO),
+        ))
+        .id();
+    let popup = app
+        .world_mut()
+        .spawn((
+            ChildOf(anchor),
+            UiGlobalTransform::from_translation(Vec2::new(10.0, 20.0)),
+        ))
+        .id();
+    app.world_mut()
+        .run_system_once(crate::popup::place_text_anchors)
+        .unwrap();
+    let (caret_x, row) = caret_x_and_row(&mut app, entity, offset);
+    // From the editor's border-box corner: the caret's x is from the text
+    // area (inside border and padding); a row's `y_top` already is.
+    let local = Vec2::new(border.x + padding.x + caret_x, row.y_top);
+    let node = app.world().get::<Node>(anchor).unwrap();
+    assert_eq!(
+        node.left,
+        Val::Px(local.x - border.x),
+        "from inside the border"
+    );
+    assert_eq!(node.top, Val::Px(local.y - border.y));
+    let at = |e| app.world().get::<UiGlobalTransform>(e).unwrap().translation;
+    assert_eq!(at(anchor), corner + local, "moved this frame");
+    assert_eq!(at(popup), Vec2::new(10.0, 20.0) + corner + local, "with it");
+}
+
+#[test]
+fn a_text_anchor_outside_an_editor_is_hidden() {
+    let mut app = app();
+    let parent = app.world_mut().spawn(Node::default()).id();
+    let anchor = app
+        .world_mut()
+        .spawn((crate::popup::TextAnchor { offset: 0 }, ChildOf(parent)))
+        .id();
+    app.world_mut()
+        .run_system_once(crate::popup::place_text_anchors)
+        .unwrap();
+    assert_eq!(
+        app.world().get::<Node>(anchor).unwrap().display,
+        Display::None
+    );
 }

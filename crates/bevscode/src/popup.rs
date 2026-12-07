@@ -78,40 +78,86 @@ fn anchor_rect(
     ))
 }
 
-/// Keep each [`TextAnchor`] at its character. Runs in PostUpdate before UI
-/// layout.
+/// Keep each [`TextAnchor`] at its character. Runs in PostUpdate in
+/// [`crate::plugin::RenderingSet`], after the text is laid out, which is
+/// after UI layout: the anchor's `Node` is set for the next layout, and the
+/// anchor and everything under it (its popup) are moved to the new place
+/// now, so a popup follows an edit or a scroll in the same frame as the
+/// text. An anchor whose parent isn't a laid-out editor is hidden.
+#[allow(clippy::type_complexity)]
 pub fn place_text_anchors(
     editors: AnchorEditors,
-    mut anchors: Query<(&TextAnchor, &ChildOf, &mut Node)>,
+    mut anchors: Query<(Entity, &TextAnchor, &ChildOf, &mut Node, &ComputedNode)>,
+    children: Query<&Children>,
+    mut transforms: Query<&mut UiGlobalTransform>,
 ) {
-    for (anchor, child_of, mut node) in &mut anchors {
-        let Ok((buffer, layout, scroll, computed)) = editors.get(child_of.parent()) else {
+    for (entity, anchor, child_of, mut node, anchor_computed) in &mut anchors {
+        let editor = editors.get(child_of.parent()).ok();
+        let placed = editor.and_then(|(buffer, layout, scroll, computed)| {
+            anchor_rect(buffer, layout, scroll, computed, anchor.offset)
+                .map(|rect| (rect, computed))
+        });
+        let Some(((local, height), editor_computed)) = placed else {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
             continue;
         };
-        let (display, left, top, height) =
-            match anchor_rect(buffer, layout, scroll, computed, anchor.offset) {
-                Some((pos, height)) => (
-                    Display::Flex,
-                    Val::Px(pos.x),
-                    Val::Px(pos.y),
-                    Val::Px(height),
-                ),
-                None => (Display::None, node.left, node.top, node.height),
-            };
-        if node.display != display {
-            node.display = display;
+        // `local` is from the editor's border-box corner; an absolute
+        // node's `left`/`top` are from inside its border.
+        let inv = editor_computed.inverse_scale_factor();
+        let from_padding_box = local - editor_computed.border.min_inset * inv;
+        let was_laid_out = node.display != Display::None;
+        let next = Node {
+            display: Display::Flex,
+            left: Val::Px(from_padding_box.x),
+            top: Val::Px(from_padding_box.y),
+            height: Val::Px(height),
+            width: Val::Px(0.0),
+            ..node.clone()
+        };
+        node.set_if_neq(next);
+
+        // This frame: move the anchor's laid-out box (and its popup) by
+        // how far the character moved since the layout. A hidden anchor
+        // has no box yet; it appears with the next layout.
+        if !was_laid_out {
+            continue;
         }
-        if node.left != left {
-            node.left = left;
+        let Ok(editor_transform) = transforms.get(child_of.parent()).copied() else {
+            continue;
+        };
+        let Ok(anchor_transform) = transforms.get(entity).copied() else {
+            continue;
+        };
+        let editor_corner = editor_transform.translation - editor_computed.size * 0.5;
+        let wanted = editor_corner + local / inv;
+        let current = anchor_transform.translation - anchor_computed.size * 0.5;
+        let delta = wanted - current;
+        if delta.length_squared() > 1e-6 {
+            translate_subtree(entity, delta, &children, &mut transforms);
         }
-        if node.top != top {
-            node.top = top;
-        }
-        if node.height != height {
-            node.height = height;
-        }
-        if node.width != Val::Px(0.0) {
-            node.width = Val::Px(0.0);
+    }
+}
+
+/// Move `entity` and its descendants' laid-out boxes by `delta`
+/// (physical pixels).
+fn translate_subtree(
+    entity: Entity,
+    delta: Vec2,
+    children: &Query<&Children>,
+    transforms: &mut Query<&mut UiGlobalTransform>,
+) {
+    if let Ok(mut transform) = transforms.get_mut(entity) {
+        let mut affine = **transform;
+        affine.translation += delta;
+        *transform = affine.into();
+    }
+    for child in children.iter_descendants(entity) {
+        if let Ok(mut transform) = transforms.get_mut(child) {
+            let mut affine = **transform;
+            affine.translation += delta;
+            *transform = affine.into();
         }
     }
 }
@@ -301,12 +347,17 @@ pub fn on_list_accept(
     accept: On<ListAccept>,
     controllers: Query<&ListController>,
     lists: Query<&ActiveDescendant, With<ListBox>>,
+    rows: Query<Has<bevy::ui::InteractionDisabled>, With<ListItem>>,
     mut commands: Commands,
 ) {
     let Ok(controller) = controllers.get(accept.entity) else {
         return;
     };
-    if let Some(row) = lists.get(controller.list).ok().and_then(|a| a.0) {
+    let Some(row) = lists.get(controller.list).ok().and_then(|a| a.0) else {
+        return;
+    };
+    // The active row may have been disabled since it was chosen.
+    if rows.get(row).is_ok_and(|disabled| !disabled) {
         commands.trigger(Activate { entity: row });
     }
 }
@@ -315,9 +366,23 @@ pub fn on_list_accept(
 /// pointer press outside it, or focus moving outside both trigger Bevy's
 /// `RequestClose` on it, which propagates up to the owner. The owner is the
 /// popup's nearest [`CodeEditor`] ancestor.
+///
+/// Only shown popups are asked: one with `Display::None` or
+/// `Visibility::Hidden` on its root is left alone, so a popup kept spawned
+/// while closed needn't drop `Dismiss`. Escape goes to what has focus, so a
+/// hover card over an editor that isn't focused doesn't close on Escape; it
+/// closes when its [`HoverIntent`] stops wanting it, or when focus moves.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug)]
 pub struct Dismiss;
+
+type ShownPopups<'w, 's> =
+    Query<'w, 's, (Entity, Option<&'static Node>, Option<&'static Visibility>), With<Dismiss>>;
+
+/// Whether a popup root is shown (not `Display::None`, not hidden).
+fn is_shown(node: Option<&Node>, visibility: Option<&Visibility>) -> bool {
+    node.is_none_or(|n| n.display != Display::None) && visibility != Some(&Visibility::Hidden)
+}
 
 /// Whether `entity` is `root` or under it.
 fn is_within(entity: Entity, root: Entity, parents: &Query<&ChildOf>) -> bool {
@@ -336,7 +401,7 @@ fn owner_of(
 /// Escape and focus leaving: ask open [`Dismiss`] popups to close. Runs in
 /// Update.
 pub fn dismiss_on_escape_or_blur(
-    popups: Query<Entity, With<Dismiss>>,
+    popups: ShownPopups,
     parents: Query<&ChildOf>,
     editors: Query<(), With<CodeEditor>>,
     focus: Option<Res<InputFocus>>,
@@ -351,7 +416,10 @@ pub fn dismiss_on_escape_or_blur(
     if !escape && !focus_moved {
         return;
     }
-    for popup in &popups {
+    for (popup, node, visibility) in &popups {
+        if !is_shown(node, visibility) {
+            continue;
+        }
         let owner = owner_of(popup, &parents, &editors);
         let inside =
             focused.is_some_and(|f| is_within(f, popup, &parents) || owner.is_some_and(|o| f == o));
@@ -364,7 +432,7 @@ pub fn dismiss_on_escape_or_blur(
 /// A pointer press outside a [`Dismiss`] popup asks it to close.
 pub fn dismiss_on_press_outside(
     press: On<PointerPress>,
-    popups: Query<Entity, With<Dismiss>>,
+    popups: ShownPopups,
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
@@ -372,7 +440,10 @@ pub fn dismiss_on_press_outside(
     if press.original_event_target() != press.entity {
         return;
     }
-    for popup in &popups {
+    for (popup, node, visibility) in &popups {
+        if !is_shown(node, visibility) {
+            continue;
+        }
         if !is_within(press.entity, popup, &parents) {
             commands.trigger(RequestClose { source: popup });
         }
@@ -390,7 +461,7 @@ impl Plugin for PopupBehavioursPlugin {
             .register_type::<Dismiss>()
             .add_systems(
                 PostUpdate,
-                place_text_anchors.before(bevy::ui::UiSystems::Layout),
+                place_text_anchors.in_set(crate::plugin::RenderingSet),
             )
             .add_systems(Update, (tick_hover_intent, dismiss_on_escape_or_blur))
             .add_observer(on_list_move)
@@ -481,6 +552,47 @@ mod tests {
         assert_eq!(step(&mut app, ListStep::Next), Some(rows[2]), "skips");
         assert_eq!(step(&mut app, ListStep::First), Some(rows[0]));
         assert_eq!(step(&mut app, ListStep::Last), Some(rows[2]));
+    }
+
+    #[test]
+    fn accepting_a_row_disabled_since_it_was_chosen_does_nothing() {
+        #[derive(Resource, Default)]
+        struct Activated(Vec<Entity>);
+        let mut app = app();
+        app.init_resource::<Activated>()
+            .add_observer(on_list_accept)
+            .add_observer(|a: On<Activate>, mut log: ResMut<Activated>| log.0.push(a.entity));
+        let list = app.world_mut().spawn(ListBox).id();
+        let row = app.world_mut().spawn((ListItem, ChildOf(list))).id();
+        app.world_mut()
+            .entity_mut(list)
+            .insert(ActiveDescendant(Some(row)));
+        let owner = app.world_mut().spawn(ListController { list }).id();
+        let accept = |app: &mut App| {
+            app.world_mut().trigger(ListAccept { entity: owner });
+            app.world_mut().flush();
+        };
+        accept(&mut app);
+        assert_eq!(app.world().resource::<Activated>().0, [row]);
+        app.world_mut()
+            .entity_mut(row)
+            .insert(bevy::ui::InteractionDisabled);
+        accept(&mut app);
+        assert_eq!(app.world().resource::<Activated>().0, [row], "not again");
+    }
+
+    #[test]
+    fn a_hidden_popup_is_not_asked_to_close() {
+        let (mut app, _, popup) = popup_app();
+        app.world_mut().entity_mut(popup).insert(Visibility::Hidden);
+        let elsewhere = app.world_mut().spawn_empty().id();
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(elsewhere, FocusCause::Navigated);
+        app.world_mut()
+            .run_system_once(dismiss_on_escape_or_blur)
+            .unwrap();
+        assert!(app.world().resource::<Closes>().0.is_empty());
     }
 
     #[derive(Resource, Default)]

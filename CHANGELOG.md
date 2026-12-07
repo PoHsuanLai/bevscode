@@ -699,8 +699,10 @@ the way span decorations are.
   for any provider and with no visuals:
   - `TextAnchor { offset }`: a zero-size node, child of an editor, kept at
     a character's left edge and its row's top, as tall as the row (where a
-    caret there is drawn); hidden while the character isn't laid out. Put
-    the popup under it with Bevy's `Popover`.
+    caret there is drawn); hidden while the character isn't laid out or
+    its parent isn't an editor. Put the popup under it with Bevy's
+    `Popover`. Placed after the text is laid out, it moves its popup in the
+    same frame as an edit or scroll.
   - `HoverIntent`: `want(bool)` from the owner; opens after `show_delay`,
     closes after `hide_delay`, never while the popup is `Hovered`;
     `HoverIntentChanged` reports each flip.
@@ -712,6 +714,7 @@ the way span decorations are.
   - `Dismiss` on a popup root: Escape while focus is in the popup or its
     owner editor, a pointer press outside it, or focus leaving both trigger
     Bevy's `RequestClose` on it, which bubbles up to the owner (who decides).
+    Popups with `Display::None` or `Visibility::Hidden` are left alone.
 - CI: the embedding harness runs an editor and a popup's behaviours with no
   render plugin (design D21).
 
