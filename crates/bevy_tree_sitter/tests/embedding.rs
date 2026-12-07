@@ -75,35 +75,48 @@ fn spawn_target(app: &mut App, text: &str) -> (Entity, Arc<HostText>) {
     (entity, host)
 }
 
-/// Replaces the whole text, editing the cached tree the way a host must
-/// today (item 1 moves this behind `SyntaxTree::edit`).
+/// Replaces the whole text, reporting the edit to the tree first.
 fn replace_all(app: &mut App, entity: Entity, host: &HostText, text: &str) {
+    let len = host.rope().len_bytes();
+    replace(app, entity, host, 0..len, text);
+}
+
+/// Replaces `bytes` with `text`, reporting the edit to the tree before the
+/// source's version moves.
+fn replace(
+    app: &mut App,
+    entity: Entity,
+    host: &HostText,
+    bytes: std::ops::Range<usize>,
+    text: &str,
+) {
     let old = host.rope();
-    let new = Rope::from_str(text);
+    let mut new = old.clone();
+    let (start, end) = (old.byte_to_char(bytes.start), old.byte_to_char(bytes.end));
+    new.remove(start..end);
+    new.insert(start, text);
+    let new_end = bytes.start + text.len();
     let edit = ts::InputEdit {
-        start_byte: 0,
-        old_end_byte: old.len_bytes(),
-        new_end_byte: new.len_bytes(),
-        start_position: ts::Point::new(0, 0),
-        old_end_position: byte_to_point(&old, old.len_bytes()),
-        new_end_position: byte_to_point(&new, new.len_bytes()),
+        start_byte: bytes.start,
+        old_end_byte: bytes.end,
+        new_end_byte: new_end,
+        start_position: byte_to_point(&old, bytes.start),
+        old_end_position: byte_to_point(&old, bytes.end),
+        new_end_position: byte_to_point(&new, new_end),
     };
-    if let Some(tree) = app
-        .world_mut()
+    app.world_mut()
         .get_mut::<SyntaxTree>(entity)
         .unwrap()
-        .tree
-        .as_mut()
-    {
-        tree.edit(&edit);
-    }
-    host.set(text);
+        .bypass_change_detection()
+        .edit(edit);
+    host.set(&new.to_string());
 }
 
 /// The source text the entity's current tree spans.
 fn parsed_text(app: &App, entity: Entity, host: &HostText) -> Option<String> {
     let tree = app.world().get::<SyntaxTree>(entity)?;
     let root = tree.tree.as_ref()?.root_node();
+    assert!(!root.has_error(), "the tree has errors: {}", root.to_sexp());
     let rope = host.rope();
     (root.end_byte() <= rope.len_bytes()).then(|| {
         rope.byte_slice(root.start_byte()..root.end_byte())
@@ -149,8 +162,7 @@ fn two_targets_parse_independently() {
     );
     let b_tree_version = app.world().get::<SyntaxTree>(b).unwrap().tree_version;
 
-    // Changing one target's text re-parses that target only. Today a host
-    // edits the cached tree itself before the next parse.
+    // Changing one target's text re-parses that target only.
     replace_all(&mut app, a, &text_a, "fn a() { let y = 1; }\n");
     update_until(&mut app, |app| parsed_version(app, a) == 2);
     assert_eq!(
@@ -182,7 +194,6 @@ fn a_despawned_target_leaves_the_other_running() {
 /// parse to its new text: the pipeline may only reuse a tree that was told
 /// about the edits.
 #[test]
-#[ignore = "fixed in item 1 (SyntaxTree::edit)"]
 fn a_change_nobody_reported_still_parses_the_new_text() {
     let mut app = host_app();
     let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
@@ -193,5 +204,64 @@ fn a_change_nobody_reported_still_parses_the_new_text() {
     assert_eq!(
         parsed_text(&app, a, &text_a).as_deref(),
         Some("fn a() { let y = 1; }\n")
+    );
+}
+
+/// B1: edits reported while a parse runs are replayed onto its result, so
+/// the next incremental parse starts from a tree that matches the text.
+#[test]
+fn edits_made_during_a_parse_are_kept() {
+    let mut app = host_app();
+    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
+    update_until(&mut app, |app| parsed_version(app, a) == 1);
+
+    // Launch a parse, then edit before it lands.
+    replace(&mut app, a, &text_a, 8..8, " let x = 1; ");
+    app.update();
+    replace(&mut app, a, &text_a, 0..0, "// lead\n");
+
+    update_until(&mut app, |app| parsed_version(app, a) == 3);
+    assert_eq!(
+        parsed_text(&app, a, &text_a).as_deref(),
+        Some("// lead\nfn a() { let x = 1; }\n")
+    );
+}
+
+/// B2: each parse reports the rows its own edits touched; rows edited while
+/// it ran belong to the next one.
+#[test]
+fn each_parse_reports_its_own_rows() {
+    let mut app = host_app();
+    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n\nfn b() {}\n\nfn c() {}\n");
+    update_until(&mut app, |app| parsed_version(app, a) == 1);
+    let dirty = |app: &App| app.world().get::<SyntaxTree>(a).unwrap().dirty_rows;
+    assert_eq!(dirty(&app), None, "the first parse is a full one");
+
+    // Row 2 edited, a parse launched, then row 4 edited while it runs.
+    replace(&mut app, a, &text_a, 19..19, " 2 ");
+    app.update();
+    let row_4 = text_a.rope().line_to_byte(4) + 8;
+    replace(&mut app, a, &text_a, row_4..row_4, " 4 ");
+
+    update_until(&mut app, |app| parsed_version(app, a) == 2);
+    assert_eq!(dirty(&app), Some((2, 2)));
+    update_until(&mut app, |app| parsed_version(app, a) == 3);
+    assert_eq!(dirty(&app), Some((4, 4)));
+}
+
+/// An edit too big to re-parse incrementally gets a full parse.
+#[test]
+fn a_huge_edit_gets_a_full_parse() {
+    let mut app = host_app();
+    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
+    update_until(&mut app, |app| parsed_version(app, a) == 1);
+
+    let body = "fn f() {}\n".repeat(10_000);
+    replace(&mut app, a, &text_a, 0..0, &body);
+    update_until(&mut app, |app| parsed_version(app, a) == 2);
+    assert_eq!(app.world().get::<SyntaxTree>(a).unwrap().dirty_rows, None);
+    assert_eq!(
+        parsed_text(&app, a, &text_a).map(|t| t.len()),
+        Some(body.len() + "fn a() {}\n".len())
     );
 }

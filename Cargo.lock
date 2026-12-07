@@ -3158,7 +3158,6 @@ dependencies = [
  "bevy_ecs 0.20.1",
  "bevy_log 0.20.1",
  "bevy_tasks 0.20.1",
- "futures-lite",
  "ropey",
  "streaming-iterator",
 ]

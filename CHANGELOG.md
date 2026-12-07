@@ -800,10 +800,24 @@ the way span decorations are.
   targets, two documents with light and dark text, two language servers, two
   editors with light and dark `TextColor`). Each test checks that one
   instance's text, traffic and colour never reach the other.
-- Known issue, fixed in the next `bevy_tree_sitter` change: when a
-  `ParseSource` changes and nobody edits the cached tree, the re-parse reuses
-  the stale tree and yields the old text. Until then, edit
-  `SyntaxTree::tree` before bumping the source's version.
+
+### Syntax trees take edits
+
+- `SyntaxTree::edit(InputEdit)` records a change to the source text. Call it
+  for every edit, in order and through `bypass_change_detection`, before the
+  source reports its new version. The next parse reuses the tree only when
+  edits were reported; a version bump with none gets a full parse, so a host
+  that never reports edits still gets a correct tree.
+- Edits reported while a parse is running are replayed onto its result
+  instead of being lost.
+- `SyntaxTree::dirty_rows` is the rows the latest parse changed. Rows edited
+  while that parse ran belong to the next one, and a full parse reports
+  `None`.
+- An edit of more than 64 KiB forces a full re-parse. The old tree is kept,
+  shifted, until the new one lands.
+- A grammar the parser can't load, or a parse that fails, logs a warning
+  once per version instead of retrying every frame.
+- `futures-lite` is no longer a dependency.
 
 ### Migration
 
@@ -932,3 +946,6 @@ the way span decorations are.
   `write`), both on the editor.
 - `EditorSyntaxState::highlight_lines` takes `Option<&SyntaxTree>` and
   `Option<&HighlightSpans>`.
+- `bevy_tree_sitter`: replace direct `SyntaxTree::tree.edit(..)` calls and
+  writes to `dirty_rows` with `SyntaxTree::edit(edit)`. Drop any huge-edit
+  `tree = None` reset; `edit` forces a full parse for those itself.

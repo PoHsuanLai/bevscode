@@ -402,27 +402,8 @@ pub(crate) fn record_edits_for_incremental_parsing(
                 ),
             };
 
-            let removed = edit.old_end_byte.saturating_sub(edit.start_byte);
-            let inserted = edit.new_end_byte.saturating_sub(edit.start_byte);
-            const HUGE_EDIT_THRESHOLD: usize = 64 * 1024;
-            let huge_edit = removed > HUGE_EDIT_THRESHOLD || inserted > HUGE_EDIT_THRESHOLD;
-
-            if !huge_edit {
-                let st = syntax_tree.bypass_change_detection();
-                if let Some(tree) = st.tree.as_mut() {
-                    tree.edit(&edit);
-                }
-                let start_row = edit.start_position.row as u32;
-                let end_row = edit.new_end_position.row as u32;
-                st.dirty_rows = Some(match st.dirty_rows {
-                    Some((lo, hi)) => (lo.min(start_row), hi.max(end_row)),
-                    None => (start_row, end_row),
-                });
-            } else {
-                let st = syntax_tree.bypass_change_detection();
-                st.tree = None;
-                st.dirty_rows = None;
-            }
+            // Bypassed: `Changed<SyntaxTree>` means a new tree landed.
+            syntax_tree.bypass_change_detection().edit(edit);
         }
     }
 }
