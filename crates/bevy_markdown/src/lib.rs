@@ -41,6 +41,8 @@
 //!
 //! # Features
 //!
+//! - `picking` (default): clicking a link fires [`LinkClicked`] (needs
+//!   Bevy's UI picking backend in the app, as `DefaultPlugins` has).
 //! - `syntect` (default): highlights fenced code blocks with
 //!   `syntect::SyntectHighlighter`, pure Rust. Without it, blocks stay
 //!   plain unless a view's [`MarkdownHighlighter`] wraps your own
@@ -53,6 +55,7 @@
 
 pub mod blocks;
 pub mod highlight;
+pub mod links;
 pub mod parse;
 pub mod spawn;
 #[cfg(feature = "syntect")]
@@ -63,8 +66,9 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 
 pub use highlight::{CodeColors, CodeHighlighter, CodeSpan, MarkdownHighlighter, NoHighlight};
+pub use links::{LinkClicked, LinkTarget};
 pub use parse::{parse, Block, ColumnAlignment, Inline, InlineStyle, ListEntry};
-pub use spawn::{spawn_markdown, MarkdownLink};
+pub use spawn::spawn_markdown;
 pub use theme::{
     MarkdownColors, MarkdownFonts, MarkdownPalette, MarkdownTheme, HEADING_SCALES,
     INLINE_CODE_SCALE,
@@ -146,11 +150,14 @@ pub struct BevyMarkdownPlugin;
 impl Plugin for BevyMarkdownPlugin {
     fn build(&self, app: &mut App) {
         blocks::register(app);
+        #[cfg(feature = "picking")]
+        app.add_observer(links::click_links);
         app.register_type::<Markdown>()
             .register_type::<MarkdownSource>()
             .register_type::<MarkdownDocument>()
             .register_type::<MarkdownStale>()
             .register_type::<MarkdownColors>()
+            .register_type::<LinkTarget>()
             .register_type::<Block>()
             .register_type::<Inline>()
             .register_type::<InlineStyle>()
@@ -288,8 +295,8 @@ fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
 
 pub mod prelude {
     pub use crate::{
-        BevyMarkdownPlugin, CodeColors, CodeHighlighter, CodeSpan, Markdown, MarkdownColors,
-        MarkdownDocument, MarkdownFonts, MarkdownHighlighter, MarkdownLink, MarkdownSource,
-        MarkdownSystems, NoHighlight,
+        BevyMarkdownPlugin, CodeColors, CodeHighlighter, CodeSpan, LinkClicked, LinkTarget,
+        Markdown, MarkdownColors, MarkdownDocument, MarkdownFonts, MarkdownHighlighter,
+        MarkdownSource, MarkdownSystems, NoHighlight,
     };
 }

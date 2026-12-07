@@ -954,6 +954,21 @@ the way span decorations are.
 - Inline code keeps the text colour on a `TextBackgroundColor`, instead
   of drawing its text in the background colour.
 
+### Markdown links and span styles
+
+- `MarkdownLink` is now `LinkTarget`, on each link span (and linked
+  `ImageBlock`). With the new default `picking` feature, clicking a link
+  fires `LinkClicked { entity, span, href }`, an `EntityEvent` that bubbles
+  from the span to the view (`span` stays the clicked span); the crate
+  opens nothing. Bevy's UI picking already targets the span under the
+  pointer, so the observer just reads its `LinkTarget`.
+- Links are `Underline`d. GFM strikethrough is parsed and drawn with
+  `Strikethrough`; as on GitHub, a tight single-tilde pair (`~x~`) strikes
+  too (`~5s` with a space after does not).
+- Bold and italic runs set `TextFont::weight` / `style`, so a font family
+  or variable font picks its faces; a `MarkdownFonts` face handle, when
+  set, is used as is.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1127,3 +1142,5 @@ the way span decorations are.
   of `MarkdownColors::text`. `MarkdownColors` fields are `Option<Color>`
   (`code_bg: Some(colour)`); leave the rest `None` to derive them.
   `MarkdownTheme::colors` is a resolved `MarkdownPalette`.
+- `bevy_markdown`: `MarkdownLink` is renamed `LinkTarget`. Observe
+  `LinkClicked` on the view instead of polling link spans for clicks.

@@ -24,8 +24,10 @@ pub const DEFAULT_LINE_HEIGHT: LineHeight = LineHeight::RelativeToFont(1.4);
 pub const INLINE_CODE_SCALE: f32 = 0.92;
 
 /// Faces beyond the body font (the view's `TextFont::font`): `mono` for
-/// code, and optional `bold`/`italic`/`bold_italic` faces, falling back to
-/// the body font when `None`.
+/// code, and optional `bold`/`italic`/`bold_italic` faces. Without them,
+/// bold and italic runs keep the body font with `TextFont::weight` and
+/// `style` set, which a font family or variable font resolves; a single
+/// static face draws them regular.
 #[derive(Component, Clone, Debug, Default)]
 pub struct MarkdownFonts {
     /// Bevy's default font (a monospace subset of Fira Mono) by default.
@@ -130,23 +132,39 @@ impl MarkdownTheme<'_> {
         self.font(self.fonts.mono.clone(), scale)
     }
 
-    /// The face for a run's style (headings bold), at `scale`.
+    /// The face for a run's style (headings bold), at `scale`: a face
+    /// handle from [`MarkdownFonts`] when there is one, used as is; what no
+    /// handle covers is asked of the font with `TextFont` weight / style, so
+    /// a font family or variable font picks its bold or italic face.
     pub(crate) fn face(&self, style: InlineStyle, heading: bool, scale: f32) -> TextFont {
         let fonts = self.fonts;
         let bold = style.bold || heading;
-        let handle = match (bold, style.italic) {
-            (true, true) => fonts
-                .bold_italic
-                .clone()
-                .or_else(|| fonts.bold.clone())
-                .or_else(|| fonts.italic.clone()),
-            (true, false) => fonts.bold.clone(),
-            (false, true) => fonts.italic.clone(),
-            (false, false) => None,
+        // The face handle chosen, and whether it is already bold / italic:
+        // what it doesn't cover is asked of the font with weight / style.
+        let (handle, has_bold, has_italic) = match (bold, style.italic) {
+            (true, true) => {
+                if let Some(h) = fonts.bold_italic.clone() {
+                    (Some(h), true, true)
+                } else if let Some(h) = fonts.bold.clone() {
+                    (Some(h), true, false)
+                } else {
+                    (fonts.italic.clone(), false, fonts.italic.is_some())
+                }
+            }
+            (true, false) => (fonts.bold.clone(), fonts.bold.is_some(), false),
+            (false, true) => (fonts.italic.clone(), false, fonts.italic.is_some()),
+            (false, false) => (None, false, false),
         };
-        match handle {
+        let mut font = match handle {
             Some(handle) => self.font(FontSource::Handle(handle), scale),
             None => self.body(scale),
+        };
+        if bold && !has_bold {
+            font.weight = FontWeight::BOLD;
         }
+        if style.italic && !has_italic {
+            font.style = FontStyle::Italic;
+        }
+        font
     }
 }

@@ -599,7 +599,7 @@ fn a_host_can_replace_an_image_block_from_an_observer() {
 #[test]
 fn a_linked_image_line_is_an_image_block_keeping_its_link() {
     use bevy_markdown::blocks::ImageBlock;
-    use bevy_markdown::MarkdownLink;
+    use bevy_markdown::LinkTarget;
     let mut app = host_app();
     let view = view_with(
         &mut app,
@@ -608,7 +608,7 @@ fn a_linked_image_line_is_an_image_block_keeping_its_link() {
     let images = markers::<ImageBlock>(&mut app, view);
     assert_eq!(images.len(), 2);
     assert_eq!(images[0].src, "badge.svg");
-    let links: Vec<String> = markers::<MarkdownLink>(&mut app, view)
+    let links: Vec<String> = markers::<LinkTarget>(&mut app, view)
         .into_iter()
         .map(|l| l.0)
         .collect();
@@ -904,4 +904,131 @@ fn inline_code_has_a_background_and_the_text_colour() {
     assert_eq!(span.0, "cargo test");
     assert_eq!(color.0, DARK_TEXT);
     assert_eq!(bg.0, DARK_TEXT.with_alpha(0.12));
+}
+
+#[test]
+fn links_are_underlined_and_carry_their_target() {
+    use bevy_markdown::LinkTarget;
+    let mut app = host_app();
+    spawn_document(&mut app, "See [the docs](https://docs.rs) here.", DARK_TEXT);
+    app.update();
+    let world = app.world_mut();
+    let links: Vec<(String, String, bool)> = world
+        .query::<(&TextSpan, &LinkTarget, Has<Underline>)>()
+        .iter(world)
+        .map(|(s, l, u)| (s.0.clone(), l.0.clone(), u))
+        .collect();
+    assert_eq!(links, [("the docs".into(), "https://docs.rs".into(), true)]);
+}
+
+#[test]
+fn styled_runs_use_text_font_weight_style_and_strikethrough() {
+    use bevy::text::{FontStyle, FontWeight};
+    let mut app = host_app();
+    spawn_document(&mut app, "**b** *i* ~~s~~", DARK_TEXT);
+    app.update();
+    let world = app.world_mut();
+    let runs: Vec<(String, FontWeight, FontStyle, bool)> = world
+        .query::<(&TextSpan, &TextFont, Has<Strikethrough>)>()
+        .iter(world)
+        .filter(|(s, ..)| !s.0.trim().is_empty())
+        .map(|(s, f, strike)| (s.0.clone(), f.weight, f.style, strike))
+        .collect();
+    assert!(runs.contains(&("b".into(), FontWeight::BOLD, FontStyle::Normal, false)));
+    assert!(runs.contains(&("i".into(), FontWeight::NORMAL, FontStyle::Italic, false)));
+    assert!(runs.contains(&("s".into(), FontWeight::NORMAL, FontStyle::Normal, true)));
+}
+
+#[test]
+fn a_link_click_bubbles_from_the_span_to_the_view() {
+    use bevy_markdown::{LinkClicked, LinkTarget};
+    #[derive(Resource, Default)]
+    struct Opened(Vec<String>);
+    let mut app = host_app();
+    app.init_resource::<Opened>();
+    let view = spawn_document(&mut app, "[a](https://a.example)", DARK_TEXT);
+    app.world_mut().entity_mut(view).observe(
+        |clicked: On<LinkClicked>, mut opened: ResMut<Opened>| {
+            opened.0.push(clicked.href.clone());
+        },
+    );
+    app.update();
+    let world = app.world_mut();
+    let span = world
+        .query_filtered::<Entity, With<LinkTarget>>()
+        .single(world)
+        .unwrap();
+    world.trigger(LinkClicked {
+        entity: span,
+        span,
+        href: "https://a.example".into(),
+    });
+    assert_eq!(app.world().resource::<Opened>().0, ["https://a.example"]);
+}
+
+/// A picking click on `entity`, as Bevy's UI backend delivers it: on the
+/// span under the pointer, bubbling up.
+#[cfg(feature = "picking")]
+fn click(app: &mut App, entity: Entity, button: bevy::picking::pointer::PointerButton) {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::{Pointer, PointerClick};
+    use bevy::picking::pointer::{Location, PointerId};
+    let location = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    app.world_mut().trigger(PointerClick {
+        entity,
+        pointer: Pointer::new(PointerId::Mouse, location),
+        button,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        duration: Duration::ZERO,
+        count: 1,
+    });
+    app.world_mut().flush();
+}
+
+#[cfg(feature = "picking")]
+#[test]
+fn a_primary_click_on_a_link_span_fires_link_clicked_once() {
+    use bevy::picking::pointer::PointerButton;
+    use bevy_markdown::{LinkClicked, LinkTarget};
+    #[derive(Resource, Default)]
+    struct Clicked(Vec<(Entity, Entity, String)>);
+    let mut app = host_app();
+    app.init_resource::<Clicked>();
+    let view = spawn_document(&mut app, "Text [a](https://a.example) text", DARK_TEXT);
+    app.world_mut()
+        .entity_mut(view)
+        .observe(|c: On<LinkClicked>, mut clicked: ResMut<Clicked>| {
+            clicked.0.push((c.entity, c.span, c.href.clone()));
+        });
+    app.update();
+    let world = app.world_mut();
+    let span = world
+        .query_filtered::<Entity, With<LinkTarget>>()
+        .single(world)
+        .unwrap();
+    let plain = world
+        .query::<(Entity, &TextSpan)>()
+        .iter(world)
+        .find(|(_, t)| t.0.starts_with("Text"))
+        .unwrap()
+        .0;
+
+    click(&mut app, plain, PointerButton::Primary);
+    click(&mut app, span, PointerButton::Secondary);
+    assert!(app.world().resource::<Clicked>().0.is_empty());
+
+    click(&mut app, span, PointerButton::Primary);
+    // Once, though the click bubbles through the span's ancestors; at the
+    // view, `entity` is the view and `span` the link.
+    assert_eq!(
+        app.world().resource::<Clicked>().0,
+        [(view, span, "https://a.example".to_string())]
+    );
 }
