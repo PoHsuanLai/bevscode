@@ -2200,10 +2200,9 @@ fn hover_past_the_end_of_a_line_asks_at_its_last_char() {
 }
 
 /// Popups belong to their editor, not the focused one: an unfocused
-/// editor's signature help still has its popup.
+/// editor's signature help survives an update.
 #[test]
-fn popups_sync_for_every_editor_not_just_the_focused_one() {
-    use bevscode::lsp_ui::components::SignatureHelpPopupData;
+fn popups_belong_to_every_editor_not_just_the_focused_one() {
     use bevscode::lsp_ui::LspSignatureHelpPopup;
 
     let mut app = make_editor_lsp_app();
@@ -2216,16 +2215,16 @@ fn popups_sync_for_every_editor_not_just_the_focused_one() {
             .signatures = vec![signature("f()")];
     }
     app.update();
-    let mut owners: Vec<Entity> = app
-        .world_mut()
-        .query::<&SignatureHelpPopupData>()
-        .iter(app.world())
-        .map(|d| d.editor)
-        .collect();
-    owners.sort();
-    let mut expected = vec![first, second];
-    expected.sort();
-    assert_eq!(owners, expected);
+    for editor in [first, second] {
+        assert_eq!(
+            app.world()
+                .get::<LspSignatureHelpPopup>(editor)
+                .unwrap()
+                .signatures
+                .len(),
+            1
+        );
+    }
 }
 
 /// Review fixes for 14d: a long answer is cut to what the popup shows, a

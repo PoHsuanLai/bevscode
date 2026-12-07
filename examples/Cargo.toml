@@ -34,7 +34,6 @@ bevscode = { path = "../crates/bevscode" }
 bevsterm = { path = "../crates/bevsterm" }
 bevy_tree_sitter = { path = "../crates/bevy_tree_sitter", features = ["lang-rust", "lang-c"] }
 bevy_lsp = { path = "../crates/bevy_lsp", optional = true }
-bevy_markdown = { path = "../crates/bevy_markdown", optional = true }
 
 # Used by editor_lsp.
 bevy_egui = { version = "0.39", features = ["picking"], optional = true }
@@ -47,7 +46,6 @@ default = []
 # LSP example. Requires `rust-analyzer` on PATH at run time.
 lsp = [
     "dep:bevy_lsp",
-    "dep:bevy_markdown",
     "dep:bevy_egui",
     "dep:armas",
     "dep:lsp-types",

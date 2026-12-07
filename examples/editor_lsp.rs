@@ -49,11 +49,7 @@ fn main() {
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(bevy_tree_sitter::TreeSitterPlugin);
     app.add_plugins(bevy::picking::cursor::CursorIconPlugin);
-    app.add_plugins((
-        bevscode::deps::tempera::TemperaPlugins,
-        bevscode::deps::bevy_resvg::plugin::SvgPlugin,
-    ));
-    app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
+    app.add_plugins(bevy_lsp::LspPlugin);
     app.add_plugins(CodeEditorPlugins);
     app.add_observer(editor_keymap::editor_keymap)
         .add_observer(open_link::open_link)

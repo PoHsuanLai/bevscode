@@ -41,7 +41,6 @@ bevscode = { path = "../../crates/bevscode", default-features = false, features 
 ] }
 bevy_tree_sitter = { path = "../../crates/bevy_tree_sitter", features = ["lang-rust"] }
 bevy_lsp = { path = "../../crates/bevy_lsp" }
-bevy_markdown = { path = "../../crates/bevy_markdown" }
 bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 bevy_instanced_text_editor = { path = "../../crates/bevy_instanced_text_editor" }
 lsp-types = { workspace = true }

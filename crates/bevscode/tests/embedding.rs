@@ -35,19 +35,8 @@ fn add_prerequisites(app: &mut App) {
     app.add_plugins(bevy_instanced_text::InstancedTextPlugins);
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(bevy_tree_sitter::TreeSitterPlugin);
-    app.add_plugins(bevscode::deps::bevy_resvg::plugin::SvgPlugin);
-    // The editor needs tempera's theme; the LSP popups need all of
-    // `TemperaPlugins`, which wants Bevy's UI widgets.
-    #[cfg(not(feature = "lsp"))]
-    app.add_plugins(bevscode::deps::tempera::theme::ThemePlugin);
     #[cfg(feature = "lsp")]
-    app.add_plugins((
-        bevy::picking::DefaultPickingPlugins,
-        bevy::ui_widgets::UiWidgetsPlugins,
-        bevscode::deps::tempera::TemperaPlugins,
-        bevy_lsp::LspPlugin,
-        bevy_markdown::BevyMarkdownPlugin,
-    ));
+    app.add_plugins(bevy_lsp::LspPlugin);
 }
 
 fn spawn_editor(app: &mut App, text: &str, color: Color) -> Entity {
@@ -132,12 +121,8 @@ fn a_missing_prerequisite_is_named_when_the_app_is_built() {
     ));
     app.add_plugins(bevy_instanced_text::InstancedTextPlugins);
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
-    app.add_plugins((
-        bevscode::deps::tempera::theme::ThemePlugin,
-        bevscode::deps::bevy_resvg::plugin::SvgPlugin,
-    ));
     #[cfg(feature = "lsp")]
-    app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin));
+    app.add_plugins(bevy_lsp::LspPlugin);
     // No `TreeSitterPlugin`.
     app.finish();
 }

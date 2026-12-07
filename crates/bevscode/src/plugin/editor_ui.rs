@@ -101,14 +101,6 @@ impl Plugin for EditorUiPlugin {
     }
 
     fn finish(&self, app: &mut App) {
-        // tempera's widgets and the gutter icons are SVGs.
-        if app.is_plugin_added::<bevy::image::ImagePlugin>() {
-            crate::plugin::require_plugin::<bevy_resvg::plugin::SvgPlugin>(
-                app,
-                "EditorUiPlugin (with `ImagePlugin`)",
-                "`bevscode::deps::bevy_resvg::plugin::SvgPlugin`",
-            );
-        }
         // The editor's `EntityCursor` only reaches the window through Bevy's
         // `CursorIconPlugin` (Feathers adds it; `DefaultPlugins` does not).
         // Optional, so a warning rather than a panic.

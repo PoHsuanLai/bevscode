@@ -47,11 +47,7 @@ fn main() {
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
         .add_plugins(bevy::picking::cursor::CursorIconPlugin)
-        .add_plugins((
-            bevscode::deps::tempera::TemperaPlugins,
-            bevscode::deps::bevy_resvg::plugin::SvgPlugin,
-        ))
-        .add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin))
+        .add_plugins(bevy_lsp::LspPlugin)
         .add_plugins(CodeEditorPlugins)
         .add_observer(editor_keymap::editor_keymap)
         .add_observer(editor_lsp_keymap::editor_lsp_keymap)

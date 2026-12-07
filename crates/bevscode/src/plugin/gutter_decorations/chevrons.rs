@@ -20,9 +20,9 @@ use bevy::curve::{Curve, EaseFunction, EasingCurve};
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
 
+use super::common::GutterTokens;
 use crate::gutter::{EditorPartOf, FoldGutter};
 use crate::types::{CodeEditor, FoldState, HoveredGutterLine};
-use crate::ui_kit::GutterTokens;
 
 use super::common::{diff_place, RowGeometry};
 use super::icons::IconAtlas;
@@ -261,9 +261,8 @@ pub(crate) fn drive_chevron_rotation(
 
 #[cfg(test)]
 mod tests {
-    //! Headless tests for which chevrons are wanted. We don't invoke the
-    //! full `sync_fold_chevron_icons` system (it needs `IconAtlas` + the
-    //! resvg pipeline). Where a chevron is painted comes from the
+    //! Headless tests for which chevrons are wanted (the full system is
+    //! exercised in `plugin/geometry_tests.rs`). Where a chevron is painted comes from the
     //! `DisplayLayout` row (`RowGeometry::compute`), which already
     //! accounts for folds and wrap.
     use super::*;

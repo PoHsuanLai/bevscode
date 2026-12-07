@@ -4,6 +4,7 @@ pub mod capabilities;
 pub mod commands;
 pub mod completion;
 pub mod components;
+pub mod document_highlights_view;
 pub mod event_listeners;
 pub mod inlay_text;
 pub mod interceptors;
@@ -38,17 +39,12 @@ pub mod prelude {
     };
 
     pub use super::components::{
-        CodeActionCategory, CodeActionItemData, CodeActionsPopupData, CompletionItemData,
-        CompletionPopupData, DocumentHighlightData, HoverPopupData, InlayHintData, InlayHintKind,
-        InlineDecorationsTheme, PopupData, RenamePopupData, SignatureHelpPopupData,
+        DocumentHighlightData, InlayHintData, InlayHintKind, InlineDecorationsTheme,
     };
     pub use super::event_listeners::{
         listen_text_edit_events, on_request_hover, on_request_signature_help,
     };
-    pub use super::sync::{
-        sync_code_actions_popup, sync_completion_popup, sync_document_highlights, sync_hover_popup,
-        sync_inlay_hints, sync_rename_input, sync_signature_help_popup,
-    };
+    pub use super::sync::{sync_document_highlights, sync_inlay_hints};
     pub use super::systems::{
         execute_code_action, handle_lsp_diagnostics, request_inlay_hints, sync_lsp_document,
         DiagnosticMarker, LocationType, MultipleLocations, NavigateToFile,

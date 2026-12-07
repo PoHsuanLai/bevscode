@@ -52,10 +52,6 @@ fn main() {
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
         .add_plugins(bevy::picking::cursor::CursorIconPlugin)
-        .add_plugins((
-            bevscode::deps::tempera::TemperaPlugins,
-            bevscode::deps::bevy_resvg::plugin::SvgPlugin,
-        ))
         .add_plugins(lsp_prerequisites)
         .add_observer(editor_keymap::editor_keymap)
         .add_observer(open_link::open_link)
@@ -166,6 +162,6 @@ fn spawn_two_editors(
 /// these too.
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]
-    _app.add_plugins((bevy_lsp::LspPlugin, bevy_markdown::BevyMarkdownPlugin))
+    _app.add_plugins(bevy_lsp::LspPlugin)
         .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 }

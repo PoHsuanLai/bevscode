@@ -8,9 +8,9 @@
 
 use bevy::prelude::*;
 
+use super::common::GutterTokens;
 use crate::gutter::{EditorPartOf, GlyphMargin};
 use crate::types::CodeEditor;
-use crate::ui_kit::GutterTokens;
 
 use super::bars::{DecorationKind, GutterDecorations};
 use super::common::{diff_place, RowGeometry};

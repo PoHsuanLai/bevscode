@@ -15,7 +15,6 @@ Embeddable code editor for Bevy. Spawn `CodeEditor` into any app and it runs as 
 
 ```rust
 use bevy::prelude::*;
-use bevscode::deps::{bevy_resvg::plugin::SvgPlugin, tempera::TemperaPlugins};
 use bevscode::prelude::*;
 
 fn main() {
@@ -26,9 +25,7 @@ fn main() {
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-        .add_plugins((TemperaPlugins, SvgPlugin))
-        // With the `lsp` feature, also `bevy_lsp::LspPlugin` and
-        // `bevy_markdown::BevyMarkdownPlugin`.
+        // With the `lsp` feature, also `bevy_lsp::LspPlugin`.
         .add_plugins(CodeEditorPlugins)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);
