@@ -229,16 +229,9 @@ pub fn filter_popup_keys(
     input_focus: Res<bevy::input_focus::InputFocus>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut editors: PopupKeysQuery,
-    mut rename_keys: ResMut<crate::lsp_ui::keyboard::RenameOwnedKeys>,
     mut escapes: ResMut<EscapePressed>,
     mut commands: Commands,
 ) {
-    for entity in rename_keys.0.drain(..) {
-        if let Ok((mut text, mut code, ..)) = editors.get_mut(entity) {
-            text.clear();
-            code.retain(|_| false);
-        }
-    }
     let Some(focused) = input_focus.get() else {
         return;
     };

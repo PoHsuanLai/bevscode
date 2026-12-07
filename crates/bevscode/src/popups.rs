@@ -13,10 +13,7 @@ use std::ops::Range;
 
 use bevy::ecs::entity::EntityHashMap;
 use bevy::feathers::palette;
-use bevy::feathers::tokens::{
-    FOCUS_RING, LISTROW_BG_SELECTED, MENU_BG, MENU_BORDER, TEXT_DIM, TEXT_INPUT_BG,
-    TEXT_INPUT_TEXT, TEXT_MAIN,
-};
+use bevy::feathers::tokens::{LISTROW_BG_SELECTED, MENU_BG, MENU_BORDER, TEXT_DIM, TEXT_MAIN};
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::picking::events::{
     PointerClick, PointerEnter, PointerLeave, PointerMove, PointerPress, PointerScroll,
@@ -33,6 +30,7 @@ use bevy_code_editor::prelude::{CodeEditor, CursorState};
 use bevy_code_editor_lsp::commands::ApplyCodeAction;
 use bevy_code_editor_lsp::lsp_ui::{
     HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup,
+    RenameField,
 };
 use bevy_code_editor_lsp::settings::LspConfig;
 use bevy_markdown::{MarkdownFonts, MarkdownSource};
@@ -844,12 +842,11 @@ impl PopupView for LspSignatureHelpPopup {
     }
 }
 
-/// What the rename field shows: the new name, and whether it's selected
-/// (typing replaces it).
+/// The rename card is rebuilt only when the popup opens on a name: the
+/// field owns what's typed after.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RenameContent {
     name: String,
-    selected: bool,
 }
 
 impl PopupView for LspRenamePopup {
@@ -861,13 +858,10 @@ impl PopupView for LspRenamePopup {
 
     fn content(&self, cx: &PopupCx) -> Option<(usize, RenameContent)> {
         match self {
-            LspRenamePopup::Editing {
-                new_name, selected, ..
-            } => Some((
+            LspRenamePopup::Editing { original_text, .. } => Some((
                 cx.caret,
                 RenameContent {
-                    name: new_name.clone(),
-                    selected: *selected,
+                    name: original_text.clone(),
                 },
             )),
             _ => None,
@@ -875,57 +869,10 @@ impl PopupView for LspRenamePopup {
     }
 
     fn spawn(content: &RenameContent, cx: &CardCx, card: &mut ChildSpawnerCommands) {
-        let text = (
-            cx.font(),
-            ThemedText {
-                token: TEXT_INPUT_TEXT,
-                fallback: palette::LIGHT_GRAY_1,
-            },
-            TextLayout::no_wrap(),
-        );
-        card.spawn((
-            Node {
-                min_width: px(200),
-                // A line's height when empty too, so it doesn't jump.
-                min_height: px(FONT_SIZE * 1.4),
-                align_items: AlignItems::Center,
-                padding: UiRect::axes(px(6), px(2)),
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(3)),
-                ..default()
-            },
-            ThemedBackground {
-                token: TEXT_INPUT_BG,
-                fallback: palette::GRAY_0,
-            },
-            // Focused, as the field takes the keys.
-            ThemedBorder {
-                token: FOCUS_RING,
-                fallback: palette::ACCENT,
-            },
-        ))
-        .with_children(|field| {
-            let mut name = field.spawn((Text::new(content.name.clone()), text.clone()));
-            if content.selected {
-                name.insert(ThemedBackground {
-                    token: crate::tokens::EDITOR_SELECTION,
-                    fallback: palette::ACCENT.with_alpha(0.35),
-                });
-            } else {
-                // The caret, after the name.
-                field.spawn((
-                    Node {
-                        width: px(1),
-                        height: px(FONT_SIZE * 1.2),
-                        ..default()
-                    },
-                    ThemedBackground {
-                        token: TEXT_INPUT_TEXT,
-                        fallback: palette::LIGHT_GRAY_1,
-                    },
-                ));
-            }
-        });
+        let field = crate::fields::text_field(card, &content.name, cx.font(), 200.0);
+        card.commands()
+            .entity(field)
+            .insert(RenameField { editor: cx.editor });
     }
 }
 

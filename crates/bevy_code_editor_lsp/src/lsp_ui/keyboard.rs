@@ -1,7 +1,6 @@
-//! Per-event keyboard observer for what the editor itself
-//! doesn't handle:
-//! the LSP rename popup's text field, and noting typed characters so
-//! completion can react once the editor has inserted them.
+//! Per-event keyboard observer noting typed characters, so completion can
+//! react once the editor has inserted them. (The rename popup's field is
+//! a `TextInput` with focus of its own: `lsp_ui::rename`.)
 //!
 //! Typing, bracket auto-close, auto-indent and the rest are the editor's
 //! (`bevy_instanced_text_editor`'s apply loop and its `AutoEdits` rewrite).
@@ -26,36 +25,22 @@ fn modifier_held(keyboard: &ButtonInput<KeyCode>) -> bool {
         || keyboard.pressed(KeyCode::AltRight)
 }
 
-type KeyboardLspQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Option<&'static bevy_lsp::LspDocument>,
-        Option<&'static bevy_lsp::LspDocumentOf>,
-        Option<&'static bevy_lsp::LspServerCapabilities>,
-        Option<&'static mut crate::lsp_ui::state::LspRenamePopup>,
-        Option<&'static mut crate::lsp_ui::state::RenameLifecycle>,
-    ),
-    With<CodeEditor>,
->;
-
 /// Per-event observer for keyboard input dispatched to the focused editor.
 ///
 /// `bevy_input_focus` already routed this event because the editor entity
 /// is in `InputFocus`. We never manually compare to `input_focus.get()`.
-#[allow(clippy::too_many_arguments)]
 pub fn on_focused_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
     misc_query: Query<&bevy_code_editor::settings::Misc, With<CodeEditor>>,
-    mut lsp_query: KeyboardLspQuery,
-    mut lsp_requests: MessageWriter<bevy_lsp::LspRequest>,
     mut typed: ResMut<TypedChars>,
-    mut rename_keys: ResMut<RenameOwnedKeys>,
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
-    presented: Option<Res<crate::lsp_ui::interceptors::LspPopupsPresented>>,
 ) {
     let no_keys = ButtonInput::<KeyCode>::default();
     let keyboard = keyboard.as_deref().unwrap_or(&no_keys);
+    // Keys bubbling up from a field in a popup aren't the editor's typing.
+    if trigger.original_event_target() != trigger.event_target() {
+        return;
+    }
     let entity = trigger.event().focused_entity;
 
     let Ok(misc) = misc_query.get(entity) else {
@@ -64,67 +49,9 @@ pub fn on_focused_keyboard(
     if misc.read_only {
         return;
     }
-    let mut lsp_state = lsp_query.get_mut(entity).ok();
-
     let event = &trigger.event().input;
     if !event.state.is_pressed() {
         return;
-    }
-
-    // Rename modal eats input until dismissed.
-    if let Some((
-        ref lsp_document,
-        ref document_of,
-        ref capabilities,
-        Some(ref mut rename_state),
-        Some(ref mut rename_lifecycle),
-    )) = lsp_state
-    {
-        if presented.is_some() && rename_state.is_visible() {
-            // The editor queued this key too; `filter_focused_queue` drops it
-            // even after the popup closes on it (Enter, Escape).
-            rename_keys.0.push(entity);
-            match &event.logical_key {
-                Key::Character(text) => rename_state.type_text(text),
-                Key::Space => rename_state.type_text(" "),
-                Key::Backspace => rename_state.backspace(),
-                Key::Enter => {
-                    if rename_state.can_submit() {
-                        if let (
-                            crate::lsp_ui::state::LspRenamePopup::Editing {
-                                position,
-                                new_name,
-                                ..
-                            },
-                            Some(doc),
-                            Some(caps),
-                        ) = (
-                            &**rename_state,
-                            lsp_document.as_deref(),
-                            capabilities.as_deref(),
-                        ) {
-                            crate::lsp_ui::systems::execute_rename(
-                                entity,
-                                document_of.as_deref(),
-                                caps,
-                                &doc.uri,
-                                *position,
-                                new_name.clone(),
-                                &mut lsp_requests,
-                            );
-                        }
-                    }
-                    rename_state.dismiss();
-                    rename_lifecycle.dismiss();
-                }
-                Key::Escape => {
-                    rename_state.dismiss();
-                    rename_lifecycle.dismiss();
-                }
-                _ => {}
-            }
-            return;
-        }
     }
 
     // Shortcut keystrokes (Ctrl+C, Cmd+S, …) are not typing; only plain
@@ -145,11 +72,6 @@ pub fn on_focused_keyboard(
         _ => {}
     }
 }
-
-/// Editors whose rename popup took a key this frame: the key must not
-/// also edit the text.
-#[derive(Resource, Default)]
-pub struct RenameOwnedKeys(pub(crate) Vec<Entity>);
 
 /// Characters typed into an editor this frame, for completion to react to
 /// after the editor applied them.

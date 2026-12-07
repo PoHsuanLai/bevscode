@@ -1,4 +1,5 @@
-//! "Go to line" state. Escape closes it (`input::queue_filter`).
+//! "Go to line" state, and the field the app draws for it. Escape closes
+//! it (`input::queue_filter`, or the field's own observer).
 
 use bevy_instanced_text_editor::RopeBuffer;
 
@@ -45,4 +46,16 @@ impl GotoLineState {
         self.active = false;
         self.input.clear();
     }
+}
+
+/// The text field of an editor's go-to-line prompt. The app draws it: an
+/// `EditableText` (Bevy's `TextInput`) spawned while
+/// [`GotoLineState::active`], with this naming its editor. The field takes
+/// focus when added and accepts only digits; Enter goes to the typed line,
+/// and Enter, Escape or losing focus close the prompt, giving focus back
+/// to the editor (`input::handlers::goto_line`).
+#[derive(Component, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Debug)]
+pub struct GotoLineField {
+    pub editor: Entity,
 }

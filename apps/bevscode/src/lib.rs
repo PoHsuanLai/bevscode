@@ -55,6 +55,10 @@ pub struct IdePlugin {
 
 impl Plugin for IdePlugin {
     fn build(&self, app: &mut App) {
+        // Fira Mono (SIL OFL 1.1, `src/assets/fonts/FiraMono-LICENSE`), as
+        // Feathers ships it: Bevy's default font is a subset without `…`
+        // and the box-drawing chars a terminal shows.
+        bevy::asset::embedded_asset!(app, "assets/fonts/FiraMono-Medium.ttf");
         app.add_plugins(PolicyPlugin {
             workspace: self.workspace.clone(),
         })

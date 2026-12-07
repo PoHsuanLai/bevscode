@@ -16,4 +16,40 @@ pub mod queue_filter;
 pub mod rope_search;
 
 pub use mouse::{on_alt_click, on_click_past_eol_unfold, on_pointer_leave_reset_hover};
+
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input_focus::{FocusCause, FocusedInput, InputFocus};
+use bevy::prelude::{Commands, Component, Entity, EntityEvent, On, Query, With, World};
+
+/// Focus `entity` once every observer of the current input has run, as a
+/// field does when it closes on a key: Bevy's `TextInput` blurs its field
+/// on Escape, which would undo a focus change made before it.
+pub fn focus_after_input(commands: &mut Commands, entity: Entity) {
+    commands.queue(move |world: &mut World| {
+        if world.get_entity(entity).is_ok() {
+            world
+                .resource_mut::<InputFocus>()
+                .set(entity, FocusCause::Navigated);
+        }
+    });
+}
 pub(crate) use queue_filter::CopyRequested;
+
+/// Keep the keys of a field marked `F` (a text field in an editor's popup)
+/// from reaching the editor: stop them at the field's parent node.
+///
+/// Bevy's `TextInput` lets Enter, Escape and Tab bubble, and a bubbling
+/// event is retargeted to each ancestor, so the editor (a `TextEditable`
+/// view) would take Enter as its own and break a line. A field's own
+/// observer can't stop it: `TextInput`'s may run after it and let the key
+/// bubble again. Spawn the field inside a node of its own, under the
+/// editor.
+pub fn keep_field_keys<F: Component>(
+    mut input: On<FocusedInput<KeyboardInput>>,
+    fields: Query<(), With<F>>,
+) {
+    let field = input.original_event_target();
+    if field != input.event_target() && fields.contains(field) {
+        input.propagate(false);
+    }
+}

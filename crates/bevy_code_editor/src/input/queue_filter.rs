@@ -55,6 +55,11 @@ pub fn note_escape(
     mut escapes: ResMut<EscapePressed>,
 ) {
     let event = trigger.event();
+    // An Escape bubbling up from a field in the editor's popup (Bevy
+    // retargets it to each ancestor) is the field's.
+    if trigger.original_event_target() != trigger.event_target() {
+        return;
+    }
     if event.input.state.is_pressed()
         && event.input.logical_key == bevy::input::keyboard::Key::Escape
         && editors.contains(event.focused_entity)

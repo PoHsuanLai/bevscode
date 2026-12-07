@@ -74,7 +74,8 @@ type KeyboardEditorQuery<'w, 's> = Query<
 
 /// Focused-keyboard observer for [`TextEditor`]s.
 ///
-/// A mapped key is queued and stops bubbling. Escape collapses the selection
+/// Keys bubbling up from a descendant (a text field in a popup) are
+/// ignored. A mapped key is queued and stops bubbling. Escape collapses the selection
 /// to the primary caret and keeps bubbling, so the app can also close its
 /// popups on it; the editor keeps focus (`TextEditor` requires upstream's
 /// `KeepFocusOnEscape`).
@@ -84,6 +85,12 @@ pub fn on_editor_keyboard(
     keys: Option<Res<ButtonInput<Key>>>,
     bindings: Option<Res<TextInteractionBindings>>,
 ) {
+    // Only keys aimed at the editor: one bubbling up from a text field in
+    // its popup (Bevy retargets it to each ancestor, the editor too) is
+    // the field's, or Enter there would also break the editor's line.
+    if trigger.original_event_target() != trigger.event_target() {
+        return;
+    }
     let Ok((mut code, mut text, preedit, tab_moves_focus, mode)) =
         editors.get_mut(trigger.event().focused_entity)
     else {

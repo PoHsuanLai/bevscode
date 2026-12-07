@@ -4,6 +4,7 @@
 use bevscode::code_editor;
 use bevy::prelude::*;
 use bevy::scene::bsn;
+use bevy::text::FontSourceTemplate;
 use bevy_code_editor::settings::DEFAULT_BACKGROUND;
 use bevy_code_editor::types::CodeEditor;
 
@@ -20,6 +21,9 @@ pub(crate) struct InitialFile(pub std::path::PathBuf);
 /// The terminal panel's share of the window's height.
 const TERMINAL_HEIGHT: f32 = 35.0;
 const FONT: FontSize = FontSize::Px(14.0);
+const STATUS_FONT: FontSize = FontSize::Px(12.0);
+/// The app's font, embedded by `IdePlugin`.
+pub const APP_FONT: &str = "embedded://bevscode_app/assets/fonts/FiraMono-Medium.ttf";
 
 pub(crate) fn spawn_layout(workspace: Res<Workspace>, mut commands: Commands) {
     commands.spawn((
@@ -48,14 +52,14 @@ pub fn ide_layout(shell: TerminalConfig) -> impl Scene {
             flex_direction: FlexDirection::Column,
         }
         Children [
-            @code_editor(bsn! { TextFont { font_size: FONT } })
+            @code_editor(bsn! { TextFont { font: FontSourceTemplate::Handle(APP_FONT), font_size: FONT } })
             Node {
                 flex_grow: 1.0,
                 min_height: px(0),
             }
             --
             @bevscode_terminal::terminal(shell)
-            TextFont { font_size: FONT }
+            TextFont { font: FontSourceTemplate::Handle(APP_FONT), font_size: FONT }
             Node {
                 height: percent(TERMINAL_HEIGHT),
                 flex_shrink: 0.0,
@@ -66,8 +70,10 @@ pub fn ide_layout(shell: TerminalConfig) -> impl Scene {
             StatusBar
             Children [
                 StatusServer
+                TextFont { font: FontSourceTemplate::Handle(APP_FONT), font_size: STATUS_FONT }
                 --
                 StatusPosition
+                TextFont { font: FontSourceTemplate::Handle(APP_FONT), font_size: STATUS_FONT }
             ]
         ]
     }

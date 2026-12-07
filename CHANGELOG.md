@@ -1524,6 +1524,33 @@ rust-analyzer, it showed nothing at all.
   `apps/bevscode/tour/lsp.txt` is a tour of completion, the wheel over the
   list, signature help and hover.
 
+### Go to line and rename are text fields
+
+Ctrl+G toggled a go-to-line state nothing drew, so the digits went into the
+text; the rename field was drawn by hand, typed into by the adapter, with
+no caret movement, selection, clipboard or IME.
+
+- Both are Bevy's `TextInput` now (caret, selection, clipboard, IME). The
+  behaviour crates own what the field does, the app draws it:
+  `bevy_code_editor::types::GotoLineField` and
+  `bevy_code_editor_lsp::lsp_ui::RenameField` mark the field with its
+  editor. The field takes focus as it appears (the rename field with the
+  name selected; go to line takes digits only); Enter goes to the line or
+  renames, and Enter, Escape or a click away close it and give the editor
+  focus back.
+- bevscode draws them: the go-to-line box over the editor's top right
+  corner (`bevscode::fields`, `GotoLineBox`) and the rename card's field.
+  They need Bevy's `TextInputPlugin` (in `UiWidgetsPlugins`).
+- A key bubbling up from a field in the editor's popup reached the editor:
+  Bevy retargets a bubbling event to each ancestor, so Enter in the field
+  also broke the editor's line. `keep_field_keys::<F>` stops a field's keys
+  at its parent node, and the editor's own key observers ignore keys
+  bubbling up to it.
+- The app embeds Fira Mono (SIL OFL 1.1, as Feathers ships it) for the
+  editor, terminal and status bar: Bevy's default font is a subset, and
+  `…` in completion labels drew as a missing glyph.
+- The tour goes to a line and renames a variable.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1817,3 +1844,14 @@ rust-analyzer, it showed nothing at all.
   (re-exported under the same name); `HeadlessScreenshotPlugin` now adds
   `HeadlessRenderPlugin`, whose `HeadlessTarget` resource holds the image.
 - `bevscode_app::language::Language` has `name` (shown in the status bar).
+- `LspRenamePopup::Editing` has no `selected`, and `type_text`,
+  `backspace` and `RenameOwnedKeys` are gone: a host draws the rename field
+  as an `EditableText` (Bevy's `TextInput`) holding `original_text`,
+  marked `RenameField { editor }`, inside a node of its own. `new_name` is
+  set from the field when Enter submits it.
+- A host that draws go to line spawns an `EditableText` marked
+  `GotoLineField { editor }` while `GotoLineState::active`, inside a node
+  of its own, and despawns it when it isn't.
+- `bevy_instanced_text_editor`'s keyboard observer ignores keys bubbling up
+  from a descendant: a host that relied on a child forwarding keys to the
+  editor focuses the editor instead.

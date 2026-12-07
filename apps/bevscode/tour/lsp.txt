@@ -14,18 +14,46 @@ until diagnostics 120
 wait 3
 shot 01_ready.png
 
-# Completion on a new line after line 21: click past its end.
-click 700 411
+# Go to line 22 (Ctrl+G) and rename `unused` there (F2): both fields are
+# text inputs; the rename field opens with the name selected.
+key ctrl+g
+type 22
+wait 0.2
+shot 02_goto.png
+key enter
+key right
+key right
+key right
+key right
+key right
+key right
+key right
+key right
+key f2
+until popup 15
 wait 0.3
+shot 03_rename.png
+key end
+type _value
+key enter
+until no-popup 5
+wait 2
+shot 04_renamed.png
+
+# Completion on a new line after line 21.
+key ctrl+g
+type 21
+key enter
+key end
 type \np.
 until popup 20
 wait 1
-shot 02_completion.png
+shot 05_completion.png
 # The wheel over the card scrolls the list, not the editor.
 move 350 600
 wheel -2
 wait 0.3
-shot 03_completion_wheel.png
+shot 06_completion_wheel.png
 move 1100 300
 key escape
 until no-popup 5
@@ -34,7 +62,7 @@ until no-popup 5
 type distance(
 until popup 10
 wait 1
-shot 04_signature.png
+shot 07_signature.png
 # Completion (after `(`, a rust-analyzer trigger) closes first, then
 # signature help.
 key escape
@@ -45,6 +73,6 @@ until no-popup 5
 move 160 235
 until popup 10
 wait 0.5
-shot 05_hover.png
+shot 08_hover.png
 move 1100 300
 wait 0.5
