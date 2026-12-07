@@ -12,9 +12,11 @@ use crate::backend;
 /// scrolling and selection (design D18). It shows the [`TerminalScreen`] on
 /// its own entity, and carries the screen's mirrored state
 /// ([`TerminalGridSnapshot`], [`TerminalShellInfo`], [`TerminalInputMode`],
-/// [`TerminalBlockState`]). With the `pty` feature a native PTY session
-/// opens once the view has a non-zero size; configure it with
-/// [`TerminalConfig`].
+/// [`TerminalBlockState`]). Its pointer is an I-beam
+/// [`EntityCursor`](bevy::picking::cursor::EntityCursor), shown by the
+/// host's `CursorIconPlugin`; Tab order and the accessibility node come from
+/// `SelectableText`. With the `pty` feature a native PTY session opens once
+/// the view has a non-zero size; configure it with [`TerminalConfig`].
 #[derive(Component, Default, Reflect)]
 #[reflect(Component, Default)]
 #[require(
@@ -39,7 +41,9 @@ use crate::backend;
     TerminalScrollback,
     TerminalScrollFollow,
     crate::cursor::TerminalCursorCell,
-    Pickable
+    Pickable,
+    bevy::picking::cursor::EntityCursor =
+        bevy::picking::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Text)
 )]
 pub struct TerminalView;
 

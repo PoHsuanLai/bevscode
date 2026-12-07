@@ -115,17 +115,16 @@ pub fn handle_resize(mut events: MessageReader<TerminalResize>, mut q: Query<&mu
         if ev.cols == 0 || ev.rows == 0 {
             continue;
         }
-        let cell_w = (screen.size.pixel_width / screen.size.cols.max(1)) as u16;
-        let cell_h = (screen.size.pixel_height / screen.size.rows.max(1)) as u16;
+        let cell_w = screen.size.pixel_width / screen.size.cols.max(1);
+        let cell_h = screen.size.pixel_height / screen.size.rows.max(1);
         let new_size = crate::backend::TerminalSize {
             cols: ev.cols as usize,
             rows: ev.rows as usize,
-            pixel_width: (ev.cols * cell_w) as usize,
-            pixel_height: (ev.rows * cell_h) as usize,
+            pixel_width: ev.cols as usize * cell_w,
+            pixel_height: ev.rows as usize * cell_h,
             dpi: screen.size.dpi,
         };
-        screen.vt.lock().resize(new_size);
-        screen.size = new_size;
+        crate::viewport::resize_screen(&mut screen, new_size);
     }
 }
 
