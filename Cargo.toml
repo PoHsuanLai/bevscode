@@ -14,6 +14,7 @@ members = [
     "examples/common",
     "examples/wasm_lsp",
     "apps/bevscode",
+    "apps/bevscode_web",
 ]
 # `wasm_lsp` is built for wasm32 (`cargo clippy --target wasm32-unknown-unknown
 # -p wasm_lsp_example`), so a plain `cargo build` here leaves it out.
@@ -30,6 +31,7 @@ default-members = [
     "examples",
     "examples/common",
     "apps/bevscode",
+    "apps/bevscode_web",
 ]
 [profile.release]
 debug = true
@@ -59,3 +61,13 @@ lsp-types = "0.95"
 wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "577474d89ee61aef4a48145cdec82a638d874751" }
 wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "577474d89ee61aef4a48145cdec82a638d874751" }
 termwiz = { git = "https://github.com/wezterm/wezterm", rev = "577474d89ee61aef4a48145cdec82a638d874751" }
+
+# The embeddable web editor's build (`apps/bevscode_web/build.sh`): no
+# debug info, tuned for size, since the page downloads it.
+[profile.web]
+inherits = "release"
+debug = false
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

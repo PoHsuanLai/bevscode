@@ -592,6 +592,24 @@ pub(crate) fn return_focus_from_toggles(
     }
 }
 
+/// A press on a gutter part (or anything in it) focuses its editor. The
+/// parts sit beside the editor in the row, not inside it, so Bevy's
+/// click-to-focus request would otherwise bubble up to the window and clear
+/// focus.
+pub(crate) fn focus_editor_from_part(
+    mut acquire: On<bevy::input_focus::AcquireFocus>,
+    parts: Query<&EditorPartOf>,
+    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
+) {
+    let Ok(part_of) = parts.get(acquire.event_target()) else {
+        return;
+    };
+    acquire.propagate(false);
+    if let Some(mut focus) = focus.filter(|f| f.get() != Some(part_of.0)) {
+        focus.set(part_of.0, bevy::input_focus::FocusCause::Pressed);
+    }
+}
+
 /// A wheel over a part scrolls its editor.
 pub(crate) fn forward_part_scroll(
     mut trigger: On<PointerScroll>,
@@ -718,6 +736,7 @@ impl Plugin for GutterPlugin {
             .add_observer(on_fold_toggle_change)
             .add_observer(on_fold_toggle_press)
             .add_observer(forward_part_scroll)
+            .add_observer(focus_editor_from_part)
             .add_observer(on_part_unlinked);
     }
 }

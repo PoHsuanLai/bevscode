@@ -16,3 +16,4 @@ CLAUDE.md
 !docs/**/*.md
 *.mov
 vendor/*/target/
+/apps/bevscode_web/web/pkg/

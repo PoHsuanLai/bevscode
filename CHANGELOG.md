@@ -1319,6 +1319,24 @@ fallback colours).
   out empty); it uses `default_plugins`.
 - `host_input` keeps its status label in the right half, beside the editor.
 
+### Embeddable web editor
+
+- New app `apps/bevscode_web`: bevscode as a web code editor that a page
+  embeds the way it would CodeMirror or Monaco. `new BevscodeEditor(element,
+  { text, language })` mounts an editor that fills the element; `text` gets
+  and sets the text, `onChange` hears the user's edits (not `text = …`),
+  `setLanguage`, `focus` and `destroy`. One Bevy app serves every editor on
+  the page, each in its own window bound to a canvas. `build.sh [webgl2|webgpu]`
+  builds it, `web/index.html` is a demo and `web/smoke.mjs` checks it in
+  headless Chrome. The WebGL2 build draws one editor per page at a time
+  ([bevy#20453](https://github.com/bevyengine/bevy/issues/20453)); the
+  `webgpu` build draws several but doesn't take keyboard input yet. The
+  crate's README has the measurements (35 MB of wasm, 7.2 MB gzipped) and
+  the gaps.
+- Fixed: a press on the gutter cleared the editor's focus. Bevy's
+  click-to-focus request from a gutter part bubbled up to the window, which
+  clears focus; the gutter now focuses its editor.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

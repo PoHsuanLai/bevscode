@@ -151,6 +151,10 @@ Save and open are your app's: read the buffer (`InstancedText<RopeBuffer>`) when
 
 Screenshots without a display: `BEVSCODE_SCREENSHOT=out.png BEVY_ASSET_ROOT=examples target/debug/examples/NAME` renders the example headlessly, saves the frame after `BEVSCODE_SCREENSHOT_FRAMES` frames (default 120) and exits.
 
+## On the web
+
+`apps/bevscode_web` builds the editor for a web page, used like CodeMirror or Monaco: `new BevscodeEditor(element, { text, language })`, then `text`, `onChange`, `setLanguage`. See its README for building it, the measurements and what's missing.
+
 ## The app
 
 `apps/bevscode` assembles the widgets into an editor over a terminal, and holds the policy the crates leave out: a leafwing-input-manager keymap with VS Code's keys, opening and saving files, applying language servers' edits to files on disk, starting a server per language, the shell and the theme.

@@ -712,6 +712,46 @@ fn gutter_parts_take_the_editor_background() {
     }
 }
 
+/// Clicking the gutter keeps (or gives) the editor focus: Bevy's
+/// click-to-focus request from a part used to bubble to the window, which
+/// clears focus.
+#[test]
+fn a_focus_request_from_a_gutter_part_focuses_its_editor() {
+    let mut app = app();
+    app.add_observer(crate::gutter::focus_editor_from_part);
+    let spawned = app
+        .world_mut()
+        .run_system_once(|mut commands: Commands| {
+            crate::gutter::spawn_code_editor(&mut commands, (), CodeEditor)
+        })
+        .unwrap();
+    let window = app.world_mut().spawn(Window::default()).id();
+    app.world_mut()
+        .entity_mut(spawned.row)
+        .insert(ChildOf(window));
+    let parts = app
+        .world()
+        .get::<crate::gutter::EditorParts>(spawned.editor)
+        .unwrap()
+        .parts()
+        .to_vec();
+    for part in parts {
+        app.world_mut()
+            .resource_mut::<bevy::input_focus::InputFocus>()
+            .clear();
+        app.world_mut().trigger(bevy::input_focus::AcquireFocus {
+            focused_entity: part,
+            window,
+        });
+        assert_eq!(
+            app.world()
+                .resource::<bevy::input_focus::InputFocus>()
+                .get(),
+            Some(spawned.editor)
+        );
+    }
+}
+
 #[test]
 fn a_press_on_a_line_number_puts_the_caret_on_that_line() {
     let mut app = app();
