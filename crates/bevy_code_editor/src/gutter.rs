@@ -157,7 +157,11 @@ pub struct CodeEditorRow {
 /// [`GutterSeparator`] linked to the editor (`editor`, a [`CodeEditor`] and
 /// its settings), which fills the rest of the row. The editor gets 10 px of
 /// top padding and 4 px left of its text unless `editor` brings its own
-/// `Node`.
+/// `Node`. The editor draws [`DEFAULT_BACKGROUND`] unless `editor` brings a
+/// `BackgroundColor` (`BackgroundColor(Color::NONE)` for a see-through
+/// editor), and the gutter parts take the editor's background.
+///
+/// [`DEFAULT_BACKGROUND`]: crate::settings::DEFAULT_BACKGROUND
 pub fn spawn_code_editor(
     commands: &mut Commands,
     row: impl Bundle,

@@ -88,11 +88,8 @@ pub fn default_plugins(
             ..default()
         });
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(screenshot) = screenshot::HeadlessScreenshotPlugin::from_env() {
-        return plugins
-            .disable::<bevy::winit::WinitPlugin>()
-            .add(screenshot);
-    }
+    return screenshot::headless_from_env(plugins);
+    #[cfg(target_arch = "wasm32")]
     plugins
 }
 

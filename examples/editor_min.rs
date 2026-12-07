@@ -13,9 +13,10 @@ use bevy_instanced_text_editor::RopeBuffer;
 
 fn main() {
     App::new()
-        .add_plugins(examples_common::default_plugins(
-            "bevscode — editor_min",
-            (900, 600),
+        // `headless_from_env` is only for headless screenshots
+        // (`BEVSCODE_SCREENSHOT`); an app adds `DefaultPlugins` itself.
+        .add_plugins(examples_common::screenshot::headless_from_env(
+            DefaultPlugins,
         ))
         // bevy_code_editor adds no other crate's plugins: these are what it
         // needs. Each must be added once, by the app.
