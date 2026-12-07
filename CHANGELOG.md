@@ -1546,6 +1546,10 @@ no caret movement, selection, clipboard or IME.
   also broke the editor's line. `keep_field_keys::<F>` stops a field's keys
   at its parent node, and the editor's own key observers ignore keys
   bubbling up to it.
+- A field closed from outside (its state cleared by a command, a failed
+  request) gives the editor focus back (`refocus_editor_when_field_goes`,
+  over `EditorField`), and Escape in an editor closes a rename popup a host
+  drew no field for.
 - The app embeds Fira Mono (SIL OFL 1.1, as Feathers ships it) for the
   editor, terminal and status bar: Bevy's default font is a subset, and
   `…` in completion labels drew as a missing glyph.

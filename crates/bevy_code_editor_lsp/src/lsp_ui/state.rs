@@ -462,6 +462,12 @@ pub struct RenameField {
     pub editor: Entity,
 }
 
+impl bevy_code_editor::input::EditorField for RenameField {
+    fn editor(&self) -> Entity {
+        self.editor
+    }
+}
+
 /// Explicit state machine for per-editor inline rename popup.
 #[derive(Component, Default, Debug)]
 pub enum LspRenamePopup {

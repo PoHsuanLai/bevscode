@@ -12,6 +12,9 @@ use bevy::prelude::*;
 #[reflect(Component, Default, Debug)]
 pub struct GotoLineState {
     pub active: bool,
+    /// The line to go to, as typed. The field ([`GotoLineField`]) owns
+    /// the text while it's edited; this is set from it when Enter submits
+    /// it, just before [`GotoLineState::goto`].
     pub input: String,
 }
 
@@ -58,4 +61,10 @@ impl GotoLineState {
 #[reflect(Component, Debug)]
 pub struct GotoLineField {
     pub editor: Entity,
+}
+
+impl crate::input::EditorField for GotoLineField {
+    fn editor(&self) -> Entity {
+        self.editor
+    }
 }

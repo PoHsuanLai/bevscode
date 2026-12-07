@@ -224,6 +224,7 @@ fn register_handler_systems(app: &mut App) {
         .add_observer(goto_line::on_goto_line_field_key)
         .add_observer(goto_line::on_goto_line_field_blur)
         .add_observer(crate::input::keep_field_keys::<crate::types::GotoLineField>)
+        .add_observer(crate::input::refocus_editor_when_field_goes::<crate::types::GotoLineField>)
         .add_observer(folding::on_toggle_fold)
         .add_observer(folding::on_fold)
         .add_observer(folding::on_unfold)

@@ -74,6 +74,11 @@ impl Plugin for EditorLspPlugin {
             .add_observer(crate::lsp_ui::rename::on_rename_field_blur)
             .add_observer(
                 bevy_code_editor::input::keep_field_keys::<crate::lsp_ui::state::RenameField>,
+            )
+            .add_observer(
+                bevy_code_editor::input::refocus_editor_when_field_goes::<
+                    crate::lsp_ui::state::RenameField,
+                >,
             );
         // Popups take keys only while something draws them.
         let presented = resource_exists::<crate::lsp_ui::interceptors::LspPopupsPresented>;

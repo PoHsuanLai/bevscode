@@ -2711,3 +2711,51 @@ fn escape_in_the_go_to_line_field_closes_it_and_refocuses_the_editor() {
         "the caret stays"
     );
 }
+
+/// Review of #79: a field closed from outside (its state cleared by a
+/// command, the host despawning it) took focus with it; the editor gets it.
+#[test]
+fn a_field_closed_from_outside_gives_the_editor_focus() {
+    use bevy_code_editor::types::GotoLineState;
+
+    let (mut app, editor, field) = go_to_line_field("2");
+    assert_eq!(focused(&app), Some(field));
+    app.world_mut()
+        .get_mut::<GotoLineState>(editor)
+        .unwrap()
+        .clear();
+    // The host takes the field down with its state.
+    let frame = app.world().get::<ChildOf>(field).unwrap().parent();
+    app.world_mut().entity_mut(frame).despawn();
+    app.update();
+    assert_eq!(focused(&app), Some(editor));
+}
+
+/// Review of #79: with no field drawn for it, a rename popup kept the
+/// editor's keys and nothing could close it; Escape in the editor does.
+#[test]
+fn escape_closes_a_rename_popup_with_no_field() {
+    use bevy::input::keyboard::Key;
+    use bevy_code_editor::types::ModalOpen;
+    use bevy_code_editor_lsp::lsp_ui::LspRenamePopup;
+
+    let mut app = make_editor_lsp_app();
+    let editor = completion_editor(&mut app, "f");
+    *app.world_mut().get_mut::<LspRenamePopup>(editor).unwrap() = LspRenamePopup::Editing {
+        position: lsp_types::Position::new(0, 0),
+        range: lsp_range(0, 0, 1),
+        original_text: "f".into(),
+        new_name: "f".into(),
+    };
+    app.update();
+    assert!(app.world().get::<ModalOpen>(editor).is_some());
+    send_key(&mut app, editor, KeyCode::Escape, Key::Escape);
+    app.update();
+    app.update();
+    assert!(!app
+        .world()
+        .get::<LspRenamePopup>(editor)
+        .unwrap()
+        .is_visible());
+    assert!(app.world().get::<ModalOpen>(editor).is_none());
+}

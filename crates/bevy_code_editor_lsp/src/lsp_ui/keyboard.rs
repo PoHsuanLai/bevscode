@@ -25,6 +25,15 @@ fn modifier_held(keyboard: &ButtonInput<KeyCode>) -> bool {
         || keyboard.pressed(KeyCode::AltRight)
 }
 
+type RenamePopups<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut crate::lsp_ui::state::LspRenamePopup,
+        &'static mut crate::lsp_ui::state::RenameLifecycle,
+    ),
+>;
+
 /// Per-event observer for keyboard input dispatched to the focused editor.
 ///
 /// `bevy_input_focus` already routed this event because the editor entity
@@ -32,6 +41,7 @@ fn modifier_held(keyboard: &ButtonInput<KeyCode>) -> bool {
 pub fn on_focused_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
     misc_query: Query<&bevy_code_editor::settings::Misc, With<CodeEditor>>,
+    mut renames: RenamePopups,
     mut typed: ResMut<TypedChars>,
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
 ) {
@@ -52,6 +62,17 @@ pub fn on_focused_keyboard(
     let event = &trigger.event().input;
     if !event.state.is_pressed() {
         return;
+    }
+    // Escape in the editor itself closes a rename popup the host drew no
+    // field for (the popup keeps the editor's keys from it, and there'd be
+    // no other way out).
+    if event.logical_key == Key::Escape {
+        if let Ok((mut popup, mut lifecycle)) = renames.get_mut(entity) {
+            if popup.is_visible() {
+                popup.dismiss();
+                lifecycle.dismiss();
+            }
+        }
     }
 
     // Shortcut keystrokes (Ctrl+C, Cmd+S, …) are not typing; only plain

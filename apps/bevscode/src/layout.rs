@@ -22,7 +22,10 @@ pub(crate) struct InitialFile(pub std::path::PathBuf);
 const TERMINAL_HEIGHT: f32 = 35.0;
 const FONT: FontSize = FontSize::Px(14.0);
 const STATUS_FONT: FontSize = FontSize::Px(12.0);
-/// The app's font, embedded by `IdePlugin`.
+/// The app's font, embedded by `IdePlugin`: [`ide_layout`] uses it, so an
+/// app spawning the layout without `IdePlugin` embeds it too
+/// (`embedded_asset!` on `src/assets/fonts/FiraMono-Medium.ttf`) or its
+/// text has no font.
 pub const APP_FONT: &str = "embedded://bevscode_app/assets/fonts/FiraMono-Medium.ttf";
 
 pub(crate) fn spawn_layout(workspace: Res<Workspace>, mut commands: Commands) {
