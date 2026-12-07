@@ -314,7 +314,6 @@ fn animator_drives_current_to_target_within_duration() {
     app.add_plugins(crate::plugin::CodeEditorPlugin);
     crate::test_support::add_editor_prerequisites(&mut app);
     app.add_plugins(crate::plugin::EditorUiPlugin);
-    app.add_plugins(bevy_resvg::plugin::SvgPlugin);
     app.add_plugins(crate::plugin::ScrollAnimatorPlugin);
 
     crate::test_support::finish(&mut app);

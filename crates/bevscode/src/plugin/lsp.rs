@@ -10,10 +10,7 @@ use crate::lsp_ui::event_listeners::{
     on_request_hover, on_request_signature_help, tick_lsp_debounce_timers,
 };
 use crate::lsp_ui::inlay_text::inlay_hints_to_virtual_text;
-use crate::lsp_ui::sync::{
-    sync_code_actions_popup, sync_completion_popup, sync_document_highlights, sync_hover_popup,
-    sync_inlay_hints, sync_rename_input, sync_signature_help_popup,
-};
+use crate::lsp_ui::sync::{sync_document_highlights, sync_inlay_hints};
 use crate::lsp_ui::systems::{
     clear_stale_diagnostics_on_edit, handle_lsp_diagnostics, on_lsp_code_actions,
     on_lsp_definition, on_lsp_document_highlights, on_lsp_format, on_lsp_hover, on_lsp_init_failed,
@@ -73,7 +70,13 @@ impl Plugin for EditorLspPlugin {
         app.register_type::<crate::completion::CompletionAccepted>()
             .register_type::<crate::completion::WordCompletion>()
             .register_type::<crate::completion::CompletionMenu>();
-        app.add_systems(PreUpdate, crate::lsp_ui::interceptors::sync_rename_modal);
+        // Popups take keys only while something draws them.
+        let presented = resource_exists::<crate::lsp_ui::interceptors::LspPopupsPresented>;
+        app.register_type::<crate::lsp_ui::interceptors::LspPopupsPresented>();
+        app.add_systems(
+            PreUpdate,
+            crate::lsp_ui::interceptors::sync_rename_modal.run_if(presented),
+        );
         app.add_systems(
             PostUpdate,
             (
@@ -81,6 +84,7 @@ impl Plugin for EditorLspPlugin {
                 crate::lsp_ui::interceptors::filter_popup_keys,
             )
                 .chain()
+                .run_if(presented)
                 .in_set(crate::input::queue_filter::QueueFilterSet)
                 .before(crate::input::queue_filter::filter_focused_queue),
         );
@@ -178,14 +182,23 @@ impl Plugin for EditorLspPlugin {
         app.add_systems(
             Update,
             (
-                sync_completion_popup,
-                sync_hover_popup,
-                sync_signature_help_popup,
-                sync_code_actions_popup,
-                sync_rename_input,
                 sync_inlay_hints,
                 sync_document_highlights,
+                crate::lsp_ui::systems::tick_popup_dismiss::<crate::lsp_ui::state::LspHoverPopup>,
+                crate::lsp_ui::systems::tick_popup_dismiss::<crate::completion::CompletionMenu>,
+                crate::lsp_ui::systems::tick_popup_dismiss::<
+                    crate::lsp_ui::state::LspSignatureHelpPopup,
+                >,
+                crate::lsp_ui::systems::tick_popup_dismiss::<
+                    crate::lsp_ui::state::LspCodeActionsPopup,
+                >,
+                crate::lsp_ui::systems::tick_popup_dismiss::<crate::lsp_ui::state::LspRenamePopup>,
             ),
+        );
+        app.add_systems(
+            PostUpdate,
+            crate::lsp_ui::document_highlights_view::render_document_highlights
+                .in_set(crate::plugin::RenderingSet),
         );
 
         app.add_systems(

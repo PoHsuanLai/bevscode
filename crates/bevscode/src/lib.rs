@@ -61,8 +61,6 @@
 //! use bevy::prelude::*;
 //! use bevscode::prelude::*;
 //!
-//! use bevscode::deps::{bevy_resvg::plugin::SvgPlugin, tempera::TemperaPlugins};
-//!
 //! App::new()
 //!     .add_plugins(DefaultPlugins)
 //!     // bevscode adds no other crate's plugins: the app adds what it needs
@@ -70,7 +68,6 @@
 //!     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
 //!     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
 //!     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-//!     .add_plugins((TemperaPlugins, SvgPlugin))
 //!     .add_plugins(CodeEditorPlugins)
 //!     .add_systems(Startup, setup)
 //!     .run();
@@ -167,16 +164,6 @@ pub mod settings;
 pub mod syntax;
 pub mod text_view;
 pub mod types;
-pub mod ui_kit;
-
-/// Crates whose plugins bevscode needs and the app adds, re-exported so the
-/// app adds the very versions bevscode was built against (two copies of
-/// `bevy_resvg` would make their handle types disjoint). Both go with
-/// tempera (design D1).
-pub mod deps {
-    pub use bevy_resvg;
-    pub use tempera;
-}
 
 // The completion model has no LSP in it, but no other provider fills it
 // yet; it leaves the feature with the adapter crate (PR 21).
@@ -184,8 +171,6 @@ pub mod deps {
 pub mod completion;
 #[cfg(feature = "lsp")]
 pub mod lsp_ui;
-#[cfg(feature = "lsp")]
-pub mod lsp_ui_tempera;
 
 #[cfg(test)]
 mod scroll_flicker_tests;
@@ -231,16 +216,10 @@ pub mod prelude {
 
     #[cfg(feature = "lsp")]
     pub use crate::completion::{CompletionFilter, CompletionMenu, WordCompletion};
-    #[cfg(feature = "lsp")]
-    pub use crate::lsp_ui_tempera::{LspPopupRoot, LspUiTemperaPlugin, LspUiViewSet};
     pub use crate::settings::{
         AutoEdit, BracketConfig, CursorLine, Folding, Guides, Indentation, Misc, RenderSettings,
         Rulers, ScrollConfig, SelectionConfig, SyntaxColors,
     };
     #[cfg(feature = "lsp")]
     pub use crate::settings::{DiagnosticColors, LspConfig, Suggest};
-
-    pub use crate::ui_kit::BevscodePalettePlugin;
-    pub use tempera::menu_tokens::MenuTokens;
-    pub use tempera::theme::{ColorPalette, FontHandle, Spacing, ThemePlugin, Typography};
 }

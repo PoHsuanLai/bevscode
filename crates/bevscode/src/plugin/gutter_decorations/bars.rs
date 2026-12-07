@@ -7,9 +7,9 @@
 //! Bars are child UI nodes of a [`ChangeBars`] part
 //! (`BackgroundColor`-tinted), clipped to it.
 
+use super::common::GutterTokens;
 use crate::gutter::{ChangeBars, EditorPartOf};
 use crate::types::CodeEditor;
-use crate::ui_kit::GutterTokens;
 use bevy::prelude::*;
 
 use super::common::{diff_place, RowGeometry};

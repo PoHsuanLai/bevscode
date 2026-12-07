@@ -107,12 +107,11 @@ pub struct DiagnosticColors {
 
 impl Default for DiagnosticColors {
     fn default() -> Self {
-        let tokens = crate::ui_kit::DiagnosticTokens::default();
         Self {
-            error: tokens.error,
-            warning: tokens.warning,
-            info: tokens.info,
-            hint: tokens.hint,
+            error: Color::srgb_u8(245, 90, 90),
+            warning: Color::srgb(0.918, 0.706, 0.282),
+            info: Color::srgb(0.349, 0.706, 0.929),
+            hint: Color::srgb(0.631, 0.631, 0.671),
         }
     }
 }

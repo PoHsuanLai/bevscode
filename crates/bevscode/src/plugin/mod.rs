@@ -172,7 +172,6 @@ impl Plugin for CodeEditorPlugin {
 ///
 /// ```rust,no_run
 /// use bevy::prelude::*;
-/// use bevscode::deps::{bevy_resvg::plugin::SvgPlugin, tempera::TemperaPlugins};
 /// use bevscode::prelude::*;
 ///
 /// App::new()
@@ -180,9 +179,7 @@ impl Plugin for CodeEditorPlugin {
 ///     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
 ///     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
 ///     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-///     .add_plugins((TemperaPlugins, SvgPlugin))
-///     // With the `lsp` feature: `bevy_lsp::LspPlugin` and
-///     // `bevy_markdown::BevyMarkdownPlugin` too.
+///     // With the `lsp` feature: `bevy_lsp::LspPlugin` too.
 ///     .add_plugins(CodeEditorPlugins)
 ///     .run();
 /// ```
@@ -200,11 +197,8 @@ impl PluginGroup for CodeEditorPlugins {
             .add(crate::gutter::GutterPlugin)
             .add(ScrollAnimatorPlugin)
             .add(crate::display_map::DisplayMapPlugin);
-        let group = group.add(crate::ui_kit::BevscodePalettePlugin);
         #[cfg(feature = "lsp")]
-        let group = group
-            .add(EditorLspPlugin)
-            .add(crate::lsp_ui_tempera::LspUiTemperaPlugin);
+        let group = group.add(EditorLspPlugin);
         group
     }
 }

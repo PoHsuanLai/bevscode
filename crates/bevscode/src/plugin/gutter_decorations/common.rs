@@ -68,3 +68,32 @@ pub(crate) fn diff_place(node: &mut Node, left: f32, top: f32, width: f32, heigh
         node.height = target_h;
     }
 }
+
+/// App-wide gutter metrics: decoration-bar geometry, glyph-icon scale and
+/// bar alpha.
+#[derive(Resource, Clone, Debug, Reflect)]
+#[reflect(Resource, Default, Debug)]
+pub struct GutterTokens {
+    /// Width (logical px) of a `GutterDecorations` bar.
+    pub bar_width: f32,
+    /// Corner radius of the bar.
+    pub bar_radius: f32,
+    /// Alpha multiplier applied to the bar's source colour.
+    pub bar_alpha: f32,
+    /// Glyph-margin icon size as a fraction of line height.
+    pub glyph_icon_scale: f32,
+    /// Fold-chevron size as a fraction of line height.
+    pub chevron_scale: f32,
+}
+
+impl Default for GutterTokens {
+    fn default() -> Self {
+        Self {
+            bar_width: 3.0,
+            bar_radius: 2.0,
+            bar_alpha: 0.85,
+            glyph_icon_scale: 0.6,
+            chevron_scale: 0.6,
+        }
+    }
+}

@@ -675,7 +675,9 @@ impl Plugin for GutterPlugin {
             .register_type::<FoldGutter>()
             .register_type::<GlyphMargin>()
             .register_type::<ChangeBars>()
-            .register_type::<GutterSeparator>();
+            .register_type::<GutterSeparator>()
+            .register_type::<crate::plugin::gutter_decorations::GutterTokens>()
+            .init_resource::<crate::plugin::gutter_decorations::GutterTokens>();
         app.add_systems(
             PostUpdate,
             (

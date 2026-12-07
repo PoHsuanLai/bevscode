@@ -665,6 +665,33 @@ the way span decorations are.
   editor a part shows: `FoldGutter EditorPartOf(#editor)`.
 - bevscode turns on Bevy's `bevy_ui_widgets` feature.
 
+### tempera and resvg dropped
+
+- bevscode no longer depends on `tempera` or `bevy_resvg`, and `bevy_markdown`
+  left the `lsp` feature. The app no longer adds `TemperaPlugins`,
+  `SvgPlugin` or `BevyMarkdownPlugin` for the editor.
+- **LSP popups draw nothing** until the styled layer returns (design item
+  20). Their state is unchanged: `CompletionMenu`, `LspHoverPopup`,
+  `LspSignatureHelpPopup`, `LspCodeActionsPopup` and `LspRenamePopup` on
+  the editor still fill as before, so a host can draw them from that
+  state.
+- **Popups take keys only while drawn:** a host that draws them inserts
+  the `LspPopupsPresented` resource. Then a shown completion menu or code
+  actions list takes Up/Down/Enter/Tab/Escape, signature help takes
+  Escape and the rename field takes typing, as before. Without it, keys
+  reach the editor (a menu nobody can see doesn't swallow Enter).
+- A view drawing a popup sets `PopupLifecycleData::pointer_in_popup`
+  while the pointer is over it (the deleted renderers did); the dismiss
+  timer leaves it open meanwhile. `PopupLifecycleData::popup_entity` is
+  removed; sticky hover follows `LspHoverPopup::is_visible`.
+- The gutter icons are the same Iconoir icons, now pre-baked white PNGs
+  (`assets/icons/*.png`, rebake steps in `assets/icons/README.md`)
+  decoded at startup. Bevy's `png` feature is on.
+- Editors keep their own colours: tempera's palette no longer overrides
+  their background, text, separator and line-number colours.
+- Document highlights are drawn by `lsp_ui::document_highlights_view`
+  (moved from `lsp_ui_tempera`), in `RenderingSet`.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -765,3 +792,15 @@ the way span decorations are.
 - `GutterFoldChevron` requires `Checkbox` and is pickable: code that
   matched presses on the fold gutter by y now sees presses on the toggle
   (the toggle stops them; `ValueChange<bool>` reports them).
+- Remove `TemperaPlugins`, `SvgPlugin` and (for the editor)
+  `BevyMarkdownPlugin` from the app; `bevscode::deps` is gone.
+- `ui_kit` is removed: `GutterTokens` →
+  `plugin::gutter_decorations::GutterTokens` (initialised by
+  `GutterPlugin`); `DiagnosticTokens` → per-editor `DiagnosticColors`;
+  `BevscodePalettePlugin` / `palette_to_editor_colors` → set the editor's
+  `BackgroundColor`, `TextColor` and `EditorDecorationColors` directly.
+- `lsp_ui_tempera` (`LspUiTemperaPlugin`, `LspPopupRoot`, `LspUiViewSet`,
+  `PopupAnchor`) is removed, and so are the `*PopupData` entities
+  (`CompletionPopupData`, `HoverPopupData`, `SignatureHelpPopupData`,
+  `CodeActionsPopupData`, `RenamePopupData`, the `PopupData` trait) and
+  their `sync_*_popup` systems: read the popup state on the editor.

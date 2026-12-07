@@ -127,11 +127,11 @@ pub fn on_pointer_move_for_hover(
 
     let char_pos = view.char_at(local_pos);
 
-    // Sticky hover: while a popup is up and the cursor is still inside
-    // the LSP range the response describes, do nothing. Re-arming the
-    // timer or clearing `visible` would make the popup churn while the
+    // Sticky hover: while the hover is shown and the cursor is still
+    // inside the LSP range the response describes, do nothing. Re-arming
+    // the timer or clearing `visible` would make the popup churn while the
     // user moves between two characters of the same identifier.
-    if hover_lifecycle.popup_entity.is_some() {
+    if hover_state.is_visible() {
         let encoding = capabilities
             .map(bevy_lsp::LspServerCapabilities::position_encoding)
             .unwrap_or(bevy_lsp::PositionEncoding::Utf16);

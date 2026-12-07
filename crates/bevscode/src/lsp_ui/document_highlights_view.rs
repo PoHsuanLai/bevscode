@@ -8,7 +8,7 @@ use bevy_instanced_text::{
 use crate::text_view::CellPx;
 
 use crate::lsp_ui::components::DocumentHighlightData;
-pub use crate::lsp_ui::components::InlineDecorationsTheme;
+use crate::lsp_ui::components::InlineDecorationsTheme;
 use crate::types::CodeEditor;
 
 type HighlightEditors<'w, 's> = Query<
