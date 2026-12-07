@@ -141,8 +141,8 @@ fn spawn_test_editor(app: &mut App, text: &str) -> Entity {
         .insert(editor_state_bundle)
         .insert(language)
         .id();
-    // `init_editor_syntax` attached `EditorSyntaxState` / `ParseSourceComp` /
-    // `SyntaxTree` on spawn; one update picks up the grammar inserted after.
+    // `init_editor_syntax` attached `EditorSyntaxState` / `SyntaxTree` on
+    // spawn; one update picks up the grammar inserted after.
     app.update();
     entity
 }
@@ -567,7 +567,7 @@ fn pipeline_consistency_after_repeated_line_deletion() {
         // Wait for reparse to complete before the next edit.
         run_until(app, entity, Duration::from_secs(5), |w, e| {
             w.get::<SyntaxTree>(e)
-                .map(|st| st.content_version() >= content_version)
+                .map(|st| st.content_version() == Some(st.input_version()))
                 .unwrap_or(false)
         });
     };

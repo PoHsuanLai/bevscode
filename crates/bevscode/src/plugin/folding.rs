@@ -63,7 +63,6 @@ type FoldDetectQuery<'w, 's> = Query<
         Option<&'static TreeFoldsVersion>,
         &'static InstancedText<RopeBuffer>,
         &'static bevy_tree_sitter::SyntaxTree,
-        &'static bevy_tree_sitter::ParseSourceComp,
         &'static crate::settings::Folding,
     ),
     With<CodeEditor>,
@@ -76,7 +75,7 @@ pub(crate) fn spawn_fold_detect_tasks(
 ) {
     let busy: std::collections::HashSet<Entity> = in_flight.iter().map(|t| t.target).collect();
 
-    for (entity, version, buffer, syntax_tree, parse_source, folding) in editor_query.iter() {
+    for (entity, version, buffer, syntax_tree, folding) in editor_query.iter() {
         if !tree_sitter_provides(folding) {
             // Another provider owns the ranges now: detect afresh if this
             // editor comes back to tree-sitter.
@@ -101,7 +100,7 @@ pub(crate) fn spawn_fold_detect_tasks(
         // worker.
         let tree_clone = tree.clone();
         let rope_clone = buffer.rope().clone();
-        let rope_version = parse_source.0.content_version();
+        let rope_version = syntax_tree.input_version();
         let task = AsyncComputeTaskPool::get().spawn(async move {
             let mut ranges: Vec<FoldRange> = Vec::new();
             let root = tree_clone.root_node();
@@ -132,7 +131,7 @@ pub(crate) fn apply_fold_detect_tasks(
         (
             &mut FoldRanges,
             &crate::settings::Folding,
-            &bevy_tree_sitter::ParseSourceComp,
+            &bevy_tree_sitter::SyntaxTree,
         ),
         With<CodeEditor>,
     >,
@@ -142,13 +141,13 @@ pub(crate) fn apply_fold_detect_tasks(
             continue;
         };
         commands.entity(task_entity).despawn();
-        let Ok((mut fold_ranges, folding, parse_source)) = editors.get_mut(task.target) else {
+        let Ok((mut fold_ranges, folding, syntax_tree)) = editors.get_mut(task.target) else {
             continue;
         };
         // Line indices are the snapshot's: if the text was edited since,
         // `shift_fold_regions_on_edit` has already moved the regions and the
         // next tick detects again against the current text.
-        if task.rope_version != parse_source.0.content_version() || !tree_sitter_provides(folding) {
+        if task.rope_version != syntax_tree.input_version() || !tree_sitter_provides(folding) {
             continue;
         }
         commands
@@ -761,11 +760,6 @@ mod tests {
                 CodeEditor,
                 InstancedText::<RopeBuffer>::new(RopeBuffer::new("a\n")),
                 bevy_tree_sitter::SyntaxTree::default(),
-                bevy_tree_sitter::ParseSourceComp::new(
-                    crate::plugin::syntax_highlighting::EditorParseSource {
-                        buf: Default::default(),
-                    },
-                ),
                 TreeFoldsVersion(Some(5)),
                 Folding {
                     strategy: FoldingStrategy::Indentation,

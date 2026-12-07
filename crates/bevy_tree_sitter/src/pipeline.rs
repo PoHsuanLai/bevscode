@@ -6,7 +6,6 @@ use bevy_tasks::futures::check_ready;
 use bevy_tasks::{AsyncComputeTaskPool, Task};
 use ropey::Rope;
 use std::ops::Range;
-use std::sync::Arc;
 
 use bevy_reflect::prelude::{Reflect, ReflectDefault};
 
@@ -14,42 +13,35 @@ use crate::language::TreeSitterGrammar;
 use crate::tree_sitter::{build_parser, RopeReader};
 use crate::ts;
 
-/// Buffer interface for the parse pipeline.
-pub trait ParseSource: Send + Sync + 'static {
-    /// A bump triggers a re-parse.
-    fn content_version(&self) -> u64;
-
-    fn snapshot(&self) -> Rope;
-
-    fn apply_edit(&self, _edit: ts::InputEdit) {}
-}
-
-/// Not Reflect: wraps `dyn`.
-#[derive(Component, Clone)]
-pub struct ParseSourceComp(pub Arc<dyn ParseSource>);
-
-impl ParseSourceComp {
-    pub fn new<T: ParseSource>(value: T) -> Self {
-        Self(Arc::new(value))
-    }
-}
+/// The text to parse. Insert a new one each time the text changes (cloning a
+/// `Rope` is cheap: it shares its chunks); each insert asks for a parse.
+///
+/// Immutable: replace it, don't mutate it. Not Reflect: `Rope` isn't.
+#[derive(Component, Clone, Debug, Default)]
+#[component(immutable)]
+#[require(SyntaxTree)]
+pub struct ParseInput(pub Rope);
 
 /// Not Reflect: `ts::Tree` owns FFI-side state.
 ///
-/// Tell the tree about every change to the source text with
-/// [`SyntaxTree::edit`] in the same step that bumps the source's version
-/// (not between a version bump and the next
-/// [`SyntaxParseSystems`](crate::SyntaxParseSystems)
+/// Tell the tree about every change to the text with [`SyntaxTree::edit`]
+/// in the same step that inserts the new [`ParseInput`] (not between that
+/// insert and the next [`SyntaxParseSystems`](crate::SyntaxParseSystems)
 /// run); the next parse then reuses the tree and only re-parses what
-/// changed. A version bump with no edits reported gets a full parse. A host
+/// changed. A new input with no edits reported gets a full parse. A host
 /// that reports edits must report all of them.
+///
+/// Versions count [`ParseInput`] inserts: the tree is current when
+/// [`content_version`](Self::content_version) is
+/// `Some(`[`input_version`](Self::input_version)`)`.
 /// Each parse that lands triggers [`SyntaxTreeUpdated`] on the entity; an
 /// entity with a parse running has [`Parsing`].
 #[derive(Component, Default)]
 #[require(ParseState)]
 pub struct SyntaxTree {
     tree: Option<ts::Tree>,
-    content_version: u64,
+    content_version: Option<u64>,
+    input_version: u64,
     tree_version: u64,
     /// Edits reported since the latest parse started, replayed onto its
     /// result when it lands.
@@ -61,7 +53,7 @@ pub struct SyntaxTree {
     needs_full_parse: bool,
     /// A parse is running; edits reported now are replayed onto its result.
     parsing: bool,
-    /// The source version that failed to parse (or found no parser), so it
+    /// The input version that failed to parse (or found no parser), so it
     /// isn't retried every frame.
     failed_version: Option<u64>,
 }
@@ -99,9 +91,15 @@ impl SyntaxTree {
         self.tree.as_ref()
     }
 
-    /// The source version the tree was parsed from.
-    pub fn content_version(&self) -> u64 {
+    /// The input version the tree was parsed from.
+    /// `None` until the first parse lands.
+    pub fn content_version(&self) -> Option<u64> {
         self.content_version
+    }
+
+    /// The latest input's version: bumped by each [`ParseInput`] insert.
+    pub fn input_version(&self) -> u64 {
+        self.input_version
     }
 
     /// Bumped each time a new tree lands (or the tree is cleared).
@@ -110,7 +108,7 @@ impl SyntaxTree {
     }
 
     /// Records a change to the source text. Call it for every edit, in
-    /// order, before the source reports its new version.
+    /// order, in the step that inserts the new [`ParseInput`].
     ///
     /// Call it through `bypass_change_detection`: an edit isn't a new tree
     /// (those are announced by [`SyntaxTreeUpdated`]).
@@ -145,7 +143,7 @@ impl SyntaxTree {
 
     pub fn clear(&mut self) {
         self.tree = None;
-        self.content_version = 0;
+        self.content_version = None;
         self.tree_version = self.tree_version.wrapping_add(1);
         self.edits.clear();
         self.pending_rows = None;
@@ -195,7 +193,7 @@ impl SyntaxTree {
         self.parsing = false;
         self.failed_version = None;
         self.tree = Some(tree);
-        self.content_version = content_version;
+        self.content_version = Some(content_version);
         self.tree_version = self.tree_version.wrapping_add(1);
     }
 }
@@ -213,6 +211,18 @@ pub(crate) enum ParseState {
 impl Default for ParseState {
     fn default() -> Self {
         Self::Idle(None)
+    }
+}
+
+/// A new [`ParseInput`] asks for a parse. (A new [`SyntaxTree`] needs no
+/// bump: it has parsed nothing yet.)
+pub(crate) fn bump_input_version(
+    inserted: On<Insert<ParseInput>>,
+    mut targets: Query<&mut SyntaxTree, With<ParseInput>>,
+) {
+    if let Ok(mut syntax) = targets.get_mut(inserted.event().entity) {
+        let syntax = syntax.bypass_change_detection();
+        syntax.input_version = syntax.input_version.wrapping_add(1);
     }
 }
 
@@ -239,16 +249,16 @@ pub(crate) fn parse_dirty(
     mut targets: Query<(
         Entity,
         &TreeSitterGrammar,
-        &ParseSourceComp,
+        &ParseInput,
         &mut SyntaxTree,
         &mut ParseState,
     )>,
 ) {
-    for (entity, grammar_comp, source, mut syntax, mut state) in targets.iter_mut() {
+    for (entity, grammar_comp, input, mut syntax, mut state) in targets.iter_mut() {
         match &mut *state {
             ParseState::Idle(ref mut stored_parser) => {
-                let source_version = source.0.content_version();
-                if source_version == syntax.content_version
+                let source_version = syntax.input_version;
+                if Some(source_version) == syntax.content_version
                     || Some(source_version) == syntax.failed_version
                 {
                     continue;
@@ -271,7 +281,7 @@ pub(crate) fn parse_dirty(
                     },
                 };
 
-                let rope = source.0.snapshot();
+                let rope = input.0.clone();
                 let (cached_tree, dirty_rows) = syntax.bypass_change_detection().start_parse();
                 let task = AsyncComputeTaskPool::get()
                     .spawn(async move { parse_tree_async(parser, rope, cached_tree) });
@@ -393,7 +403,7 @@ mod tests {
     fn a_failed_parse_asks_for_a_full_one() {
         let mut syntax = SyntaxTree {
             tree: Some(parsed("fn a() {}\n")),
-            content_version: 1,
+            content_version: Some(1),
             ..Default::default()
         };
         syntax.edit(insert_at_row(3));
@@ -402,7 +412,7 @@ mod tests {
         assert_eq!(rows, Some((3, 3)));
 
         syntax.fail_parse(2);
-        assert_eq!(syntax.content_version, 1);
+        assert_eq!(syntax.content_version, Some(1));
         assert_eq!(syntax.failed_version, Some(2));
         assert!(syntax.tree.is_some(), "the old tree is kept");
 

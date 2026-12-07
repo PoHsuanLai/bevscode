@@ -836,6 +836,18 @@ the way span decorations are.
 - `Parsing` and `SyntaxTreeUpdated` are `Reflect` and registered by
   `TreeSitterPlugin`.
 
+### Parse input is a component
+
+- `ParseInput(Rope)` replaces `ParseSource` and `ParseSourceComp`. It is
+  immutable: insert a new one per change; cloning a `Rope` shares its chunks.
+  It requires `SyntaxTree`.
+- Each insert is one input version (`SyntaxTree::input_version()`).
+  `SyntaxTree::content_version()` is the input version the tree was parsed
+  from: `Option<u64>`, `None` before the first parse. The tree is current
+  when the two match.
+- bevscode hands each buffer change to the parser as a `ParseInput`; its
+  `Arc<RwLock>` buffer snapshot is gone.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -971,3 +983,7 @@ the way span decorations are.
   `SyntaxTree::dirty_rows` (a `Range`, end exclusive). Use `tree()`,
   `content_version()` and `tree_version()` instead of the fields. Rename
   `ParseSet` to `SyntaxParseSystems`.
+- `bevy_tree_sitter`: replace a `ParseSource` impl and `ParseSourceComp`
+  with inserting `ParseInput(rope.clone())` on each change, reporting edits
+  with `SyntaxTree::edit` first. `content_version()` now returns
+  `Option<u64>`; compare it with `Some(input_version())`.

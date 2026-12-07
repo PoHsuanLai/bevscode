@@ -3,46 +3,15 @@
 //! does, and runs two parse targets side by side. The crate must add no
 //! plugin itself and keep every target's state on its own entity.
 
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevy_app::{App, TaskPoolPlugin};
 use bevy_ecs::prelude::*;
 use bevy_tree_sitter::{
-    byte_to_point, ts, ParseSource, ParseSourceComp, Parsing, SyntaxTree, SyntaxTreeUpdated,
-    TreeSitterGrammar, TreeSitterPlugin,
+    byte_to_point, ts, ParseInput, Parsing, SyntaxTree, SyntaxTreeUpdated, TreeSitterGrammar,
+    TreeSitterPlugin,
 };
 use ropey::Rope;
-
-/// A host's text: a rope and the version it bumps on change, behind one
-/// lock so a reader never sees one without the other.
-#[derive(Default)]
-struct HostText(Mutex<(u64, Rope)>);
-
-impl HostText {
-    fn set(&self, text: &str) {
-        let mut state = self.0.lock().unwrap();
-        state.0 += 1;
-        state.1 = Rope::from_str(text);
-    }
-
-    fn rope(&self) -> Rope {
-        self.0.lock().unwrap().1.clone()
-    }
-}
-
-#[derive(Clone)]
-struct Shared(Arc<HostText>);
-
-impl ParseSource for Shared {
-    fn content_version(&self) -> u64 {
-        self.0 .0.lock().unwrap().0
-    }
-
-    fn snapshot(&self) -> Rope {
-        self.0.rope()
-    }
-}
 
 /// `TreeSitterPlugin` first, then its prerequisite, then `finish`/`cleanup`.
 fn host_app() -> App {
@@ -82,36 +51,34 @@ fn rust() -> TreeSitterGrammar {
     )
 }
 
-fn spawn_target(app: &mut App, text: &str) -> (Entity, Arc<HostText>) {
-    let host = Arc::new(HostText::default());
-    host.set(text);
-    let entity = app
-        .world_mut()
-        .spawn((
-            rust(),
-            ParseSourceComp::new(Shared(host.clone())),
-            SyntaxTree::default(),
-        ))
-        .id();
-    (entity, host)
+fn spawn_target(app: &mut App, text: &str) -> Entity {
+    app.world_mut()
+        .spawn((rust(), ParseInput(Rope::from_str(text))))
+        .id()
+}
+
+/// The entity's current input text.
+fn input(app: &App, entity: Entity) -> Rope {
+    app.world().get::<ParseInput>(entity).unwrap().0.clone()
+}
+
+/// Replaces the text without reporting an edit.
+fn set_text(app: &mut App, entity: Entity, text: &str) {
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(ParseInput(Rope::from_str(text)));
 }
 
 /// Replaces the whole text, reporting the edit to the tree first.
-fn replace_all(app: &mut App, entity: Entity, host: &HostText, text: &str) {
-    let len = host.rope().len_bytes();
-    replace(app, entity, host, 0..len, text);
+fn replace_all(app: &mut App, entity: Entity, text: &str) {
+    let len = input(app, entity).len_bytes();
+    replace(app, entity, 0..len, text);
 }
 
-/// Replaces `bytes` with `text`, reporting the edit to the tree before the
-/// source's version moves.
-fn replace(
-    app: &mut App,
-    entity: Entity,
-    host: &HostText,
-    bytes: std::ops::Range<usize>,
-    text: &str,
-) {
-    let old = host.rope();
+/// Replaces `bytes` with `text`, reporting the edit to the tree in the same
+/// step that inserts the new input.
+fn replace(app: &mut App, entity: Entity, bytes: std::ops::Range<usize>, text: &str) {
+    let old = input(app, entity);
     let mut new = old.clone();
     let (start, end) = (old.byte_to_char(bytes.start), old.byte_to_char(bytes.end));
     new.remove(start..end);
@@ -125,20 +92,21 @@ fn replace(
         old_end_position: byte_to_point(&old, bytes.end),
         new_end_position: byte_to_point(&new, new_end),
     };
-    app.world_mut()
-        .get_mut::<SyntaxTree>(entity)
+    let mut target = app.world_mut().entity_mut(entity);
+    target
+        .get_mut::<SyntaxTree>()
         .unwrap()
         .bypass_change_detection()
         .edit(edit);
-    host.set(&new.to_string());
+    target.insert(ParseInput(new));
 }
 
 /// The source text the entity's current tree spans.
-fn parsed_text(app: &App, entity: Entity, host: &HostText) -> Option<String> {
+fn parsed_text(app: &App, entity: Entity) -> Option<String> {
     let tree = app.world().get::<SyntaxTree>(entity)?;
     let root = tree.tree()?.root_node();
     assert!(!root.has_error(), "the tree has errors: {}", root.to_sexp());
-    let rope = host.rope();
+    let rope = input(app, entity);
     (root.end_byte() <= rope.len_bytes()).then(|| {
         rope.byte_slice(root.start_byte()..root.end_byte())
             .to_string()
@@ -150,6 +118,7 @@ fn parsed_version(app: &App, entity: Entity) -> u64 {
         .get::<SyntaxTree>(entity)
         .unwrap()
         .content_version()
+        .unwrap_or(0)
 }
 
 fn update_until(app: &mut App, mut done: impl FnMut(&App) -> bool) {
@@ -167,48 +136,42 @@ fn update_until(app: &mut App, mut done: impl FnMut(&App) -> bool) {
 #[test]
 fn two_targets_parse_independently() {
     let mut app = host_app();
-    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
-    let (b, text_b) = spawn_target(&mut app, "struct B { x: u32 }\n");
+    let a = spawn_target(&mut app, "fn a() {}\n");
+    let b = spawn_target(&mut app, "struct B { x: u32 }\n");
 
     update_until(&mut app, |app| {
         parsed_version(app, a) == 1 && parsed_version(app, b) == 1
     });
+    assert_eq!(parsed_text(&app, a).as_deref(), Some("fn a() {}\n"));
     assert_eq!(
-        parsed_text(&app, a, &text_a).as_deref(),
-        Some("fn a() {}\n")
-    );
-    assert_eq!(
-        parsed_text(&app, b, &text_b).as_deref(),
+        parsed_text(&app, b).as_deref(),
         Some("struct B { x: u32 }\n")
     );
     let b_tree_version = app.world().get::<SyntaxTree>(b).unwrap().tree_version();
 
     // Changing one target's text re-parses that target only.
-    replace_all(&mut app, a, &text_a, "fn a() { let y = 1; }\n");
+    replace_all(&mut app, a, "fn a() { let y = 1; }\n");
     update_until(&mut app, |app| parsed_version(app, a) == 2);
     assert_eq!(
-        parsed_text(&app, a, &text_a).as_deref(),
+        parsed_text(&app, a).as_deref(),
         Some("fn a() { let y = 1; }\n")
     );
     let b_tree = app.world().get::<SyntaxTree>(b).unwrap();
-    assert_eq!(b_tree.content_version(), 1);
+    assert_eq!(b_tree.content_version(), Some(1));
     assert_eq!(b_tree.tree_version(), b_tree_version);
 }
 
 #[test]
 fn a_despawned_target_leaves_the_other_running() {
     let mut app = host_app();
-    let (a, _text_a) = spawn_target(&mut app, "fn a() {}\n");
-    let (b, text_b) = spawn_target(&mut app, "fn b() {}\n");
+    let a = spawn_target(&mut app, "fn a() {}\n");
+    let b = spawn_target(&mut app, "fn b() {}\n");
     // Despawn `a` while its first parse may still be in flight.
     app.update();
     app.world_mut().despawn(a);
 
     update_until(&mut app, |app| parsed_version(app, b) == 1);
-    assert_eq!(
-        parsed_text(&app, b, &text_b).as_deref(),
-        Some("fn b() {}\n")
-    );
+    assert_eq!(parsed_text(&app, b).as_deref(), Some("fn b() {}\n"));
 }
 
 /// A source that changes without anyone editing the cached tree must still
@@ -217,13 +180,13 @@ fn a_despawned_target_leaves_the_other_running() {
 #[test]
 fn a_change_nobody_reported_still_parses_the_new_text() {
     let mut app = host_app();
-    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
+    let a = spawn_target(&mut app, "fn a() {}\n");
     update_until(&mut app, |app| parsed_version(app, a) == 1);
 
-    text_a.set("fn a() { let y = 1; }\n");
+    set_text(&mut app, a, "fn a() { let y = 1; }\n");
     update_until(&mut app, |app| parsed_version(app, a) == 2);
     assert_eq!(
-        parsed_text(&app, a, &text_a).as_deref(),
+        parsed_text(&app, a).as_deref(),
         Some("fn a() { let y = 1; }\n")
     );
 }
@@ -233,17 +196,17 @@ fn a_change_nobody_reported_still_parses_the_new_text() {
 #[test]
 fn edits_made_during_a_parse_are_kept() {
     let mut app = host_app();
-    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
+    let a = spawn_target(&mut app, "fn a() {}\n");
     update_until(&mut app, |app| parsed_version(app, a) == 1);
 
     // Launch a parse, then edit before it lands.
-    replace(&mut app, a, &text_a, 8..8, " let x = 1; ");
+    replace(&mut app, a, 8..8, " let x = 1; ");
     app.update();
-    replace(&mut app, a, &text_a, 0..0, "// lead\n");
+    replace(&mut app, a, 0..0, "// lead\n");
 
     update_until(&mut app, |app| parsed_version(app, a) == 3);
     assert_eq!(
-        parsed_text(&app, a, &text_a).as_deref(),
+        parsed_text(&app, a).as_deref(),
         Some("// lead\nfn a() { let x = 1; }\n")
     );
 }
@@ -253,15 +216,15 @@ fn edits_made_during_a_parse_are_kept() {
 #[test]
 fn each_parse_reports_its_own_rows() {
     let mut app = host_app();
-    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n\nfn b() {}\n\nfn c() {}\n");
+    let a = spawn_target(&mut app, "fn a() {}\n\nfn b() {}\n\nfn c() {}\n");
     update_until(&mut app, |app| parsed_version(app, a) == 1);
     assert_eq!(last_rows(&app, a), None, "the first parse is a full one");
 
     // Row 2 edited, a parse launched, then row 4 edited while it runs.
-    replace(&mut app, a, &text_a, 19..19, " 2 ");
+    replace(&mut app, a, 19..19, " 2 ");
     app.update();
-    let row_4 = text_a.rope().line_to_byte(4) + 8;
-    replace(&mut app, a, &text_a, row_4..row_4, " 4 ");
+    let row_4 = input(&app, a).line_to_byte(4) + 8;
+    replace(&mut app, a, row_4..row_4, " 4 ");
 
     update_until(&mut app, |app| parsed_version(app, a) == 2);
     assert_eq!(last_rows(&app, a), Some(2..3));
@@ -273,15 +236,15 @@ fn each_parse_reports_its_own_rows() {
 #[test]
 fn a_huge_edit_gets_a_full_parse() {
     let mut app = host_app();
-    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
+    let a = spawn_target(&mut app, "fn a() {}\n");
     update_until(&mut app, |app| parsed_version(app, a) == 1);
 
     let body = "fn f() {}\n".repeat(10_000);
-    replace(&mut app, a, &text_a, 0..0, &body);
+    replace(&mut app, a, 0..0, &body);
     update_until(&mut app, |app| parsed_version(app, a) == 2);
     assert_eq!(last_rows(&app, a), None);
     assert_eq!(
-        parsed_text(&app, a, &text_a).map(|t| t.len()),
+        parsed_text(&app, a).map(|t| t.len()),
         Some(body.len() + "fn a() {}\n".len())
     );
 }
@@ -291,8 +254,8 @@ fn a_huge_edit_gets_a_full_parse() {
 #[test]
 fn each_landed_parse_is_announced_on_its_entity() {
     let mut app = host_app();
-    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
-    let (b, _text_b) = spawn_target(&mut app, "fn b() {}\n");
+    let a = spawn_target(&mut app, "fn a() {}\n");
+    let b = spawn_target(&mut app, "fn b() {}\n");
     app.update();
     assert!(app.world().entity(a).contains::<Parsing>());
     update_until(&mut app, |app| {
@@ -303,7 +266,7 @@ fn each_landed_parse_is_announced_on_its_entity() {
     assert!(!app.world().entity(a).contains::<Parsing>());
     assert!(!app.world().entity(b).contains::<Parsing>());
 
-    replace(&mut app, a, &text_a, 8..8, " 1 ");
+    replace(&mut app, a, 8..8, " 1 ");
     update_until(&mut app, |app| parsed_version(app, a) == 2);
     let per_entity = |e: Entity| {
         app.world()
@@ -321,7 +284,7 @@ fn each_landed_parse_is_announced_on_its_entity() {
 #[test]
 fn losing_the_grammar_mid_parse_clears_parsing() {
     let mut app = host_app();
-    let (a, text_a) = spawn_target(&mut app, "fn a() {}\n");
+    let a = spawn_target(&mut app, "fn a() {}\n");
     app.update();
     assert!(app.world().entity(a).contains::<Parsing>());
 
@@ -329,12 +292,44 @@ fn losing_the_grammar_mid_parse_clears_parsing() {
     app.update();
     assert!(!app.world().entity(a).contains::<Parsing>());
 
-    replace(&mut app, a, &text_a, 8..8, " 1 ");
+    replace(&mut app, a, 8..8, " 1 ");
     app.world_mut().entity_mut(a).insert(rust());
     update_until(&mut app, |app| parsed_version(app, a) == 2);
-    assert_eq!(
-        parsed_text(&app, a, &text_a).as_deref(),
-        Some("fn a() { 1 }\n")
-    );
+    assert_eq!(parsed_text(&app, a).as_deref(), Some("fn a() { 1 }\n"));
     assert_eq!(last_rows(&app, a), None, "it re-parses in full");
+}
+
+/// Each `ParseInput` insert is one version; the tree is current once
+/// `content_version` reaches it.
+#[test]
+fn every_input_is_one_version() {
+    let mut app = host_app();
+    let a = spawn_target(&mut app, "fn a() {}\n");
+    let versions = |app: &App| {
+        let st = app.world().get::<SyntaxTree>(a).unwrap();
+        (st.content_version(), st.input_version())
+    };
+    assert_eq!(versions(&app), (None, 1));
+    update_until(&mut app, |app| parsed_version(app, a) == 1);
+
+    set_text(&mut app, a, "fn b() {}\n");
+    set_text(&mut app, a, "fn c() {}\n");
+    assert_eq!(versions(&app), (Some(1), 3));
+    update_until(&mut app, |app| parsed_version(app, a) == 3);
+    assert_eq!(parsed_text(&app, a).as_deref(), Some("fn c() {}\n"));
+}
+
+/// A replaced `SyntaxTree` has parsed nothing, so it parses the current
+/// input without waiting for a new one.
+#[test]
+fn a_replaced_syntax_tree_parses_the_current_input() {
+    let mut app = host_app();
+    let a = spawn_target(&mut app, "fn a() {}\n");
+    update_until(&mut app, |app| parsed_version(app, a) == 1);
+
+    app.world_mut().entity_mut(a).insert(SyntaxTree::default());
+    update_until(&mut app, |app| {
+        app.world().get::<SyntaxTree>(a).unwrap().tree().is_some()
+    });
+    assert_eq!(parsed_text(&app, a).as_deref(), Some("fn a() {}\n"));
 }
