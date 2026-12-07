@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy_terminal_emulator::prelude::TerminalSnapshotSet;
 use leafwing_input_manager::prelude::InputManagerPlugin;
 
 pub mod files;
@@ -18,7 +17,6 @@ pub mod keymap;
 pub mod language;
 mod layout;
 pub mod terminal;
-pub mod terminal_theme;
 
 use files::{OpenFile, Workspace};
 use keymap::{IdeAction, Keymap};
@@ -40,6 +38,7 @@ impl Plugin for WidgetPlugins {
             bevy_code_editor_lsp::EditorLspPlugin,
             bevscode::BevscodePlugin,
             bevy_terminal_emulator::prelude::TerminalPlugins,
+            bevscode_terminal::BevscodeTerminalPlugin,
         ));
     }
 }
@@ -83,12 +82,7 @@ impl Plugin for PolicyPlugin {
             .add_systems(Startup, spawn_keymap)
             .add_systems(
                 Update,
-                (
-                    keymap::run_actions,
-                    files::reveal_pending,
-                    title_from_file,
-                    terminal_theme::theme_terminals.before(TerminalSnapshotSet),
-                ),
+                (keymap::run_actions, files::reveal_pending, title_from_file),
             );
     }
 }

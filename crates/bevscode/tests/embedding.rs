@@ -337,12 +337,12 @@ fn losing_the_surface_context_restyles() {
     );
 }
 
-/// The layering rule (design §3): no workspace crate but this one depends
-/// on Feathers, and nothing depends on the crates the styled layer
+/// The layering rule (design §3): no workspace crate but the styled ones
+/// depends on Feathers, and nothing depends on the crates the styled layer
 /// replaced. Read from the manifests (`cargo metadata --no-deps`, no
 /// network) and `Cargo.lock`.
 #[test]
-fn only_bevscode_depends_on_feathers() {
+fn only_the_styled_crates_depend_on_feathers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--format-version", "1", "--no-deps"])
@@ -416,10 +416,13 @@ fn only_bevscode_depends_on_feathers() {
         .map(|p| p["name"].as_str().unwrap())
         .collect();
     assert!(crates.contains(&"bevy_code_editor"), "{crates:?}");
-    for name in crates.iter().filter(|c| **c != "bevscode") {
+    // The styled crates: bevscode, and bevscode_terminal for the terminal,
+    // which a published bevscode can't depend on.
+    let styled = ["bevscode", "bevscode_terminal"];
+    for name in crates.iter().filter(|c| !styled.contains(c)) {
         assert!(
             !reach.contains(name),
-            "{name} depends on bevy_feathers; only bevscode may"
+            "{name} depends on bevy_feathers; only {styled:?} may"
         );
     }
 

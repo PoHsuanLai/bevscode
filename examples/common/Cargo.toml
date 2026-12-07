@@ -3,7 +3,7 @@ name = "examples_common"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "What the bevscode examples share: their keymap, plugin set, window, and the app-side jobs (opening links, starting a language server, the terminal's shell and colours)."
+description = "What the bevscode examples share: their keymap, plugin set, window, and the app-side jobs (opening links, starting a language server, the terminal's shell)."
 
 [dependencies]
 bevy = { workspace = true, features = [
@@ -32,12 +32,11 @@ bevy_terminal_emulator = { path = "../../crates/bevy_terminal_emulator", optiona
 bevy = { workspace = true, features = ["bevy_render", "bevy_winit", "custom_cursor", "x11", "png"] }
 
 [features]
-# `terminal` by default, so `cargo test -p examples_common` runs the
-# terminal-colour tests; `wasm_lsp` turns it off.
+# `terminal` by default; `wasm_lsp` turns it off.
 default = ["terminal"]
 # The language-server adapter, its keys, and starting a server.
 lsp = ["dep:bevy_code_editor_lsp", "dep:bevy_lsp", "dep:lsp-types", "bevscode/lsp"]
-# The terminal's shell and colours (not on the web).
+# The terminal's shell (not on the web).
 terminal = ["dep:bevy_terminal_emulator"]
 
 [dev-dependencies]

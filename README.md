@@ -20,6 +20,7 @@ Embeddable text editing and rendering plugins for Bevy. Drop them into any app a
 | **[`bevy_code_editor_lsp`](crates/bevy_code_editor_lsp)** | Language-server adapter: `bevy_lsp` responses become the editor's diagnostics, completion, hover, inlay hints and edits. | [![crates.io](https://img.shields.io/crates/v/bevy_code_editor_lsp.svg)](https://crates.io/crates/bevy_code_editor_lsp) [![docs.rs](https://docs.rs/bevy_code_editor_lsp/badge.svg)](https://docs.rs/bevy_code_editor_lsp) |
 | **[`bevscode`](crates/bevscode)** | Styled layer on Feathers: theme tokens, a dark-theme extension and scene functions for the editor and markdown views. | [![crates.io](https://img.shields.io/crates/v/bevscode.svg)](https://crates.io/crates/bevscode) [![docs.rs](https://docs.rs/bevscode/badge.svg)](https://docs.rs/bevscode) |
 | **[`bevy_terminal_emulator`](crates/bevy_terminal_emulator)** | PTY-backed terminal widget. | *(not published — wezterm deps not on crates.io)* |
+| **[`bevscode_terminal`](crates/bevscode_terminal)** | The terminal styled by bevscode: theme colours (`ThemedTerminal`) and a `terminal(config)` scene. | *(not published, for the same reason)* |
 
 ## Bevy compatibility
 
@@ -81,8 +82,7 @@ commands.spawn_scene(bsn! {
         @bevscode::code_editor(bsn! { TextSource("fn main() {}\n") GrammarName("rust") })
         Node { flex_grow: 1.0 }
         --
-        TerminalView
-        TerminalConfig { shell: {Some("bash".into())} }
+        @bevscode_terminal::terminal(TerminalConfig { shell: Some("bash".into()), ..default() })
         Node { height: px(200) }
     ]
 });

@@ -6,7 +6,6 @@ use bevy::prelude::*;
 use bevy::scene::bsn;
 use bevy_code_editor::settings::DEFAULT_BACKGROUND;
 use bevy_code_editor::types::CodeEditor;
-use bevy_terminal_emulator::prelude::TerminalView;
 
 use crate::files::{OpenPath, Workspace};
 use crate::terminal::user_shell;
@@ -43,14 +42,11 @@ pub(crate) fn spawn_layout(workspace: Res<Workspace>, mut commands: Commands) {
                 min_height: px(0),
             }
             --
-            #Terminal
-            TerminalView
-            shell
+            @bevscode_terminal::terminal(shell)
             TextFont { font_size: FONT }
             Node {
                 height: percent(TERMINAL_HEIGHT),
                 flex_shrink: 0.0,
-                padding: UiRect::axes(px(12), px(6)),
                 border: UiRect::top(px(1)),
             }
             divider
