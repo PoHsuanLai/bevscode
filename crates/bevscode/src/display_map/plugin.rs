@@ -64,7 +64,8 @@ impl Plugin for DisplayMapPlugin {
             PostUpdate,
             LayoutSyncSet.after(bevy_instanced_text_editor::EditorSystems::Emit),
         );
-        app.add_observer(collect_line_edits);
+        app.add_observer(collect_line_edits)
+            .add_observer(collect_tree_updates);
         app.register_type::<super::rows::RowDecorations>()
             .register_type::<super::visible_lines::VisibleLines>();
         // After this frame's layout, for the parts beside the text.
@@ -169,19 +170,17 @@ type FullRebuildChangedQuery<'w, 's> = Query<
     ),
 >;
 
-type SyntaxTreeChangedQuery<'w, 's> = Query<
-    'w,
-    's,
-    (Entity, &'static bevy_tree_sitter::SyntaxTree),
-    (With<CodeEditor>, Changed<bevy_tree_sitter::SyntaxTree>),
->;
-
 /// The lines of an editor whose styles are stale, and the edits since
 /// `produce_line_styles` last restyled it (filled from
-/// [`OnEdit`](bevy_instanced_text_editor::OnEdit) and syntax-tree changes).
-/// `None`: nothing is stale.
+/// [`OnEdit`](bevy_instanced_text_editor::OnEdit) and
+/// [`SyntaxTreeUpdated`](bevy_tree_sitter::SyntaxTreeUpdated)).
 #[derive(Component, Default, Debug)]
-pub(crate) struct StaleLineStyles(Option<StaleLines>);
+pub(crate) struct StaleLineStyles {
+    /// `None`: nothing is stale.
+    lines: Option<StaleLines>,
+    /// A new syntax tree landed since the last restyle.
+    tree_updated: bool,
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct StaleLines {
@@ -199,8 +198,8 @@ impl StaleLineStyles {
         rows: Option<(u32, u32)>,
         edit: Option<bevy_instanced_text_editor::ByteEdit>,
     ) {
-        let Some(stale) = self.0.as_mut() else {
-            self.0 = Some(StaleLines {
+        let Some(stale) = self.lines.as_mut() else {
+            self.lines = Some(StaleLines {
                 rows,
                 edits: edit.into_iter().collect(),
             });
@@ -215,6 +214,23 @@ impl StaleLineStyles {
             // Once the whole window is stale the edits no longer matter.
             _ => *stale = StaleLines::default(),
         }
+    }
+}
+
+/// A landed parse makes the rows it changed stale (all of them for a full
+/// parse).
+pub(crate) fn collect_tree_updates(
+    trigger: On<bevy_tree_sitter::SyntaxTreeUpdated>,
+    mut editors: Query<&mut StaleLineStyles, With<CodeEditor>>,
+) {
+    let event = trigger.event();
+    if let Ok(mut stale) = editors.get_mut(event.entity) {
+        let rows = event
+            .changed_rows
+            .as_ref()
+            .map(|r| (r.start, r.end.saturating_sub(1).max(r.start)));
+        stale.mark(rows, None);
+        stale.tree_updated = true;
     }
 }
 
@@ -235,18 +251,11 @@ pub(crate) fn produce_line_styles(
     mut editors: ProduceLineStylesEditors,
     content_changed: Query<Entity, (With<CodeEditor>, Changed<InstancedText<RopeBuffer>>)>,
     full_rebuild_changed: FullRebuildChangedQuery,
-    syntax_tree_changed: SyntaxTreeChangedQuery,
-    mut stale_styles: Query<&mut StaleLineStyles, With<CodeEditor>>,
+    mut stale_styles: Query<(Entity, &mut StaleLineStyles), With<CodeEditor>>,
     mut syntax_colors_removed: RemovedComponents<SyntaxColors>,
     mut spans_removed: RemovedComponents<bevy_tree_sitter::HighlightSpans>,
 ) {
     let _span = bevy::prelude::info_span!("produce_line_styles").entered();
-    for (entity, syntax_tree) in syntax_tree_changed.iter() {
-        if let Ok(mut stale) = stale_styles.get_mut(entity) {
-            stale.mark(syntax_tree.dirty_rows, None);
-        }
-    }
-
     // A removed `SyntaxColors` falls back to the background's preset.
     let full_rebuild: HashSet<Entity> = full_rebuild_changed
         .iter()
@@ -254,14 +263,21 @@ pub(crate) fn produce_line_styles(
         .chain(spans_removed.read())
         .collect();
     let content_only: HashSet<Entity> = content_changed.iter().collect();
-    let syntax_changed: HashSet<Entity> = syntax_tree_changed.iter().map(|(e, _)| e).collect();
+    let syntax_changed: HashSet<Entity> = stale_styles
+        .iter_mut()
+        .filter(|(_, s)| s.tree_updated)
+        .map(|(entity, mut s)| {
+            s.tree_updated = false;
+            entity
+        })
+        .collect();
 
     let any_dirty =
         !full_rebuild.is_empty() || !content_only.is_empty() || !syntax_changed.is_empty();
     if !any_dirty {
-        for mut stale in &mut stale_styles {
-            if stale.0.is_some() {
-                stale.0 = None;
+        for (_, mut stale) in &mut stale_styles {
+            if stale.lines.is_some() {
+                stale.lines = None;
             }
         }
         return;
@@ -311,8 +327,8 @@ pub(crate) fn produce_line_styles(
                 line_styles.covered = Some(0..0);
             }
             syntax.covered = 0..0;
-            if let Ok(mut stale) = stale_styles.get_mut(entity) {
-                stale.0 = None;
+            if let Ok((_, mut stale)) = stale_styles.get_mut(entity) {
+                stale.lines = None;
             }
             continue;
         }
@@ -332,7 +348,7 @@ pub(crate) fn produce_line_styles(
         let stale = stale_styles
             .get_mut(entity)
             .ok()
-            .and_then(|mut stale| stale.0.take());
+            .and_then(|(_, mut stale)| stale.lines.take());
         let (dirty_range, pending_deltas) = match stale {
             Some(stale) if !needs_full => (stale.rows, stale.edits),
             _ => (None, Vec::new()),
@@ -618,7 +634,7 @@ mod stale_line_styles_tests {
         stale.mark(Some((2, 3)), Some(edit(2)));
         stale.mark(Some((4, 9)), None);
         assert_eq!(
-            stale.0,
+            stale.lines,
             Some(StaleLines {
                 rows: Some((2, 9)),
                 edits: vec![edit(5), edit(2)],
@@ -631,15 +647,46 @@ mod stale_line_styles_tests {
         let mut stale = StaleLineStyles::default();
         stale.mark(Some((1, 1)), Some(edit(1)));
         stale.mark(None, None);
-        assert_eq!(stale.0, Some(StaleLines::default()));
+        assert_eq!(stale.lines, Some(StaleLines::default()));
         stale.mark(Some((3, 3)), Some(edit(3)));
-        assert_eq!(stale.0, Some(StaleLines::default()));
+        assert_eq!(stale.lines, Some(StaleLines::default()));
     }
 
     #[test]
     fn the_first_mark_can_be_whole_window() {
         let mut stale = StaleLineStyles::default();
         stale.mark(None, None);
-        assert_eq!(stale.0, Some(StaleLines::default()));
+        assert_eq!(stale.lines, Some(StaleLines::default()));
+    }
+
+    /// A landed tree marks its changed rows (end exclusive in the event,
+    /// inclusive here) on its own editor only, and flags the restyle.
+    #[test]
+    fn a_tree_update_marks_its_rows_on_its_editor() {
+        let mut world = World::new();
+        world.add_observer(collect_tree_updates);
+        let a = world.spawn((CodeEditor, StaleLineStyles::default())).id();
+        let b = world.spawn((CodeEditor, StaleLineStyles::default())).id();
+
+        world.trigger(bevy_tree_sitter::SyntaxTreeUpdated {
+            entity: a,
+            changed_rows: Some(3..5),
+        });
+        let stale_a = world.get::<StaleLineStyles>(a).unwrap();
+        assert!(stale_a.tree_updated);
+        assert_eq!(stale_a.lines.as_ref().unwrap().rows, Some((3, 4)));
+        let stale_b = world.get::<StaleLineStyles>(b).unwrap();
+        assert!(!stale_b.tree_updated);
+        assert_eq!(stale_b.lines, None);
+
+        world.trigger(bevy_tree_sitter::SyntaxTreeUpdated {
+            entity: b,
+            changed_rows: None,
+        });
+        assert_eq!(
+            world.get::<StaleLineStyles>(b).unwrap().lines,
+            Some(StaleLines::default()),
+            "a full parse restyles the whole window"
+        );
     }
 }

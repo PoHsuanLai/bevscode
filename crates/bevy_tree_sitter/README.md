@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/bevy_tree_sitter.svg)](https://crates.io/crates/bevy_tree_sitter)
 [![docs.rs](https://docs.rs/bevy_tree_sitter/badge.svg)](https://docs.rs/bevy_tree_sitter)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/PoHsuanLai/bevscode/blob/main/LICENSE-MIT)
-[![Bevy](https://img.shields.io/badge/Bevy-0.18-blue)](https://bevyengine.org)
+[![Bevy](https://img.shields.io/badge/Bevy-0.20-blue)](https://bevyengine.org)
 
 Component-driven tree-sitter integration for Bevy. Returns capture names, not colors.
 
@@ -13,15 +13,18 @@ What this crate is **not** for: deciding what color a `keyword` should be (that'
 
 ## Architecture
 
-The integration is per-entity Components. Attach `Language` + `ParseSourceComp` + `SyntaxTree` to your entity; the `parse_dirty` system drives async parsing in the background; you observe results by filtering on `Changed<SyntaxTree>`.
+The integration is per-entity components. Put a `TreeSitterGrammar`, a `ParseSourceComp` and a `SyntaxTree` on an entity; `TreeSitterPlugin` parses it off the main thread and triggers `SyntaxTreeUpdated` on the entity each time a new tree lands.
 
-| Component | What it carries |
+| Item | What it is |
 |---|---|
-| **`Language`** | Grammar + highlight query. Cheap to clone (tree-sitter language is internally `Arc`-like). |
-| **`ParseSourceComp(Arc<dyn ParseSource>)`** | Consumer-supplied buffer adapter. The trait gives `content_version() -> u64`, `snapshot() -> Rope`, and an optional `apply_edit(InputEdit)` for tree interpolation. |
-| **`SyntaxTree`** | `Option<ts::Tree>` + `content_version` + `tree_version`. Written by `parse_dirty`. Consumers read it via `Query<&SyntaxTree>` and use `Changed<SyntaxTree>` for invalidation. Not `Reflect` (`tree_sitter::Tree` doesn't impl it). |
+| **`TreeSitterGrammar`** | Grammar + highlight query. |
+| **`ParseSourceComp(Arc<dyn ParseSource>)`** | Your buffer: `content_version() -> u64` and `snapshot() -> Rope`. A version bump starts a parse. |
+| **`SyntaxTree`** | The latest tree (`tree()`), the source version it was parsed from (`content_version()`) and a counter bumped per landed tree (`tree_version()`). Report edits with `edit(InputEdit)`. Not `Reflect` (`tree_sitter::Tree` doesn't implement it). |
+| **`SyntaxTreeUpdated { entity, changed_rows }`** | `EntityEvent` triggered when a parse lands. `changed_rows` is the rows its edits touched (end exclusive), or `None` for a full parse. |
+| **`Parsing`** | Marker on an entity while its parse runs. |
+| **`SyntaxParseSystems`** | The `Update` set parses start and land in. Order source edits `.before(SyntaxParseSystems)`. |
 
-Async parsing runs on `AsyncComputeTaskPool`. `parse_dirty` (in `ParseSet`) detects per-entity drift between `ParseSource::content_version()` and `SyntaxTree::content_version`, kicks off a child-entity `ParseTask`, and on completion writes the new tree back into the parent's `SyntaxTree`. Single-flight per entity — multiple editors can parse concurrently.
+One parse runs per entity at a time; entities parse concurrently. The plugin adds no other plugin; it needs Bevy's `TaskPoolPlugin` (part of `MinimalPlugins` and `DefaultPlugins`).
 
 ## Quick start
 
@@ -45,18 +48,13 @@ fn setup(mut commands: Commands) {
         version: 1,
     }));
     commands.spawn((
-        Language::rust(),
+        TreeSitterGrammar::new(
+            arborium::lang_rust::language().into(),
+            arborium::lang_rust::HIGHLIGHTS_QUERY,
+        ),
         SyntaxTree::default(),
         ParseSourceComp::new(MyParseSource(buf)),
     ));
-}
-
-fn react(q: Query<&SyntaxTree, Changed<SyntaxTree>>) {
-    for tree in &q {
-        if let Some(t) = tree.tree() {
-            // Walk the tree, query highlights, invalidate caches.
-        }
-    }
 }
 
 fn main() {
@@ -64,10 +62,17 @@ fn main() {
         .add_plugins(MinimalPlugins)
         .add_plugins(TreeSitterPlugin)
         .add_systems(Startup, setup)
-        .add_systems(Update, react)
+        .add_observer(|updated: On<SyntaxTreeUpdated>, trees: Query<&SyntaxTree>| {
+            let tree = trees.get(updated.entity).unwrap().tree();
+            // Walk the tree, query highlights, restyle `updated.changed_rows`.
+        })
         .run();
 }
 ```
+
+## Incremental parsing
+
+Report every change to the text with `SyntaxTree::edit(InputEdit)`, in order, in the same step that bumps the source's version (through `bypass_change_detection`). The tree is shifted at once, so highlight queries stay roughly aligned while the re-parse runs, and the next parse reuses it. Edits reported while a parse runs are replayed onto its result. A version bump with no edits reported gets a full parse, and so does an edit of more than 64 KiB. `byte_to_point` builds the `ts::Point`s of an `InputEdit` from a rope.
 
 ## Capture names, not colors
 
@@ -95,33 +100,9 @@ fn run_highlights(
 }
 ```
 
-## Incremental parsing
-
-`ParseSource::apply_edit(InputEdit)` is the tree-interpolation hook. Implement it to forward the edit into your `TreeSitterProvider::apply_sync_edit` so the cached tree stays valid for highlight queries while the async re-parse runs:
-
-```rust
-impl ParseSource for MyParseSource {
-    fn apply_edit(&self, edit: bevy_tree_sitter::ts::InputEdit) {
-        if let Some(provider) = self.0.read().unwrap().provider.as_mut() {
-            provider.apply_sync_edit(edit, &self.snapshot());
-        }
-    }
-    // content_version, snapshot as above
-}
-```
-
-`byte_to_point` (re-exported at the crate root) computes a `ts::Point` from a rope + byte offset for building `InputEdit`s.
-
 ## Languages
 
-The `bevy_tree_sitter::languages` convenience module provides built-in `Language` constructors for Rust, Python, JavaScript, TypeScript, etc.
-
-```rust
-let lang = Language::rust();
-commands.spawn((lang, SyntaxTree::default(), ParseSourceComp::new(...)));
-```
-
-For custom languages, `Language::from_grammar(name, ts_language, highlights_query)` builds one from your own grammar.
+Grammars come from [arborium](https://crates.io/crates/arborium); each `lang-*` feature enables one (`lang-rust`, `lang-python`, ...). Build a `TreeSitterGrammar` from any `tree_sitter::Language` and highlight query, bundled or your own.
 
 ## What's not here
 
@@ -137,6 +118,7 @@ The crate re-exports the underlying `tree-sitter` crate as `bevy_tree_sitter::ts
 
 | `bevy_tree_sitter` | Bevy |
 |---|---|
+| 0.2 | 0.20 |
 | 0.1 | 0.18 |
 
 ## License

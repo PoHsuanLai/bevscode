@@ -256,7 +256,7 @@ fn opens_completion(
     use crate::settings::QuickSuggestion;
 
     let caret = cursor.position.0.min(buffer.len_chars());
-    let context = match syntax_tree.and_then(|st| st.tree.as_ref()) {
+    let context = match syntax_tree.and_then(|st| st.tree()) {
         Some(tree) => syntax_context(tree, buffer.char_to_byte(caret)),
         None => SyntaxContext::Other,
     };

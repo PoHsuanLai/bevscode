@@ -5,7 +5,10 @@ use bevy_log::warn;
 use bevy_tasks::futures::check_ready;
 use bevy_tasks::{AsyncComputeTaskPool, Task};
 use ropey::Rope;
+use std::ops::Range;
 use std::sync::Arc;
+
+use bevy_reflect::prelude::{Reflect, ReflectDefault};
 
 use crate::language::TreeSitterGrammar;
 use crate::tree_sitter::{build_parser, RopeReader};
@@ -35,19 +38,19 @@ impl ParseSourceComp {
 ///
 /// Tell the tree about every change to the source text with
 /// [`SyntaxTree::edit`] in the same step that bumps the source's version
-/// (not between a version bump and the next [`ParseSet`](crate::ParseSet)
+/// (not between a version bump and the next
+/// [`SyntaxParseSystems`](crate::SyntaxParseSystems)
 /// run); the next parse then reuses the tree and only re-parses what
 /// changed. A version bump with no edits reported gets a full parse. A host
 /// that reports edits must report all of them.
+/// Each parse that lands triggers [`SyntaxTreeUpdated`] on the entity; an
+/// entity with a parse running has [`Parsing`].
 #[derive(Component, Default)]
 #[require(ParseState)]
 pub struct SyntaxTree {
-    pub tree: Option<ts::Tree>,
-    pub content_version: u64,
-    pub tree_version: u64,
-    /// Rows the latest parse changed. `None` means a full rehighlight is
-    /// needed.
-    pub dirty_rows: Option<(u32, u32)>,
+    tree: Option<ts::Tree>,
+    content_version: u64,
+    tree_version: u64,
     /// Edits reported since the latest parse started, replayed onto its
     /// result when it lands.
     edits: Vec<ts::InputEdit>,
@@ -71,12 +74,46 @@ const HUGE_EDIT_BYTES: usize = 64 * 1024;
 /// mid-parse, say) are dropped for a full parse instead of kept.
 const MAX_PENDING_EDITS: usize = 1024;
 
+/// A parse landed on `entity`: its [`SyntaxTree`] has a new tree.
+///
+/// A parse that fails triggers nothing (it logs a warning); its entity just
+/// loses [`Parsing`].
+#[derive(EntityEvent, Clone, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Debug, PartialEq)]
+pub struct SyntaxTreeUpdated {
+    pub entity: Entity,
+    /// The rows the parse's edits touched, end exclusive; `None` when the
+    /// whole tree is new (a first or full parse).
+    pub changed_rows: Option<Range<u32>>,
+}
+
+/// On an entity while a parse of its text is running. Removed when the parse
+/// lands or fails, or when the entity loses its grammar, source or tree.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Debug, Default)]
+pub struct Parsing;
+
 impl SyntaxTree {
+    /// The latest parsed tree, shifted by the edits reported since.
+    pub fn tree(&self) -> Option<&ts::Tree> {
+        self.tree.as_ref()
+    }
+
+    /// The source version the tree was parsed from.
+    pub fn content_version(&self) -> u64 {
+        self.content_version
+    }
+
+    /// Bumped each time a new tree lands (or the tree is cleared).
+    pub fn tree_version(&self) -> u64 {
+        self.tree_version
+    }
+
     /// Records a change to the source text. Call it for every edit, in
     /// order, before the source reports its new version.
     ///
-    /// Call it through `bypass_change_detection` to keep `Changed<SyntaxTree>`
-    /// meaning "a new tree landed".
+    /// Call it through `bypass_change_detection`: an edit isn't a new tree
+    /// (those are announced by [`SyntaxTreeUpdated`]).
     pub fn edit(&mut self, edit: ts::InputEdit) {
         if self.tree.is_none() && !self.parsing {
             // The next parse is a full one; nothing to keep.
@@ -131,6 +168,15 @@ impl SyntaxTree {
         }
     }
 
+    /// The running parse will never land (its entity lost a grammar,
+    /// source or tree): forget it, and parse in full next time.
+    fn abandon_parse(&mut self) {
+        self.parsing = false;
+        self.needs_full_parse = true;
+        self.pending_rows = None;
+        self.edits.clear();
+    }
+
     /// A parse of `content_version` produced no tree: keep the old one,
     /// re-parse it all next time, and don't retry this version.
     fn fail_parse(&mut self, content_version: u64) {
@@ -142,7 +188,7 @@ impl SyntaxTree {
 
     /// Takes a finished parse's tree, replaying the edits reported while
     /// it ran so it matches the text again.
-    fn finish_parse(&mut self, mut tree: ts::Tree, content_version: u64, rows: Option<(u32, u32)>) {
+    fn finish_parse(&mut self, mut tree: ts::Tree, content_version: u64) {
         for edit in &self.edits {
             tree.edit(edit);
         }
@@ -151,7 +197,6 @@ impl SyntaxTree {
         self.tree = Some(tree);
         self.content_version = content_version;
         self.tree_version = self.tree_version.wrapping_add(1);
-        self.dirty_rows = rows;
     }
 }
 
@@ -171,7 +216,26 @@ impl Default for ParseState {
     }
 }
 
+/// A parse target lost a part `parse_dirty` needs: drop its running parse
+/// (the task is cancelled when dropped) and its [`Parsing`] marker.
+pub(crate) fn abandon_parse_on_remove<C: Component>(
+    removed: On<Remove<C>>,
+    mut targets: Query<(&mut ParseState, Option<&mut SyntaxTree>), With<Parsing>>,
+    mut commands: Commands,
+) {
+    let entity = removed.event().entity;
+    let Ok((mut state, syntax)) = targets.get_mut(entity) else {
+        return;
+    };
+    *state = ParseState::Idle(None);
+    if let Some(mut syntax) = syntax {
+        syntax.bypass_change_detection().abandon_parse();
+    }
+    commands.entity(entity).try_remove::<Parsing>();
+}
+
 pub(crate) fn parse_dirty(
+    mut commands: Commands,
     mut targets: Query<(
         Entity,
         &TreeSitterGrammar,
@@ -217,6 +281,7 @@ pub(crate) fn parse_dirty(
                     content_version: source_version,
                     dirty_rows,
                 };
+                commands.entity(entity).try_insert(Parsing);
             }
             ParseState::InFlight {
                 task,
@@ -230,9 +295,14 @@ pub(crate) fn parse_dirty(
                 let content_version = *content_version;
                 let dirty_rows = *dirty_rows;
                 *state = ParseState::Idle(Some(parser));
+                commands.entity(entity).try_remove::<Parsing>();
 
                 if let Some(tree) = tree {
-                    syntax.finish_parse(tree, content_version, dirty_rows);
+                    syntax.finish_parse(tree, content_version);
+                    commands.trigger(SyntaxTreeUpdated {
+                        entity,
+                        changed_rows: dirty_rows.map(|(lo, hi)| lo..hi.saturating_add(1)),
+                    });
                 } else {
                     warn!("tree-sitter: parsing {entity}'s text failed; keeping its old tree");
                     syntax.bypass_change_detection().fail_parse(content_version);

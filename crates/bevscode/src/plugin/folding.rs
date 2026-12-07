@@ -88,10 +88,10 @@ pub(crate) fn spawn_fold_detect_tasks(
         if busy.contains(&entity) {
             continue;
         }
-        let Some(tree) = syntax_tree.tree.as_ref() else {
+        let Some(tree) = syntax_tree.tree() else {
             continue;
         };
-        let tree_version = syntax_tree.tree_version as usize;
+        let tree_version = syntax_tree.tree_version() as usize;
         if version.is_some_and(|v| v.0 == Some(tree_version)) {
             continue;
         }
