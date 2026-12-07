@@ -975,6 +975,34 @@ the way span decorations are.
   (design D8), freeing `bevscode` for the styled layer on Feathers. Code,
   features and behaviour are unchanged.
 
+### The styled `bevscode` crate
+
+- New `bevscode` crate: the styled layer on Bevy's Feathers (design D5),
+  for the editor and markdown views (the terminal joins in item 25).
+  - `bevscode::tokens`: `bevscode.editor.*`, `bevscode.diagnostic.*`,
+    `bevscode.syntax.*` and `bevscode.markdown.*` design tokens.
+  - `extend_dark_theme(&mut ThemeProps)` / `dark_theme()`: Feathers' dark
+    theme with them (dark presets; a light theme sets its own syntax tokens
+    or none). Control flow has its own token (`bevscode.syntax.control`),
+    so one keyword token keeps the light preset's purple `if`. Editor background and text follow Feathers' pane
+    surface and text. Decoration and markdown accent colours stay derived.
+  - `ThemedEditor` / `ThemedMarkdown`: mark a widget and `BevscodePlugin`
+    writes the theme's colours into it. This happens on a theme change, on
+    marking, and when its `ThemeContext` changes or goes. A token the theme lacks
+    falls back to the widget's own colour (`theme_color`), not Feathers'
+    fuchsia.
+  - `code_editor()` / `markdown(source)`: scene functions (`spawn_scene`)
+    for a themed editor with its gutter, and a themed markdown view.
+  - `ThemedBackground { token, fallback }`: a node background from a token
+    with a fallback; the editor scene's row uses it, so the gutter sits on
+    the editor's colour.
+  - `BevscodePlugin` adds no other crate's plugins. It inits an empty
+    `UiTheme` when Feathers isn't there, so a theme inserted later applies.
+- A layering test (`cargo metadata --no-deps` and `Cargo.lock`) keeps Feathers out of every crate but
+  `bevscode`, and keeps tempera, `bevy_resvg` and `bevy_ui_text_input`
+  out of the workspace.
+- `CodeEditor` derives `Clone`, `Copy` and `Debug`, so scenes can hold it.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

@@ -17,6 +17,7 @@ Embeddable text editing and rendering plugins for Bevy. Drop them into any app a
 | **[`bevy_tree_sitter`](crates/bevy_tree_sitter)** | Tree-sitter incremental syntax highlighting. | [![crates.io](https://img.shields.io/crates/v/bevy_tree_sitter.svg)](https://crates.io/crates/bevy_tree_sitter) [![docs.rs](https://docs.rs/bevy_tree_sitter/badge.svg)](https://docs.rs/bevy_tree_sitter) |
 | **[`bevy_lsp`](crates/bevy_lsp)** | Async LSP transport. Responses arrive as Bevy messages. | [![crates.io](https://img.shields.io/crates/v/bevy_lsp.svg)](https://crates.io/crates/bevy_lsp) [![docs.rs](https://docs.rs/bevy_lsp/badge.svg)](https://docs.rs/bevy_lsp) |
 | **[`bevy_code_editor`](crates/bevy_code_editor)** | Code editor (unstyled): multi-cursor, folding, brackets, line numbers, LSP UI. | [![crates.io](https://img.shields.io/crates/v/bevy_code_editor.svg)](https://crates.io/crates/bevy_code_editor) [![docs.rs](https://docs.rs/bevy_code_editor/badge.svg)](https://docs.rs/bevy_code_editor) |
+| **[`bevscode`](crates/bevscode)** | Styled layer on Feathers: theme tokens, a dark-theme extension and scene functions for the editor and markdown views. | [![crates.io](https://img.shields.io/crates/v/bevscode.svg)](https://crates.io/crates/bevscode) [![docs.rs](https://docs.rs/bevscode/badge.svg)](https://docs.rs/bevscode) |
 | **[`bevsterm`](crates/bevsterm)** | PTY-backed terminal widget. | *(not published — wezterm deps not on crates.io)* |
 
 ## Bevy compatibility
