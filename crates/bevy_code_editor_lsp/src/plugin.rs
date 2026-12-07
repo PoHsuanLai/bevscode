@@ -30,6 +30,7 @@ impl EditorLspPlugin {
 impl Plugin for EditorLspPlugin {
     fn build(&self, app: &mut App) {
         crate::commands::register(app);
+        add_context_menu_entries(app);
         app.register_type::<crate::settings::LspConfig>()
             .register_type::<crate::settings::Suggest>();
 
@@ -241,4 +242,56 @@ impl Plugin for EditorLspPlugin {
             "`bevy_code_editor::completion::CompletionPlugin` (in `CodeEditorPlugins`)",
         );
     }
+}
+
+/// The editor context menu's language-server entries, VS Code's: Go to
+/// Definition and Find References; Rename Symbol, Format Document and
+/// Quick Fix.
+fn add_context_menu_entries(app: &mut App) {
+    use crate::commands::*;
+    use bevy_code_editor::context_menu::{groups, ContextMenuAppExt};
+    app.add_context_menu_entry(
+        "lsp.goto_definition",
+        "Go to Definition",
+        groups::NAVIGATE,
+        trigger(|entity| GotoDefinition {
+            entity,
+            char_index: None,
+        }),
+    )
+    .add_context_menu_entry(
+        "lsp.find_references",
+        "Find All References",
+        groups::NAVIGATE,
+        trigger(|entity| FindReferences {
+            entity,
+            char_index: None,
+        }),
+    )
+    .add_context_menu_entry(
+        "lsp.rename",
+        "Rename Symbol",
+        groups::MODIFY,
+        trigger(|entity| RenameSymbol { entity }),
+    )
+    .add_context_menu_entry(
+        "lsp.format_document",
+        "Format Document",
+        groups::MODIFY,
+        trigger(|entity| FormatDocument { entity }),
+    )
+    .add_context_menu_entry(
+        "lsp.quick_fix",
+        "Quick Fix...",
+        groups::MODIFY,
+        trigger(|entity| RequestCodeActions { entity }),
+    );
+}
+
+/// A context menu action triggering the event `make` builds for the editor.
+fn trigger<E>(make: fn(Entity) -> E) -> impl Fn(In<Entity>, Commands)
+where
+    E: for<'a> Event<Trigger<'a>: Default>,
+{
+    move |In(editor), mut commands| commands.trigger(make(editor))
 }

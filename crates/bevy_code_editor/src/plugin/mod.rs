@@ -77,6 +77,7 @@ pub struct CodeEditorPlugin;
 impl Plugin for CodeEditorPlugin {
     fn build(&self, app: &mut App) {
         register_editor_types(app);
+        crate::context_menu::build(app);
 
         app.configure_sets(Update, (InputSet, ApplyStateSet).chain());
         // The editor applies queued commands in `PostUpdate`: bevy_code_editor takes

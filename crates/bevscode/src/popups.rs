@@ -29,8 +29,8 @@ use bevy_code_editor::popup::TextAnchor;
 use bevy_code_editor::prelude::{CodeEditor, CursorState};
 use bevy_code_editor_lsp::commands::ApplyCodeAction;
 use bevy_code_editor_lsp::lsp_ui::{
-    HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup,
-    RenameField,
+    CodeActionGroup, HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspRenamePopup,
+    LspSignatureHelpPopup, RenameField,
 };
 use bevy_code_editor_lsp::settings::LspConfig;
 use bevy_markdown::{MarkdownFonts, MarkdownSource};
@@ -53,6 +53,11 @@ pub struct PopupCard;
 pub struct PopupRow {
     pub index: usize,
 }
+
+/// A group's heading in a drawn list (code actions by kind): not a row.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Debug, Clone)]
+pub struct PopupHeading;
 
 /// Above Feathers' menus (100) and dialogs (99): a popup belongs to the
 /// editor the pointer and keys are in.
@@ -357,6 +362,9 @@ pub(crate) struct ListRow {
     label: String,
     after_label: Option<String>,
     end: Option<String>,
+    /// A group's heading, drawn above the row (code actions by kind); not
+    /// a row itself, so the rows keep their indices.
+    heading: Option<String>,
 }
 
 impl ListRow {
@@ -455,6 +463,29 @@ fn spawn_list(
     let no_wrap = || TextLayout::no_wrap();
     for (i, row_content) in content.rows.iter().enumerate() {
         let index = content.first + i;
+        if let Some(heading) = &row_content.heading {
+            card.spawn((
+                PopupHeading,
+                Node {
+                    padding: UiRect {
+                        left: px(8),
+                        right: px(8),
+                        top: px(if i == 0 { 2 } else { 6 }),
+                        bottom: px(2),
+                    },
+                    ..default()
+                },
+            ))
+            .with_child((
+                Text::new(heading.clone()),
+                TextFont {
+                    font_size: FontSize::Px(FONT_SIZE - 2.0),
+                    ..cx.font()
+                },
+                dim_text(),
+                no_wrap(),
+            ));
+        }
         let mut row = card.spawn((
             PopupRow { index },
             Node {
@@ -520,6 +551,7 @@ impl PopupView for CompletionMenu {
                 label: entry.label.clone(),
                 after_label: entry.label_detail.clone(),
                 end: entry.description.clone().or_else(|| entry.detail.clone()),
+                heading: None,
             })
             .collect::<Vec<_>>();
         let active = self.active().checked_sub(first).filter(|&a| a < rows.len());
@@ -594,10 +626,15 @@ impl PopupView for LspCodeActionsPopup {
         if !self.is_visible() {
             return None;
         }
+        // The actions come grouped by kind (`group_code_actions`); each
+        // group is headed when there's more than one.
+        let groups: Vec<CodeActionGroup> = self.actions.iter().map(CodeActionGroup::of).collect();
+        let headed = groups.windows(2).any(|pair| pair[0] != pair[1]);
         let rows = self
             .actions
             .iter()
-            .map(|action| {
+            .enumerate()
+            .map(|(i, action)| {
                 let title = match action {
                     bevy_code_editor_lsp::lsp_ui::CodeActionOrCommand::Action(action) => {
                         &action.title
@@ -606,7 +643,11 @@ impl PopupView for LspCodeActionsPopup {
                         &command.title
                     }
                 };
-                ListRow::new(title.clone())
+                let starts_group = i == 0 || groups[i - 1] != groups[i];
+                ListRow {
+                    heading: (headed && starts_group).then(|| groups[i].label().to_string()),
+                    ..ListRow::new(title.clone())
+                }
             })
             .collect::<Vec<_>>();
         let active = Some(self.selected_index).filter(|&a| a < rows.len());
@@ -880,6 +921,7 @@ impl PopupView for LspRenamePopup {
 pub(crate) fn add_systems(app: &mut App, set: impl SystemSet + Copy) {
     app.register_type::<PopupCard>()
         .register_type::<PopupRow>()
+        .register_type::<PopupHeading>()
         .add_systems(
             PostUpdate,
             (

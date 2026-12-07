@@ -193,6 +193,64 @@ fn code_actions_show_at_their_anchor_and_close() {
     assert!(app.world().get_entity(anchor).is_err(), "anchor despawned");
 }
 
+fn action(title: &str, kind: &str) -> CodeActionOrCommand {
+    CodeActionOrCommand::Action(Box::new(lsp_types::CodeAction {
+        title: title.into(),
+        kind: Some(lsp_types::CodeActionKind::from(kind.to_string())),
+        ..default()
+    }))
+}
+
+/// 32e: code actions of more than one kind are headed by group, as VS
+/// Code's light bulb menu; the headings aren't rows.
+#[test]
+fn code_actions_are_headed_by_kind() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    let mut actions = vec![
+        action("Extract into variable", "refactor.extract"),
+        action("Add missing import", "quickfix"),
+        action("Organize imports", "source.organizeImports"),
+    ];
+    bevy_code_editor_lsp::lsp_ui::group_code_actions(&mut actions);
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(LspCodeActionsPopup {
+            actions,
+            anchor: Some(0),
+            ..default()
+        });
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    assert_eq!(
+        texts(&app, card),
+        [
+            "Quick Fix",
+            "Add missing import",
+            "Refactor",
+            "Extract into variable",
+            "Source Action",
+            "Organize imports"
+        ]
+    );
+    assert_eq!(
+        rows(&app, card).iter().map(|r| r.1).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+
+    // One kind: no heading.
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(LspCodeActionsPopup {
+            actions: vec![action("Add missing import", "quickfix")],
+            anchor: Some(0),
+            ..default()
+        });
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    assert_eq!(texts(&app, card), ["Add missing import"]);
+}
+
 #[test]
 fn clicking_a_row_applies_it_and_a_press_stays_off_the_editor() {
     #[derive(Resource, Default)]
@@ -720,7 +778,10 @@ fn pipeline_app() -> App {
         ))
         .add_plugins(bevy_code_editor_lsp::EditorLspPlugin)
         .add_plugins((bevy_markdown::BevyMarkdownPlugin, bevscode::BevscodePlugin))
-        .add_plugins(bevy::ui_widgets::popover::PopoverPlugin)
+        .add_plugins((
+            bevy::ui_widgets::popover::PopoverPlugin,
+            bevy::ui_widgets::MenuPlugin,
+        ))
         .add_plugins((
             bevy::input_focus::InputDispatchPlugin,
             bevy_instanced_text::InstancedTextPlugin,

@@ -2759,3 +2759,106 @@ fn escape_closes_a_rename_popup_with_no_field() {
         .is_visible());
     assert!(app.world().get::<ModalOpen>(editor).is_none());
 }
+
+/// The adapter adds VS Code's language-server entries to the editor's
+/// context menu, before its Cut, Copy and Paste, each triggering the
+/// adapter's command for the editor.
+#[test]
+fn the_context_menu_has_the_language_server_entries() {
+    use bevy_code_editor::context_menu::{groups, EditorContextMenuEntries};
+    use bevy_code_editor_lsp::commands::{FindReferences, RenameSymbol};
+
+    #[derive(Resource, Default)]
+    struct Triggered(Vec<String>);
+
+    let mut app = make_editor_lsp_app_with(|app| {
+        app.init_resource::<Triggered>()
+            .add_observer(|r: On<RenameSymbol>, mut t: ResMut<Triggered>| {
+                t.0.push(format!("rename {}", r.entity));
+            })
+            .add_observer(|r: On<FindReferences>, mut t: ResMut<Triggered>| {
+                t.0.push(format!("references {} {:?}", r.entity, r.char_index));
+            });
+    });
+    let entries = app.world().resource::<EditorContextMenuEntries>();
+    let menu: Vec<(&str, u32)> = entries
+        .in_order()
+        .into_iter()
+        .map(|(_, e)| (e.id, e.group))
+        .collect();
+    assert_eq!(
+        menu,
+        [
+            ("lsp.goto_definition", groups::NAVIGATE),
+            ("lsp.find_references", groups::NAVIGATE),
+            ("lsp.rename", groups::MODIFY),
+            ("lsp.format_document", groups::MODIFY),
+            ("lsp.quick_fix", groups::MODIFY),
+            ("editor.cut", groups::CLIPBOARD),
+            ("editor.copy", groups::CLIPBOARD),
+            ("editor.paste", groups::CLIPBOARD),
+        ]
+    );
+    let action = |id: &str| {
+        let entries = app.world().resource::<EditorContextMenuEntries>();
+        entries.0.iter().find(|e| e.id == id).unwrap().action
+    };
+    let (rename, references) = (action("lsp.rename"), action("lsp.find_references"));
+    let editor = spawn_focused_code_editor(&mut app, "fn f() {}");
+    app.world_mut().run_system_with(rename, editor).unwrap();
+    app.world_mut().run_system_with(references, editor).unwrap();
+    assert_eq!(
+        app.world().resource::<Triggered>().0,
+        [
+            format!("rename {editor}"),
+            format!("references {editor} None")
+        ]
+    );
+}
+
+/// Any press on the text closes the hover: a right-click opens the context
+/// menu where the hover was (it stayed open over the menu).
+#[test]
+fn a_right_click_closes_the_hover() {
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::{Pointer, PointerPress};
+    use bevy::picking::pointer::{Location, PointerButton, PointerId};
+    use bevy_code_editor_lsp::lsp_ui::LspHoverPopup;
+    use bevy_lsp::HoverContent;
+
+    let mut app = make_editor_lsp_app();
+    let (_, editor, _) = attach_editor_with_encoding(&mut app, "fn main() {}", None);
+    app.world_mut()
+        .get_mut::<LspHoverPopup>(editor)
+        .unwrap()
+        .show(
+            HoverContent {
+                content: "fn main()".into(),
+                kind: lsp_types::MarkupKind::PlainText,
+                range: None,
+            }
+            .into(),
+        );
+    let target = bevy::window::WindowRef::Primary
+        .normalize(Some(Entity::PLACEHOLDER))
+        .unwrap();
+    app.world_mut().trigger(PointerPress {
+        entity: editor,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(target),
+                position: Vec2::ZERO,
+            },
+        ),
+        button: PointerButton::Secondary,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        count: 1,
+    });
+    app.world_mut().flush();
+    assert!(!app
+        .world()
+        .get::<LspHoverPopup>(editor)
+        .unwrap()
+        .is_visible());
+}

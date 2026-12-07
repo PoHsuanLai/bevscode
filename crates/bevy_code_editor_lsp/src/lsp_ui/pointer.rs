@@ -209,8 +209,9 @@ pub fn on_pointer_out_for_hover(
     hover_lifecycle.arm_dismiss(ms);
 }
 
-/// A primary-button press on the text (a click, Alt+click, Ctrl+click)
-/// closes the hover popup; a press on the popup itself doesn't.
+/// A press on the text (a click, Alt+click, Ctrl+click, the right-click
+/// that opens the context menu) closes the hover popup; a press on the
+/// popup itself doesn't.
 pub fn dismiss_hover_on_press(
     trigger: On<PointerPress>,
     mut editors: Query<
@@ -221,9 +222,6 @@ pub fn dismiss_hover_on_press(
         With<CodeEditor>,
     >,
 ) {
-    if trigger.event().button != PointerButton::Primary {
-        return;
-    }
     let Ok((mut hover, mut lifecycle)) = editors.get_mut(trigger.event().entity) else {
         return;
     };
