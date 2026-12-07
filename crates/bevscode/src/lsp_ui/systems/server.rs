@@ -11,7 +11,7 @@ use super::super::state::{
     LspDebounceTimers, LspDocumentHighlights, LspHoverPopup, LspInlayHints, LspRenamePopup,
     LspSignatureHelpPopup, RenameLifecycle, SignatureLifecycle,
 };
-use super::diagnostics::DiagnosticMarker;
+use super::diagnostics::LspDiagnostics;
 use crate::completion::CompletionMenu;
 use bevy_lsp::{
     LspAttachedDocuments, LspMethod, LspRequestFailed, LspServerCrashed, LspServerInitFailed,
@@ -129,7 +129,7 @@ pub fn on_lsp_server_crashed(
     trigger: On<LspServerCrashed>,
     mut commands: Commands,
     attached_query: Query<&LspAttachedDocuments>,
-    diagnostics_q: Query<(Entity, &DiagnosticMarker)>,
+    mut diagnostics_q: Query<(&mut crate::diagnostics::Diagnostics, &mut LspDiagnostics)>,
     mut query: Query<CrashedServerRow, With<CodeEditor>>,
 ) {
     let ev = trigger.event();
@@ -141,11 +141,10 @@ pub fn on_lsp_server_crashed(
     }
     targets.push(ev.entity);
 
-    for (marker_entity, marker) in diagnostics_q.iter() {
-        if targets.contains(&marker.editor) {
-            commands
-                .entity(marker_entity)
-                .queue_silenced(bevy::ecs::system::entity_command::despawn());
+    for &target in &targets {
+        if let Ok((mut diagnostics, mut lsp)) = diagnostics_q.get_mut(target) {
+            diagnostics.clear();
+            lsp.0.clear();
         }
     }
 

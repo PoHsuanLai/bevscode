@@ -108,7 +108,7 @@ pub(crate) fn init_lsp_components_on_document_of(
         return;
     }
     commands.entity(entity).insert_if_new((
-        crate::settings::DiagnosticColors::default(),
+        crate::lsp_ui::systems::LspDiagnostics::default(),
         crate::settings::Suggest::default(),
         crate::settings::LspConfig::default(),
         crate::completion::CompletionMenu::default(),

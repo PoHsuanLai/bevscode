@@ -89,18 +89,6 @@ impl Plugin for EditorLspPlugin {
                 .before(crate::input::queue_filter::filter_focused_queue),
         );
 
-        // Diagnostics drawn: glyph-margin markers and wavy underlines.
-        app.add_systems(
-            Update,
-            crate::plugin::gutter_decorations::sync_lsp_glyph_markers
-                .in_set(crate::plugin::ApplyStateSet),
-        );
-        app.add_systems(
-            PostUpdate,
-            crate::plugin::diagnostic_underlines::update_diagnostic_underlines
-                .in_set(crate::display_map::DecorationSystems),
-        );
-
         // Pointer: Ctrl+click definition, hover.
         {
             use crate::lsp_ui::pointer::*;

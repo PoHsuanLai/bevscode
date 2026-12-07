@@ -35,6 +35,8 @@ mod lsp;
 #[cfg(feature = "lsp")]
 mod suggest;
 
+/// Moved to [`crate::diagnostics`]; kept here for the old path.
+pub use crate::diagnostics::DiagnosticColors;
 pub use appearance::*;
 pub use auto_edit::*;
 pub use cursor::*;

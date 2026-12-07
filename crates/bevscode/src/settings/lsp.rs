@@ -94,24 +94,3 @@ impl Default for HoverConfig {
         }
     }
 }
-
-/// Per-entity LSP diagnostic colors.
-#[derive(Component, Clone, Debug, Serialize, Deserialize, Reflect)]
-#[reflect(Component, Default, Debug)]
-pub struct DiagnosticColors {
-    pub error: Color,
-    pub warning: Color,
-    pub info: Color,
-    pub hint: Color,
-}
-
-impl Default for DiagnosticColors {
-    fn default() -> Self {
-        Self {
-            error: Color::srgb_u8(245, 90, 90),
-            warning: Color::srgb(0.918, 0.706, 0.282),
-            info: Color::srgb(0.349, 0.706, 0.929),
-            hint: Color::srgb(0.631, 0.631, 0.671),
-        }
-    }
-}

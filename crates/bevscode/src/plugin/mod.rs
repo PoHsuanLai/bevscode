@@ -5,7 +5,6 @@ use bevy::prelude::*;
 pub mod brackets;
 pub mod copy_highlight;
 pub mod cursor;
-#[cfg(feature = "lsp")]
 pub mod diagnostic_underlines;
 pub mod editor_ui;
 pub mod folding;
@@ -197,7 +196,8 @@ impl PluginGroup for CodeEditorPlugins {
             .add(crate::gutter::GutterPlugin)
             .add(ScrollAnimatorPlugin)
             .add(crate::display_map::DisplayMapPlugin)
-            .add(crate::popup::PopupBehavioursPlugin);
+            .add(crate::popup::PopupBehavioursPlugin)
+            .add(crate::diagnostics::DiagnosticsPlugin);
         #[cfg(feature = "lsp")]
         let group = group.add(EditorLspPlugin);
         group

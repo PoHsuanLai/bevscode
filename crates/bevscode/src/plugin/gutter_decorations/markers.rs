@@ -46,8 +46,8 @@ pub enum GlyphKind {
 }
 
 /// Per-editor list of glyph-margin markers. Hosts mutate this
-/// directly; `sync_lsp_glyph_markers` also overwrites severity
-/// entries each time a fresh diagnostic batch lands.
+/// directly; the diagnostic kinds are rewritten from the editor's
+/// [`crate::diagnostics::Diagnostics`] whenever they change.
 #[derive(Component, Default, Clone, Reflect)]
 #[reflect(Component, Default)]
 pub struct GlyphMarkers(pub Vec<GlyphMarker>);

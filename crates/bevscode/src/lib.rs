@@ -156,6 +156,7 @@
 //! [`CodeEdit`](bevy_instanced_text_editor::CodeEdit) on it. bevscode has no
 //! keymap and no leafwing dependency; save and open are the app's.
 
+pub mod diagnostics;
 pub mod display_map;
 pub mod gutter;
 pub mod input;
@@ -217,10 +218,11 @@ pub mod prelude {
 
     #[cfg(feature = "lsp")]
     pub use crate::completion::{CompletionFilter, CompletionMenu, WordCompletion};
+    pub use crate::diagnostics::{Diagnostic, DiagnosticColors, Diagnostics, Severity};
     pub use crate::settings::{
         AutoEdit, BracketConfig, CursorLine, Folding, Guides, Indentation, Misc, RenderSettings,
         Rulers, ScrollConfig, SelectionConfig, SyntaxColors,
     };
     #[cfg(feature = "lsp")]
-    pub use crate::settings::{DiagnosticColors, LspConfig, Suggest};
+    pub use crate::settings::{LspConfig, Suggest};
 }
