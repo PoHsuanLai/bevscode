@@ -66,9 +66,13 @@ App::new()
   `MENU_BORDER`, `LISTROW_BG_SELECTED`, `TEXT_MAIN`, `TEXT_DIM`) with
   fallbacks, through `ThemedBackground`, `ThemedBorder` and `ThemedText`.
   The plugin inserts the adapter's `LspPopupsPresented`, so the popups
-  take their keys. It needs Bevy's `PopoverPlugin`, which `DefaultPlugins`
-  includes when Bevy's `bevy_ui_widgets` feature is on (Feathers turns it
-  on).
+  take their keys.
+- The editor's context menu (`context_menu`), on Bevy's `MenuPopup`: the
+  entries `bevy_code_editor::context_menu` lists, by group, with their keys.
+
+Popups and the menu need Bevy's `PopoverPlugin` and `MenuPlugin`, with or
+without `lsp`. Both are in `UiWidgetsPlugins`, which `DefaultPlugins`
+includes when Bevy's `bevy_ui_widgets` feature is on (Feathers turns it on).
 
 With `bevy_winit`, enable Bevy's `custom_cursor` feature (in Bevy's
 defaults): Feathers turns on custom cursors in `bevy_window`, and
@@ -76,5 +80,5 @@ defaults): Feathers turns on custom cursors in `bevy_window`, and
 
 `BevscodePlugin` adds no other crate's plugins. Add Feathers and the
 widgets' plugins yourself; it checks for `bevy_markdown::BevyMarkdownPlugin`
-(and, with `lsp`, Bevy's `PopoverPlugin`) when the app starts, and names
+and Bevy's `PopoverPlugin` and `MenuPlugin` when the app starts, and names
 what's missing.

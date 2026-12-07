@@ -13,6 +13,7 @@
 //! wait 0.5                 # seconds
 //! move 400 300             # the pointer, in the window's logical pixels
 //! click 400 300            # move, press and release the primary button
+//! rclick 400 300           # the same with the secondary button
 //! wheel -3                 # lines, at the pointer (negative scrolls down)
 //! shot completion.png      # save a frame
 //! ```
@@ -48,7 +49,7 @@ pub(crate) enum Step {
     Key(Chord),
     Type(String),
     Move(Vec2),
-    Click(Vec2),
+    Click(Vec2, PointerButton),
     Wheel(f32),
     Shot(PathBuf),
 }
@@ -108,7 +109,8 @@ fn parse_step(line: &str) -> Result<Step, String> {
         "key" => Ok(Step::Key(chord(rest)?)),
         "type" => Ok(Step::Type(unescape(rest)?)),
         "move" => Ok(Step::Move(point(rest)?)),
-        "click" => Ok(Step::Click(point(rest)?)),
+        "click" => Ok(Step::Click(point(rest)?, PointerButton::Primary)),
+        "rclick" => Ok(Step::Click(point(rest)?, PointerButton::Secondary)),
         "wheel" => Ok(Step::Wheel(number(rest)?)),
         "shot" if !rest.is_empty() => Ok(Step::Shot(PathBuf::from(rest))),
         "shot" => Err("`shot` takes a file name".into()),
@@ -308,11 +310,11 @@ fn do_step(world: &mut World, run: &mut ScriptRun, step: &Step) -> Result<bool, 
             pointer(world, run, *at, None)?;
             Ok(true)
         }
-        Step::Click(at) => {
+        Step::Click(at, button) => {
             let action = if run.begun {
-                PointerAction::Release(PointerButton::Primary)
+                PointerAction::Release(*button)
             } else {
-                PointerAction::Press(PointerButton::Primary)
+                PointerAction::Press(*button)
             };
             if !run.begun {
                 pointer(world, run, *at, None)?;
@@ -417,7 +419,10 @@ mod tests {
             }
         );
         assert_eq!(script.steps[2].1, Step::Type("22\n".into()));
-        assert_eq!(script.steps[3].1, Step::Click(Vec2::new(10.0, 20.0)));
+        assert_eq!(
+            script.steps[3].1,
+            Step::Click(Vec2::new(10.0, 20.0), PointerButton::Primary)
+        );
 
         assert_eq!(
             Script::parse("wait 1\nfly away").unwrap_err(),
@@ -547,5 +552,18 @@ mod tests {
             actions(&app),
             [(Vec2::new(30.0, 40.0), "Release(Primary)".to_string())]
         );
+    }
+
+    #[test]
+    fn rclick_presses_the_secondary_button() {
+        let mut app = app("rclick 30 40");
+        let mut reader = Reader::<PointerInput>::new();
+        app.update();
+        let actions: Vec<String> = reader
+            .read(&app)
+            .into_iter()
+            .map(|p| format!("{:?}", p.action))
+            .collect();
+        assert_eq!(actions.last().map(String::as_str), Some("Press(Secondary)"));
     }
 }

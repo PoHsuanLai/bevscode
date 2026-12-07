@@ -29,6 +29,8 @@ pub fn on_lsp_code_actions(
         return;
     }
     action_state.actions = ev.actions.clone();
+    // Grouped before the cut, so quick fixes aren't the ones cut.
+    super::super::state::group_code_actions(&mut action_state.actions);
     action_state
         .actions
         .truncate(super::super::state::CODE_ACTIONS_MAX);

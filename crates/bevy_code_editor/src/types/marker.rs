@@ -12,6 +12,7 @@ use bevy::prelude::*;
     bevy::text::TextLayout = bevy::text::TextLayout::no_wrap(),
     crate::types::brackets::BracketMatchState,
     crate::types::goto_line::GotoLineState,
+    crate::context_menu::EditorContextMenu,
     // Appearance: Bevy's colour components, and the editor's decorations
     // derived from them (`settings::appearance`).
     bevy::ui::BackgroundColor = bevy::ui::BackgroundColor(crate::settings::DEFAULT_BACKGROUND),

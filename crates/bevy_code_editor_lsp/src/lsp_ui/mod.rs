@@ -31,9 +31,9 @@ pub mod prelude {
     };
 
     pub use super::state::{
-        LspCodeActionsPopup, LspDebounceTimers, LspDidChangeBatcher, LspDocumentHighlights,
-        LspHoverPopup, LspInlayHints, LspRenamePopup, LspSignatureHelpPopup, PendingLspRequest,
-        RenameField,
+        group_code_actions, CodeActionGroup, LspCodeActionsPopup, LspDebounceTimers,
+        LspDidChangeBatcher, LspDocumentHighlights, LspHoverPopup, LspInlayHints, LspRenamePopup,
+        LspSignatureHelpPopup, PendingLspRequest, RenameField,
     };
 
     pub use super::event_listeners::{
@@ -62,9 +62,9 @@ pub use lifecycle::{
 pub use server_requests::LspWorkspaceSettings;
 pub use session::{attach_lsp, DocumentSaved, LspReady};
 pub use state::{
-    LspCodeActionsPopup, LspDebounceTimers, LspDidChangeBatcher, LspDocumentHighlights,
-    LspHoverPopup, LspInlayHints, LspRenamePopup, LspSignatureHelpPopup, PendingLspRequest,
-    RenameField,
+    group_code_actions, CodeActionGroup, LspCodeActionsPopup, LspDebounceTimers,
+    LspDidChangeBatcher, LspDocumentHighlights, LspHoverPopup, LspInlayHints, LspRenamePopup,
+    LspSignatureHelpPopup, PendingLspRequest, RenameField,
 };
 pub use systems::{
     sync_lsp_document, LocationType, LspDiagnostics, MultipleLocations, NavigateToFile,

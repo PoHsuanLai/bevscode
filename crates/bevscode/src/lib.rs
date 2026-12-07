@@ -11,6 +11,7 @@
 //!   themed.
 //! - The editor gutter's drawing: icon images on its `GutterIcon` nodes and
 //!   turning chevrons on its fold toggles ([`gutter`]).
+//! - The editor's context menu, on Bevy's `MenuPopup` ([`context_menu`]).
 //! - With the `lsp` feature, views of the language-server adapter's popups
 //!   (`popups`): completion, hover, signature help, code actions and the
 //!   rename field.
@@ -38,6 +39,7 @@
 use bevy::feathers::theme::UiTheme;
 use bevy::prelude::*;
 
+pub mod context_menu;
 pub mod fields;
 pub mod gutter;
 #[cfg(feature = "lsp")]
@@ -61,8 +63,8 @@ pub enum BevscodeSystems {
     SyncTheme,
     /// Gutter icons and chevrons drawn. In `PostUpdate`, before UI layout.
     Gutter,
-    /// With the `lsp` feature, popup cards spawned, rebuilt or despawned
-    /// from the adapter's popup state. In `PostUpdate`, after the editor's
+    /// The editor context menu, and with the `lsp` feature the adapter's
+    /// popup cards, spawned, rebuilt or despawned from their state. In `PostUpdate`, after the editor's
     /// edits are applied and before the theme sync and UI layout.
     Popups,
 }
@@ -74,14 +76,15 @@ pub enum BevscodeSystems {
 /// and draws the editor gutter's icons and fold chevrons (when the app has
 /// image assets), and an editor's go-to-line box while it's open. Its text
 /// fields (go to line, rename) are Bevy's `TextInput`: they take keys with
-/// `TextInputPlugin`, in `UiWidgetsPlugins`.
+/// `TextInputPlugin`, in `UiWidgetsPlugins`. It draws each editor's context
+/// menu with Bevy's `MenuPopup` (`MenuPlugin`).
 ///
 /// With the `lsp` feature it also draws the language-server adapter's
 /// popups, and inserts the adapter's `LspPopupsPresented` so they take keys.
-/// The cards are placed by Bevy's `PopoverPlugin`, in `UiWidgetsPlugins`,
-/// which `DefaultPlugins` adds when Bevy's `bevy_ui_widgets` feature is on
-/// (Feathers turns it on). An app without it adds it; the plugin names it
-/// at startup if it's missing.
+/// Cards and the menu are placed by Bevy's `PopoverPlugin`. Both plugins are
+/// in `UiWidgetsPlugins`, which `DefaultPlugins` adds when Bevy's
+/// `bevy_ui_widgets` feature is on (Feathers turns it on). An app without
+/// it adds them; the plugin names them at startup if they're missing.
 pub struct BevscodePlugin;
 
 impl Plugin for BevscodePlugin {
@@ -134,16 +137,17 @@ impl Plugin for BevscodePlugin {
                     .chain()
                     .in_set(BevscodeSystems::Gutter),
             );
+        app.configure_sets(
+            PostUpdate,
+            BevscodeSystems::Popups
+                .after(bevy_code_editor::input::queue_filter::AfterEditSet)
+                .before(BevscodeSystems::SyncTheme)
+                .before(bevy::ui::UiSystems::Prepare),
+        );
+        context_menu::add_systems(app, BevscodeSystems::Popups);
         #[cfg(feature = "lsp")]
         {
-            app.configure_sets(
-                PostUpdate,
-                BevscodeSystems::Popups
-                    .after(bevy_code_editor::input::queue_filter::AfterEditSet)
-                    .before(BevscodeSystems::SyncTheme)
-                    .before(bevy::ui::UiSystems::Prepare),
-            )
-            .init_resource::<bevy_code_editor_lsp::lsp_ui::LspPopupsPresented>();
+            app.init_resource::<bevy_code_editor_lsp::lsp_ui::LspPopupsPresented>();
             popups::add_systems(app, BevscodeSystems::Popups);
         }
     }
@@ -156,13 +160,13 @@ impl Plugin for BevscodePlugin {
             "BevscodePlugin's markdown views need `bevy_markdown::BevyMarkdownPlugin`: \
              add it to the app. bevscode adds no other crate's plugins."
         );
-        #[cfg(feature = "lsp")]
         assert!(
-            app.is_plugin_added::<bevy::ui_widgets::popover::PopoverPlugin>(),
-            "BevscodePlugin's popup views (the `lsp` feature) need \
-             `bevy::ui_widgets::popover::PopoverPlugin`: add it, or \
-             `bevy::ui_widgets::UiWidgetsPlugins`, to the app. bevscode adds no \
-             other crate's plugins."
+            app.is_plugin_added::<bevy::ui_widgets::popover::PopoverPlugin>()
+                && app.is_plugin_added::<bevy::ui_widgets::MenuPlugin>(),
+            "BevscodePlugin's popups and context menu need \
+             `bevy::ui_widgets::popover::PopoverPlugin` and `bevy::ui_widgets::MenuPlugin`: \
+             add them, or `bevy::ui_widgets::UiWidgetsPlugins`, to the app. bevscode adds \
+             no other crate's plugins."
         );
     }
 }

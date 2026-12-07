@@ -8,6 +8,7 @@
 
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
+use bevy_code_editor::context_menu::{EditorContextMenuEntries, OpenContextMenu};
 use bevy_code_editor::input::commands::{
     AddCursorAbove, AddCursorAtNextOccurrence, AddCursorBelow, FoldAll, RequestCompletion,
     ToggleFold, ToggleGotoLine, Unfold, UnfoldAll,
@@ -44,6 +45,8 @@ pub enum IdeAction {
     FindReferences,
     Format,
     CodeActions,
+    /// Open the editor's context menu at the caret.
+    ContextMenu,
     /// Focus the terminal, or back to the editor from it.
     ToggleTerminal,
 }
@@ -93,6 +96,10 @@ pub fn default_keymap() -> InputMap<IdeAction> {
             ButtonlikeChord::modified(ModifierKey::Shift, KeyCode::KeyF).with(ModifierKey::Alt),
         )
         .with(CodeActions, cmd(KeyCode::Period))
+        .with(
+            ContextMenu,
+            ButtonlikeChord::modified(ModifierKey::Shift, KeyCode::F10),
+        )
         .with(ToggleTerminal, ctrl(KeyCode::Backquote))
 }
 
@@ -158,7 +165,34 @@ pub fn run_actions(
             }),
             IdeAction::Format => commands.trigger(FormatDocument { entity }),
             IdeAction::CodeActions => commands.trigger(RequestCodeActions { entity }),
+            IdeAction::ContextMenu => commands.trigger(OpenContextMenu { entity }),
             IdeAction::ToggleTerminal => {}
         }
+    }
+}
+
+/// Show [`default_keymap`]'s keys beside the context menu's entries, as
+/// VS Code writes them. Fixed labels: a keymap rebound at run time sets its
+/// own with `EditorContextMenuEntries::set_keys`.
+pub fn label_context_menu_keys(entries: Option<ResMut<EditorContextMenuEntries>>) {
+    let Some(mut entries) = entries else {
+        return;
+    };
+    let cmd = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    for (id, keys) in [
+        ("lsp.goto_definition", "F12".to_string()),
+        ("lsp.find_references", "Shift+F12".to_string()),
+        ("lsp.rename", "F2".to_string()),
+        ("lsp.format_document", "Shift+Alt+F".to_string()),
+        ("lsp.quick_fix", format!("{cmd}+.")),
+        ("editor.cut", format!("{cmd}+X")),
+        ("editor.copy", format!("{cmd}+C")),
+        ("editor.paste", format!("{cmd}+V")),
+    ] {
+        entries.set_keys(id, keys);
     }
 }

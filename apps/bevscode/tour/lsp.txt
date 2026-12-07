@@ -76,3 +76,20 @@ wait 0.5
 shot 08_hover.png
 move 1100 300
 wait 0.5
+
+# The context menu: right-click `distance`, the language server's entries
+# first; Escape closes it and the editor has the keys again.
+rclick 160 235
+wait 0.5
+shot 09_context_menu.png
+key down
+key down
+wait 0.2
+shot 10_context_menu_keys.png
+# A second right-click, through real picking, moves the open menu.
+rclick 600 352
+wait 0.5
+shot 11_context_menu_moved.png
+key escape
+wait 0.3
+shot 12_context_menu_closed.png

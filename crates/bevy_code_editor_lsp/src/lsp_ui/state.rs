@@ -135,6 +135,63 @@ pub struct LspCodeActionsPopup {
     pub anchor: Option<usize>,
 }
 
+/// What a code action is for, as VS Code groups its light bulb menu: quick
+/// fixes, then refactorings, then source actions, then the rest (and bare
+/// commands).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+pub enum CodeActionGroup {
+    QuickFix,
+    Refactor,
+    Source,
+    Other,
+}
+
+impl CodeActionGroup {
+    /// The group of `action`, from its kind (`quickfix`, `refactor.*`,
+    /// `source.*`).
+    pub fn of(action: &bevy_lsp::CodeActionOrCommand) -> Self {
+        let bevy_lsp::CodeActionOrCommand::Action(action) = action else {
+            return Self::Other;
+        };
+        let kind = action.kind.as_ref().map_or("", |k| k.as_str());
+        let is = |base: &str| {
+            kind == base
+                || kind
+                    .strip_prefix(base)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        if is("quickfix") {
+            Self::QuickFix
+        } else if is("refactor") {
+            Self::Refactor
+        } else if is("source") {
+            Self::Source
+        } else {
+            Self::Other
+        }
+    }
+
+    /// The group's heading in the menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::QuickFix => "Quick Fix",
+            Self::Refactor => "Refactor",
+            Self::Source => "Source Action",
+            Self::Other => "More Actions",
+        }
+    }
+}
+
+/// Order `actions` by [`CodeActionGroup`], the server's preferred action
+/// first in its group, otherwise as the server sent them.
+pub fn group_code_actions(actions: &mut [bevy_lsp::CodeActionOrCommand]) {
+    let preferred = |action: &bevy_lsp::CodeActionOrCommand| match action {
+        bevy_lsp::CodeActionOrCommand::Action(action) => action.is_preferred == Some(true),
+        bevy_lsp::CodeActionOrCommand::Command(_) => false,
+    };
+    actions.sort_by_key(|action| (CodeActionGroup::of(action), !preferred(action)));
+}
+
 impl LspCodeActionsPopup {
     pub fn is_visible(&self) -> bool {
         !self.actions.is_empty()
@@ -554,3 +611,51 @@ pub use super::lifecycle::{
     CodeActionsLifecycle, CompletionLifecycle, HoverLifecycle, PopupLifecycle, PopupLifecycleData,
     RenameLifecycle, SignatureLifecycle,
 };
+
+#[cfg(test)]
+mod code_action_tests {
+    use super::*;
+    use bevy_lsp::CodeActionOrCommand;
+
+    fn action(title: &str, kind: Option<&str>, preferred: bool) -> CodeActionOrCommand {
+        CodeActionOrCommand::Action(Box::new(CodeAction {
+            title: title.into(),
+            kind: kind.map(|k| CodeActionKind::from(k.to_string())),
+            is_preferred: preferred.then_some(true),
+            ..Default::default()
+        }))
+    }
+
+    fn title(action: &CodeActionOrCommand) -> &str {
+        match action {
+            CodeActionOrCommand::Action(a) => &a.title,
+            CodeActionOrCommand::Command(c) => &c.title,
+        }
+    }
+
+    /// Quick fixes, then refactorings, then source actions, then the rest;
+    /// the preferred first in its group, otherwise in the server's order.
+    #[test]
+    fn code_actions_are_grouped_by_kind() {
+        let mut actions = vec![
+            CodeActionOrCommand::Command(lsp_types::Command {
+                title: "run".into(),
+                command: "x".into(),
+                arguments: None,
+            }),
+            action("organize", Some("source.organizeImports"), false),
+            action("extract", Some("refactor.extract"), false),
+            action("fix a", Some("quickfix"), false),
+            action("inline", Some("refactor.inline"), false),
+            action("fix b", Some("quickfix"), true),
+            action("sourcery", Some("sourcery"), false),
+        ];
+        group_code_actions(&mut actions);
+        let titles: Vec<&str> = actions.iter().map(title).collect();
+        assert_eq!(
+            titles,
+            ["fix b", "fix a", "extract", "inline", "organize", "run", "sourcery"]
+        );
+        assert_eq!(CodeActionGroup::of(&actions[6]), CodeActionGroup::Other);
+    }
+}

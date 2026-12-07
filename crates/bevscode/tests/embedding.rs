@@ -22,6 +22,8 @@ use bevy_code_editor::settings::{
 use bevy_instanced_text::TextSelectionColor;
 use bevy_markdown::{CodeColors, Markdown, MarkdownColors, MarkdownSource};
 
+#[path = "embedding/context_menu.rs"]
+mod context_menu;
 #[cfg(feature = "lsp")]
 #[path = "embedding/popups.rs"]
 mod popups;
@@ -35,8 +37,12 @@ fn app(theme: ThemeProps) -> App {
     ))
     .insert_resource(UiTheme(theme))
     .add_plugins((bevy_markdown::BevyMarkdownPlugin, BevscodePlugin));
-    #[cfg(feature = "lsp")]
-    app.add_plugins(bevy::ui_widgets::popover::PopoverPlugin);
+    app.add_plugins((
+        bevy::ui_widgets::popover::PopoverPlugin,
+        bevy::ui_widgets::MenuPlugin,
+    ))
+    // Bevy's menus need it (`InputFocusPlugin`).
+    .init_resource::<bevy::input_focus::InputFocus>();
     app.finish();
     app
 }
@@ -294,9 +300,11 @@ fn a_theme_inserted_after_startup_applies() {
         MinimalPlugins,
         bevy_markdown::BevyMarkdownPlugin,
         BevscodePlugin,
-    ));
-    #[cfg(feature = "lsp")]
-    app.add_plugins(bevy::ui_widgets::popover::PopoverPlugin);
+        bevy::ui_widgets::popover::PopoverPlugin,
+        bevy::ui_widgets::MenuPlugin,
+    ))
+    // Bevy's menus need it (`InputFocusPlugin`).
+    .init_resource::<bevy::input_focus::InputFocus>();
     app.finish();
     let editor = app.world_mut().spawn((CodeEditor, ThemedEditor)).id();
     app.update();
@@ -713,4 +721,18 @@ fn the_go_to_line_box_follows_its_state() {
     app.update();
     assert!(boxes(&mut app).is_empty());
     assert!(app.world().get_entity(fields[0]).is_err());
+}
+
+/// The context menu needs Bevy's `MenuPlugin`, named at start-up, with or
+/// without the `lsp` feature.
+#[test]
+#[should_panic(expected = "MenuPlugin")]
+fn the_plugin_names_the_menu_plugin_when_missing() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_plugins((
+        bevy_markdown::BevyMarkdownPlugin,
+        bevy::ui_widgets::popover::PopoverPlugin,
+        BevscodePlugin,
+    ));
+    app.finish();
 }

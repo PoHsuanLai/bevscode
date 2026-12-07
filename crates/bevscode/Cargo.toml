@@ -20,6 +20,8 @@ bevy = { workspace = true, features = [
     "bevy_color",
     "bevy_curve",
     "bevy_feathers",
+    # The context menu: Bevy's menu, its items' pointer.
+    "bevy_picking",
     "bevy_scene",
     "bevy_text",
     "bevy_ui",
@@ -35,7 +37,7 @@ lsp-types = { workspace = true, optional = true }
 default = []
 # Views of the language-server adapter's popups (completion, hover,
 # signature help, code actions, rename).
-lsp = ["dep:bevy_code_editor_lsp", "dep:lsp-types", "bevy/bevy_picking"]
+lsp = ["dep:bevy_code_editor_lsp", "dep:lsp-types"]
 
 [dev-dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_window", "bevy_input_focus"] }

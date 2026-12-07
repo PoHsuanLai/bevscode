@@ -1555,6 +1555,35 @@ no caret movement, selection, clipboard or IME.
   `…` in completion labels drew as a missing glyph.
 - The tour goes to a line and renames a variable.
 
+### The editor's context menu, and code actions by kind
+
+A right-click in an editor did nothing; code actions came in the server's
+order.
+
+- `bevy_code_editor::context_menu`: a right-click on the text opens
+  `EditorContextMenu` at the pointer, first moving the caret to the
+  clicked char unless the click is in the selection (VS Code's rule), and
+  `OpenContextMenu` opens it at the caret. Its entries are
+  `EditorContextMenuEntries`, in groups with a separator between: the
+  editor adds Cut, Copy and Paste, the LSP adapter Go to Definition, Find
+  All References, Rename Symbol, Format Document and Quick Fix, and an app
+  adds its own (`ContextMenuAppExt::add_context_menu_entry`, a system run
+  with the editor) and shows their keys (`set_keys`).
+- bevscode draws it with Bevy's `MenuPopup` (`bevscode::context_menu`):
+  arrows, Home and End move between items, Enter, Space or a click runs
+  one, Escape or a click away closes it, and the editor gets focus back.
+  Typing with the menu open types nothing. `BevscodePlugin` now needs
+  Bevy's `MenuPlugin` as well as `PopoverPlugin` (both in
+  `UiWidgetsPlugins`), with or without the `lsp` feature.
+- The app binds Shift+F10 to open the menu at the caret and shows its
+  default keymap's keys beside the entries.
+- Code actions are grouped by kind, preferred first within a group, under
+  headings (Quick Fix, Refactor, Source Action, More Actions) when there is
+  more than one group (`CodeActionGroup`, `group_code_actions`).
+- A press of any button on the text closes the hover (a right-click left it
+  open over the menu).
+- `bevscode_headless` scripts take `rclick x y`; the tour opens the menu.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1859,3 +1888,12 @@ no caret movement, selection, clipboard or IME.
 - `bevy_instanced_text_editor`'s keyboard observer ignores keys bubbling up
   from a descendant: a host that relied on a child forwarding keys to the
   editor focuses the editor instead.
+- `BevscodePlugin` asserts `bevy::ui_widgets::MenuPlugin` (in
+  `UiWidgetsPlugins`), and `PopoverPlugin` without the `lsp` feature too.
+- `CodeEditor` requires `EditorContextMenu`; a right-click on an editor
+  moves its caret and opens it. An app that had its own right-click
+  behaviour leaves `EditorContextMenu` unread (nothing is drawn without
+  bevscode) or removes the entries it doesn't want from
+  `EditorContextMenuEntries`.
+- The code actions popup's `actions` are in group order
+  (`group_code_actions`), not the server's.
