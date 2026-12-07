@@ -248,7 +248,7 @@ pub(crate) fn turn_fold_chevrons(
 mod tests {
     use super::*;
 
-    /// Every embedded icon decodes to a white 96 px square (tinted by
+    /// Every embedded icon decodes to a white 32 px square (tinted by
     /// `ImageNode::color`).
     #[test]
     fn embedded_icons_decode() {
@@ -265,7 +265,7 @@ mod tests {
         ] {
             let handle = load_icon(&mut images, bytes);
             let image = images.get(&handle).unwrap();
-            assert_eq!(image.size(), UVec2::splat(96));
+            assert_eq!(image.size(), UVec2::splat(32));
             let data = image.data.as_ref().unwrap();
             let opaque: Vec<&[u8]> = data.chunks(4).filter(|px| px[3] == 255).collect();
             assert!(!opaque.is_empty());

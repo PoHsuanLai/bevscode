@@ -28,7 +28,13 @@ use bevy_markdown::MarkdownSource;
 use lsp_types::{Command, MarkupKind, ParameterInformation, ParameterLabel, SignatureInformation};
 
 fn app() -> App {
-    super::app(bevscode::dark_theme())
+    let mut app = super::app(bevscode::dark_theme());
+    // Pointer events bubble through `PointerTraversal`, which reads
+    // `Option<&Window>`: with `Window` never registered (no window plugin)
+    // the read fails and an event stops where it was triggered, so a test
+    // of what a card keeps from the editor would pass without bubbling.
+    app.world_mut().register_component::<Window>();
+    app
 }
 
 fn editor(app: &mut App) -> Entity {
@@ -239,12 +245,9 @@ fn completion_shows_a_screenful_from_its_scroll_and_applies_by_position() {
     let mut menu = CompletionMenu::default();
     let buffer = RopeBuffer::new("let a = b");
     menu.open(&buffer, 8, 9);
-    menu.set_entries(
-        CompletionSource::Words,
-        ["b1", "b2", "b3", "b4", "b5"].map(entry).to_vec(),
-        false,
-        None,
-    );
+    let mut entries = ["b1", "b2", "b3", "b4", "b5"].map(entry).to_vec();
+    entries[2].label_detail = Some("(as Clone)".into());
+    menu.set_entries(CompletionSource::Words, entries, false, None);
     // Select the fifth: the list scrolls so it's on screen.
     menu.select(4, 3);
     app.world_mut().entity_mut(editor).insert((config, menu));
@@ -257,16 +260,85 @@ fn completion_shows_a_screenful_from_its_scroll_and_applies_by_position() {
     assert!(is_selected(&app, rows[2].0));
     assert_eq!(
         texts(&app, card),
-        ["b3", "b3: i32", "b4", "b4: i32", "b5", "b5: i32"]
+        [
+            "b3",
+            "(as Clone)",
+            "b3: i32",
+            "b4",
+            "b4: i32",
+            "b5",
+            "b5: i32"
+        ]
     );
-    let detail = app.world().get::<Children>(rows[0].0).unwrap()[1];
-    assert_eq!(
-        app.world().get::<ThemedText>(detail).unwrap().token,
-        TEXT_DIM
-    );
+    // The label's detail, dimmed right after it; the entry's detail,
+    // dimmed at the row's end.
+    let children = |e: Entity| app.world().get::<Children>(e).unwrap().to_vec();
+    let label = children(rows[0].0)[0];
+    let after_label = children(label)[0];
+    let detail = children(children(rows[0].0)[1])[0];
+    for dim in [after_label, detail] {
+        assert_eq!(app.world().get::<ThemedText>(dim).unwrap().token, TEXT_DIM);
+    }
 
     click(&mut app, rows[1].0);
     assert_eq!(app.world().resource::<Applied>().0, [3]);
+}
+
+fn wheel(app: &mut App, entity: Entity, unit: bevy::input::mouse::MouseScrollUnit, y: f32) {
+    app.world_mut().trigger(PointerScroll {
+        entity,
+        pointer: pointer(),
+        unit,
+        x: 0.0,
+        y,
+        hit: hit(),
+        phase: bevy::input::touch::TouchPhase::Moved,
+    });
+    app.world_mut().flush();
+}
+
+/// The card holds only the rows on screen, so the wheel used to do
+/// nothing over a long list; it scrolls the list now, and leaves the
+/// selection be.
+#[test]
+fn the_wheel_scrolls_a_long_completion_list() {
+    use bevy::input::mouse::MouseScrollUnit;
+    let mut app = app();
+    let editor = editor(&mut app);
+    let mut config = LspConfig::default();
+    config.completion.max_items = 3;
+    let mut menu = CompletionMenu::default();
+    let buffer = RopeBuffer::new("let a = b");
+    menu.open(&buffer, 8, 9);
+    let entries = ["b1", "b2", "b3", "b4", "b5", "b6"].map(entry).to_vec();
+    menu.set_entries(CompletionSource::Words, entries, false, None);
+    app.world_mut().entity_mut(editor).insert((config, menu));
+    app.update();
+    let first_row = |app: &mut App| {
+        let (_, card) = the_card(app, editor);
+        rows(app, card)[0]
+    };
+
+    let (row, _) = first_row(&mut app);
+    wheel(&mut app, row, MouseScrollUnit::Line, -2.0);
+    app.update();
+    assert_eq!(first_row(&mut app).1, 2);
+    let menu = app.world().get::<CompletionMenu>(editor).unwrap();
+    assert_eq!(menu.active(), 0);
+
+    // Past the end it stops at the last screenful.
+    let (row, _) = first_row(&mut app);
+    wheel(&mut app, row, MouseScrollUnit::Line, -5.0);
+    app.update();
+    assert_eq!(first_row(&mut app).1, 3);
+
+    // A trackpad's small pixel deltas add up to a row.
+    for _ in 0..3 {
+        let (row, _) = first_row(&mut app);
+        wheel(&mut app, row, MouseScrollUnit::Pixel, 8.0);
+    }
+    app.update();
+    assert_eq!(first_row(&mut app).1, 2);
 }
 
 fn hover(content: &str, kind: MarkupKind) -> HoverContentView {
@@ -523,25 +595,45 @@ fn signature_help_emphasises_the_active_parameter() {
     assert_eq!(token(spans[2]), TEXT_DIM);
 }
 
+/// The field opens with the current name selected, as Monaco's does;
+/// typing replaces it, and the caret follows the name.
 #[test]
 fn the_rename_field_shows_the_new_name_at_the_caret() {
     let mut app = app();
     let editor = editor(&mut app);
+    let mut rename = LspRenamePopup::Preparing {
+        position: Default::default(),
+    };
+    rename.enter_editing(Default::default(), "origin".into());
     app.world_mut().entity_mut(editor).insert((
         CursorState {
             position: bevy_lsp_char(7),
         },
-        LspRenamePopup::Editing {
-            position: Default::default(),
-            range: Default::default(),
-            original_text: "old".into(),
-            new_name: "new_na".into(),
-        },
+        rename,
     ));
     app.update();
     let (anchor, card) = the_card(&mut app, editor);
     assert_eq!(app.world().get::<TextAnchor>(anchor).unwrap().offset, 7);
-    assert_eq!(texts(&app, card), ["new_na"]);
+    assert_eq!(texts(&app, card), ["origin"]);
+    let field = app.world().get::<Children>(card).unwrap()[0];
+    let parts: Vec<Entity> = app.world().get::<Children>(field).unwrap().to_vec();
+    assert_eq!(parts.len(), 1, "no caret while the name is selected");
+    assert!(
+        app.world().get::<ThemedBackground>(parts[0]).is_some(),
+        "the name is selected"
+    );
+
+    app.world_mut()
+        .get_mut::<LspRenamePopup>(editor)
+        .unwrap()
+        .type_text("start");
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    assert_eq!(texts(&app, card), ["start"], "typing replaced the name");
+    let field = app.world().get::<Children>(card).unwrap()[0];
+    let parts: Vec<Entity> = app.world().get::<Children>(field).unwrap().to_vec();
+    assert_eq!(parts.len(), 2, "the name, then the caret");
+    assert!(app.world().get::<ThemedBackground>(parts[0]).is_none());
 
     *app.world_mut().get_mut::<LspRenamePopup>(editor).unwrap() = LspRenamePopup::Idle;
     app.update();
@@ -698,4 +790,33 @@ fn the_popup_views_name_the_markdown_plugin_when_missing() {
         bevscode::BevscodePlugin,
     ));
     app.finish();
+}
+
+/// A card's text is in the editor's font face (Bevy's default font is a
+/// subset without `…`, which showed as a box), and follows it.
+#[test]
+fn a_card_takes_the_editors_font() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    let face = |n: u128| {
+        bevy::text::FontSource::Handle(Handle::from(bevy::asset::uuid::Uuid::from_u128(n)))
+    };
+    app.world_mut().entity_mut(editor).insert((
+        TextFont {
+            font: face(1),
+            ..default()
+        },
+        code_actions(&["Inline"], 0),
+    ));
+    app.update();
+    let font_of = |app: &mut App| {
+        let (_, card) = the_card(app, editor);
+        let row = rows(app, card)[0].0;
+        let label = app.world().get::<Children>(row).unwrap()[0];
+        app.world().get::<TextFont>(label).unwrap().font.clone()
+    };
+    assert_eq!(font_of(&mut app), face(1));
+    app.world_mut().get_mut::<TextFont>(editor).unwrap().font = face(2);
+    app.update();
+    assert_eq!(font_of(&mut app), face(2));
 }

@@ -47,7 +47,7 @@ pub fn sync_inlay_hints(mut editors: InlayHintSyncQuery) {
             .filter(|hint| (hint.position.line as usize) < rope.len_lines())
             .map(|hint| InlineAnnotation {
                 offset: position_to_char(rope, &caps, hint.position),
-                label: truncate(label(&hint.label), max_len),
+                label: padded(hint, truncate(label(&hint.label), max_len)),
                 kind: match hint.kind {
                     Some(lsp_types::InlayHintKind::TYPE) => AnnotationKind::Type,
                     Some(lsp_types::InlayHintKind::PARAMETER) => AnnotationKind::Parameter,
@@ -70,6 +70,22 @@ fn label(label: &lsp_types::InlayHintLabel) -> String {
     }
 }
 
+/// `label` with the spaces the server asked for on either side
+/// (rust-analyzer pads parameter hints on the right: `k: "p"`).
+fn padded(hint: &lsp_types::InlayHint, label: String) -> String {
+    let left = if hint.padding_left == Some(true) {
+        " "
+    } else {
+        ""
+    };
+    let right = if hint.padding_right == Some(true) {
+        " "
+    } else {
+        ""
+    };
+    format!("{left}{label}{right}")
+}
+
 /// `text` cut to `max` chars with an ellipsis (`0` = no limit).
 fn truncate(text: String, max: usize) -> String {
     if max == 0 || text.chars().count() <= max {
@@ -88,5 +104,25 @@ mod tests {
         assert_eq!(truncate("abcdef".into(), 4), "abc\u{2026}");
         assert_eq!(truncate("abc".into(), 4), "abc");
         assert_eq!(truncate("abcdef".into(), 0), "abcdef");
+    }
+
+    /// The server's padding shows; it used to be dropped, so a parameter
+    /// hint ran into its argument (`k:"p"`).
+    #[test]
+    fn hints_keep_the_padding_the_server_asks_for() {
+        let hint = |left, right| lsp_types::InlayHint {
+            position: lsp_types::Position::new(0, 0),
+            label: lsp_types::InlayHintLabel::String("k:".into()),
+            kind: None,
+            text_edits: None,
+            tooltip: None,
+            padding_left: left,
+            padding_right: right,
+            data: None,
+        };
+        let label = |h: &lsp_types::InlayHint| padded(h, "k:".into());
+        assert_eq!(label(&hint(None, Some(true))), "k: ");
+        assert_eq!(label(&hint(Some(true), Some(false))), " k:");
+        assert_eq!(label(&hint(None, None)), "k:");
     }
 }

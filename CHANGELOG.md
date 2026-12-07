@@ -1454,6 +1454,37 @@ Found by driving an editor against rust-analyzer headlessly, step by step
   the card is now in a frame as wide as a card may get (480 px), which
   `Popover` places.
 
+### Language server style
+
+Popups and the gutter compared against Monaco, from screenshots of an
+editor driven against rust-analyzer headlessly.
+
+- Popup cards use the editor's font (the editor's `TextFont`), so code in
+  a hover or completion row matches the text and shows no missing-glyph
+  boxes; a card is rebuilt when the editor's font changes.
+- Completion rows show the label, the label's detail dimmed after it
+  (`(as Clone)`), and the type at the end, clipped when long; the list is
+  at least 320 px wide. `CompletionEntry` has `label_detail` and
+  `description`, filled from the server's `labelDetails`, which the client
+  now declares support for (rust-analyzer otherwise joins them onto the
+  label).
+- The wheel over a long completion list scrolls it (it did nothing: the
+  card holds only the rows on screen), leaving the selection where it is,
+  as VS Code does; new `CompletionMenu::scroll_by`.
+- Hover markdown sets its code in the editor's font with no code
+  background; the active parameter of a signature is bold and underlined.
+- Rename starts with the name under the caret, selected, as Monaco does
+  (rust-analyzer's `prepareRename` answers with a range only): typing
+  replaces it, Backspace clears it, and the field keeps its height while
+  empty. A caret follows the name once it isn't selected.
+- Inlay hints keep the padding the server asks for: a parameter hint no
+  longer runs into its argument (`k: "p"`).
+- Diagnostics stay out of the gutter by default, as in VS Code: squiggles
+  and the hover show them. `RenderSettings::diagnostic_glyphs` and
+  `diagnostic_bars` bring back the glyphs and the line bars.
+- bevscode's icons are 32 px, baked from the SVGs, so they stay sharp on
+  a 2x display.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1731,3 +1762,12 @@ Found by driving an editor against rust-analyzer headlessly, step by step
   with a `Node` of the host's keeps it.
 - `HoverContentView` has a `diagnostics` field (the diagnostics under the
   pointer); a struct literal adds `diagnostics: Vec::new()`.
+- `CompletionEntry` has `label_detail` and `description`
+  (`Option<String>`); a struct literal adds `label_detail: None,
+  description: None` (or `..default()`).
+- `LspRenamePopup::Editing` has `selected`; `enter_editing` takes the
+  starting name (`String::new()` for none).
+- The gutter shows no diagnostics by default; set
+  `RenderSettings::diagnostic_glyphs` / `diagnostic_bars` to `true` for
+  the old look.
+- bevscode's icon PNGs are 32×32 (were 96×96).

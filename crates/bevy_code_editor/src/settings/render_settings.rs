@@ -11,6 +11,16 @@ pub struct RenderSettings {
     pub render_final_newline: RenderFinalNewline,
     pub render_validation_decorations: RenderValidationDecorations,
     pub stop_rendering_line_after: u32,
+    /// An icon in the glyph margin on lines with a diagnostic, for its
+    /// worst severity. Off by default: Monaco and VS Code mark diagnostics
+    /// in the text (the squiggle) and leave the gutter to breakpoints and
+    /// the like.
+    #[serde(default)]
+    pub diagnostic_glyphs: bool,
+    /// A bar in the change bars on lines with a diagnostic. Off by
+    /// default, so the change bars show only changes.
+    #[serde(default)]
+    pub diagnostic_bars: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
@@ -49,6 +59,8 @@ impl Default for RenderSettings {
             render_final_newline: RenderFinalNewline::On,
             render_validation_decorations: RenderValidationDecorations::Editable,
             stop_rendering_line_after: 10_000,
+            diagnostic_glyphs: false,
+            diagnostic_bars: false,
         }
     }
 }

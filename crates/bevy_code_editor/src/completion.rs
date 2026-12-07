@@ -89,6 +89,14 @@ pub struct CompletionEdit {
 #[derive(Clone, Debug, Default, Reflect)]
 pub struct CompletionEntry {
     pub label: String,
+    /// Shown right after the label, dimmed: a signature or where it's from
+    /// (`(as Clone)`, LSP's `labelDetails.detail`).
+    pub label_detail: Option<String>,
+    /// Shown at the row's end, dimmed: a short description, such as a
+    /// module path (LSP's `labelDetails.description`).
+    pub description: Option<String>,
+    /// More about the entry, such as its type; shown at the row's end
+    /// when there's no description.
     pub detail: Option<String>,
     /// Markdown.
     pub documentation: Option<String>,
@@ -385,6 +393,14 @@ impl CompletionMenu {
             self.scroll = self.active + 1 - rows;
         }
         self.scroll = self.scroll.min(count.saturating_sub(rows));
+    }
+
+    /// Scroll the list by `rows` (down when positive) with `max_visible`
+    /// rows on screen, leaving the selection where it is, as the wheel does
+    /// in VS Code.
+    pub fn scroll_by(&mut self, rows: isize, max_visible: usize) {
+        let last = self.visible.len().saturating_sub(max_visible.max(1));
+        self.scroll = self.scroll.saturating_add_signed(rows).min(last);
     }
 
     /// Select the next entry, wrapping around.
@@ -790,6 +806,26 @@ mod tests {
             None,
         );
         assert_eq!(labels(&menu), vec!["HashMap", "hmac"]);
+    }
+
+    /// The wheel scrolls within the list and leaves the selection be.
+    #[test]
+    fn scrolling_moves_the_rows_on_screen_not_the_selection() {
+        let (_, mut menu) = open_menu("x");
+        let entries = (0..12).map(|i| entry(&format!("x{i:02}"), &format!("{i:02}")));
+        menu.set_entries(CompletionSource::Service, entries.collect(), false, None);
+        menu.scroll_by(3, 10);
+        assert_eq!(
+            (menu.scroll(), menu.active()),
+            (2, 0),
+            "stops at the last screenful"
+        );
+        menu.scroll_by(-5, 10);
+        assert_eq!(menu.scroll(), 0);
+        // The keys bring the selection back on screen.
+        menu.scroll_by(2, 10);
+        menu.select_next(10);
+        assert_eq!((menu.scroll(), menu.active()), (1, 1));
     }
 
     #[test]

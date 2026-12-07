@@ -14,7 +14,8 @@ use std::ops::Range;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::feathers::palette;
 use bevy::feathers::tokens::{
-    LISTROW_BG_SELECTED, MENU_BG, MENU_BORDER, TEXT_DIM, TEXT_INPUT_BG, TEXT_INPUT_TEXT, TEXT_MAIN,
+    FOCUS_RING, LISTROW_BG_SELECTED, MENU_BG, MENU_BORDER, TEXT_DIM, TEXT_INPUT_BG,
+    TEXT_INPUT_TEXT, TEXT_MAIN,
 };
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::picking::events::{
@@ -34,7 +35,7 @@ use bevy_code_editor_lsp::lsp_ui::{
     HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspRenamePopup, LspSignatureHelpPopup,
 };
 use bevy_code_editor_lsp::settings::LspConfig;
-use bevy_markdown::MarkdownSource;
+use bevy_markdown::{MarkdownColors, MarkdownFonts, MarkdownSource};
 use lsp_types::{MarkupKind, ParameterLabel, SignatureInformation};
 
 use crate::sync::{ThemedBackground, ThemedBorder, ThemedMarkdown, ThemedText};
@@ -60,6 +61,24 @@ pub struct PopupRow {
 const POPUP_Z: i32 = 110;
 const FONT_SIZE: f32 = 13.0;
 
+/// What spawning a card's contents needs besides what it shows.
+pub(crate) struct CardCx {
+    pub editor: Entity,
+    /// The editor's font face: a card reads as part of the editor, and the
+    /// editor's font has the glyphs its text uses (Bevy's default font is a
+    /// subset without `…`).
+    pub font: FontSource,
+}
+
+impl CardCx {
+    fn font(&self) -> TextFont {
+        TextFont {
+            font: self.font.clone(),
+            ..TextFont::from_font_size(FONT_SIZE)
+        }
+    }
+}
+
 /// What a view needs besides its popup's state.
 pub(crate) struct PopupCx<'a> {
     pub caret: usize,
@@ -79,7 +98,7 @@ pub(crate) trait PopupView: Component {
     fn content(&self, cx: &PopupCx) -> Option<(usize, Self::Content)>;
 
     /// Spawn the card's contents.
-    fn spawn(content: &Self::Content, editor: Entity, card: &mut ChildSpawnerCommands);
+    fn spawn(content: &Self::Content, cx: &CardCx, card: &mut ChildSpawnerCommands);
 
     /// Observers on the card itself.
     fn observe_card(_card: &mut EntityCommands, _editor: Entity) {}
@@ -101,6 +120,7 @@ pub(crate) trait PopupView: Component {
 #[derive(Component)]
 pub(crate) struct Shown<M: PopupView> {
     content: M::Content,
+    font: FontSource,
     view: PhantomData<fn() -> M>,
 }
 
@@ -109,6 +129,7 @@ type PopupEditor<'a, M> = (
     Ref<'a, M>,
     Ref<'a, CursorState>,
     Option<Ref<'a, LspConfig>>,
+    Option<Ref<'a, TextFont>>,
 );
 
 /// Spawn, move, rebuild or despawn the card of popup `M` on each editor.
@@ -121,11 +142,16 @@ pub(crate) fn sync_popup<M: PopupView>(
         .iter()
         .map(|(anchor, child_of, ..)| (child_of.parent(), anchor))
         .collect();
-    for (editor, model, cursor, config) in &editors {
+    for (editor, model, cursor, config, font) in &editors {
         let anchor = existing.remove(&editor);
         let changed = model.is_changed()
             || cursor.is_changed()
-            || config.as_ref().is_some_and(|c| c.is_changed());
+            || config.as_ref().is_some_and(|c| c.is_changed())
+            || font.as_ref().is_some_and(|f| f.is_changed());
+        let card_cx = CardCx {
+            editor,
+            font: font.map(|f| f.font.clone()).unwrap_or_default(),
+        };
         if anchor.is_some() && !changed {
             continue;
         }
@@ -142,23 +168,28 @@ pub(crate) fn sync_popup<M: PopupView>(
                         TextAnchor { offset },
                         Shown::<M> {
                             content: content.clone(),
+                            font: card_cx.font.clone(),
                             view: PhantomData,
                         },
                         ChildOf(editor),
                     ))
                     .id();
-                spawn_card::<M>(&mut commands, anchor, editor, &content);
+                spawn_card::<M>(&mut commands, anchor, &card_cx, &content);
             }
             (Some((offset, content)), Some(anchor)) => {
                 let Ok((_, _, mut text_anchor, mut shown)) = anchors.get_mut(anchor) else {
                     continue;
                 };
                 text_anchor.set_if_neq(TextAnchor { offset });
+                if shown.font != card_cx.font
+                    || shown.content != content
+                        && !M::update_in_place(&shown.content, &content, anchor, &mut commands)
+                {
+                    commands.entity(anchor).despawn_related::<Children>();
+                    spawn_card::<M>(&mut commands, anchor, &card_cx, &content);
+                    shown.font = card_cx.font.clone();
+                }
                 if shown.content != content {
-                    if !M::update_in_place(&shown.content, &content, anchor, &mut commands) {
-                        commands.entity(anchor).despawn_related::<Children>();
-                        spawn_card::<M>(&mut commands, anchor, editor, &content);
-                    }
                     shown.content = content;
                 }
             }
@@ -173,9 +204,10 @@ pub(crate) fn sync_popup<M: PopupView>(
 fn spawn_card<M: PopupView>(
     commands: &mut Commands,
     anchor: Entity,
-    editor: Entity,
+    cx: &CardCx,
     content: &M::Content,
 ) {
+    let editor = cx.editor;
     // `Popover` places a node against its parent, the text anchor, which
     // is as wide as a caret. A card right under it would be laid out
     // against that width: its text wrapped as narrow as it goes while the
@@ -242,7 +274,7 @@ fn spawn_card<M: PopupView>(
         .observe(|mut moved: On<PointerMove>| moved.propagate(false))
         .observe(scroll_card);
     M::observe_card(&mut card, editor);
-    card.with_children(|card| M::spawn(content, editor, card));
+    card.with_children(|card| M::spawn(content, cx, card));
 }
 
 /// The widest a card gets, in logical pixels.
@@ -283,10 +315,6 @@ fn placements(sides: [PopoverSide; 2]) -> Vec<PopoverPlacement> {
         .collect()
 }
 
-fn font() -> TextFont {
-    TextFont::from_font_size(FONT_SIZE)
-}
-
 fn main_text() -> ThemedText {
     ThemedText {
         token: TEXT_MAIN,
@@ -324,10 +352,31 @@ fn dim_text() -> ThemedText {
     }
 }
 
+/// One row of a list popup: its label, what's drawn dimmed right after
+/// the label, and what's drawn dimmed at the row's end.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ListRow {
+    label: String,
+    after_label: Option<String>,
+    end: Option<String>,
+}
+
+impl ListRow {
+    fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            ..default()
+        }
+    }
+}
+
 /// The rows of a list popup (completion, code actions) on screen.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ListContent {
-    rows: Vec<(String, Option<String>)>,
+    rows: Vec<ListRow>,
+    /// The card's least width: a completion list keeps its width as
+    /// details arrive for the selected entry.
+    min_width: f32,
     /// The row shown selected, counted from the first on screen.
     active: Option<usize>,
     /// The index of the first row on screen.
@@ -389,20 +438,33 @@ fn reselect_list(
     true
 }
 
+/// A completion list's least width (Monaco's is about 430 px at its
+/// default font): wide enough that the selected entry's detail, which a
+/// server sends when it's selected, rarely widens it.
+const COMPLETION_MIN_WIDTH: f32 = 320.0;
+
+/// The widest a row's end text gets before it's clipped.
+const END_MAX_WIDTH: f32 = 220.0;
+
 fn spawn_list(
     content: &ListContent,
-    editor: Entity,
+    cx: &CardCx,
     card: &mut ChildSpawnerCommands,
     accept: fn(Entity, usize, &mut Commands),
 ) {
-    for (i, (label, detail)) in content.rows.iter().enumerate() {
+    let editor = cx.editor;
+    // One line, so a row measures as wide as its text.
+    let no_wrap = || TextLayout::no_wrap();
+    for (i, row_content) in content.rows.iter().enumerate() {
         let index = content.first + i;
         let mut row = card.spawn((
             PopupRow { index },
             Node {
                 flex_direction: FlexDirection::Row,
-                column_gap: px(12),
+                align_items: AlignItems::Baseline,
+                column_gap: px(16),
                 justify_content: JustifyContent::SpaceBetween,
+                min_width: px(content.min_width),
                 padding: UiRect::axes(px(8), px(3)),
                 border_radius: BorderRadius::all(px(3)),
                 ..default()
@@ -417,9 +479,24 @@ fn spawn_list(
             }
         });
         row.with_children(|row| {
-            row.spawn((Text::new(label.clone()), font(), main_text()));
-            if let Some(detail) = detail {
-                row.spawn((Text::new(detail.clone()), font(), dim_text()));
+            row.spawn((
+                Text::new(row_content.label.clone()),
+                cx.font(),
+                main_text(),
+                no_wrap(),
+            ))
+            .with_children(|label| {
+                if let Some(after) = &row_content.after_label {
+                    label.spawn((TextSpan::new(after.clone()), cx.font(), dim_text()));
+                }
+            });
+            if let Some(end) = &row_content.end {
+                row.spawn((Node {
+                    max_width: px(END_MAX_WIDTH),
+                    overflow: Overflow::clip_x(),
+                    ..default()
+                },))
+                    .with_child((Text::new(end.clone()), cx.font(), dim_text(), no_wrap()));
             }
         });
     }
@@ -441,7 +518,11 @@ impl PopupView for CompletionMenu {
         let end = (first + rows_on_screen).min(self.visible().len());
         let rows = (first..end)
             .filter_map(|i| self.visible_entry(i))
-            .map(|entry| (entry.label.clone(), entry.detail.clone()))
+            .map(|entry| ListRow {
+                label: entry.label.clone(),
+                after_label: entry.label_detail.clone(),
+                end: entry.description.clone().or_else(|| entry.detail.clone()),
+            })
             .collect::<Vec<_>>();
         let active = self.active().checked_sub(first).filter(|&a| a < rows.len());
         Some((
@@ -450,12 +531,13 @@ impl PopupView for CompletionMenu {
                 rows,
                 active,
                 first,
+                min_width: COMPLETION_MIN_WIDTH,
             },
         ))
     }
 
-    fn spawn(content: &ListContent, editor: Entity, card: &mut ChildSpawnerCommands) {
-        spawn_list(content, editor, card, |entity, item_index, commands| {
+    fn spawn(content: &ListContent, cx: &CardCx, card: &mut ChildSpawnerCommands) {
+        spawn_list(content, cx, card, |entity, item_index, commands| {
             commands.trigger(ApplyCompletion { entity, item_index });
         });
     }
@@ -467,6 +549,39 @@ impl PopupView for CompletionMenu {
         commands: &mut Commands,
     ) -> bool {
         reselect_list(old, new, anchor, commands)
+    }
+
+    /// The card holds only the rows on screen, so the wheel scrolls the
+    /// list itself, a row per wheel line (pixel deltas add up to rows).
+    fn observe_card(card: &mut EntityCommands, editor: Entity) {
+        card.observe(
+            move |scroll: On<PointerScroll>,
+                  mut pixels: Local<f32>,
+                  mut menus: Query<(&mut CompletionMenu, Option<&LspConfig>)>| {
+                let Ok((mut menu, config)) = menus.get_mut(editor) else {
+                    return;
+                };
+                let rows = match scroll.unit {
+                    MouseScrollUnit::Line => -scroll.y.round(),
+                    MouseScrollUnit::Pixel => {
+                        *pixels -= scroll.y;
+                        let rows = (*pixels / LINE_HEIGHT).trunc();
+                        *pixels -= rows * LINE_HEIGHT;
+                        rows
+                    }
+                };
+                if rows == 0.0 {
+                    return;
+                }
+                let on_screen = config.map_or(10, |c| c.completion.max_items);
+                let before = menu.scroll();
+                menu.bypass_change_detection()
+                    .scroll_by(rows as isize, on_screen);
+                if menu.scroll() != before {
+                    menu.set_changed();
+                }
+            },
+        );
     }
 }
 
@@ -493,7 +608,7 @@ impl PopupView for LspCodeActionsPopup {
                         &command.title
                     }
                 };
-                (title.clone(), None)
+                ListRow::new(title.clone())
             })
             .collect::<Vec<_>>();
         let active = Some(self.selected_index).filter(|&a| a < rows.len());
@@ -503,12 +618,13 @@ impl PopupView for LspCodeActionsPopup {
                 rows,
                 active,
                 first: 0,
+                min_width: 0.0,
             },
         ))
     }
 
-    fn spawn(content: &ListContent, editor: Entity, card: &mut ChildSpawnerCommands) {
-        spawn_list(content, editor, card, |entity, index, commands| {
+    fn spawn(content: &ListContent, cx: &CardCx, card: &mut ChildSpawnerCommands) {
+        spawn_list(content, cx, card, |entity, index, commands| {
             commands.trigger(ApplyCodeAction { entity, index });
         });
     }
@@ -560,9 +676,13 @@ impl PopupView for LspHoverPopup {
         Some((self.trigger_char_index.0, content))
     }
 
-    fn spawn(content: &HoverContent, _editor: Entity, card: &mut ChildSpawnerCommands) {
+    fn spawn(content: &HoverContent, cx: &CardCx, card: &mut ChildSpawnerCommands) {
         for (severity, line) in &content.diagnostics {
-            card.spawn((Text::new(line.clone()), font(), diagnostic_text(*severity)));
+            card.spawn((
+                Text::new(line.clone()),
+                cx.font(),
+                diagnostic_text(*severity),
+            ));
         }
         let Some((answer, markdown)) = &content.answer else {
             return;
@@ -581,9 +701,23 @@ impl PopupView for LspHoverPopup {
             ));
         }
         if *markdown {
-            card.spawn((MarkdownSource(answer.clone()), ThemedMarkdown));
+            card.spawn((
+                MarkdownSource(answer.clone()),
+                ThemedMarkdown,
+                cx.font(),
+                MarkdownFonts {
+                    mono: cx.font.clone(),
+                    ..default()
+                },
+                // Code on the card's own background, as Monaco's hovers
+                // draw it: the card is already a box.
+                MarkdownColors {
+                    code_bg: Some(Color::NONE),
+                    ..default()
+                },
+            ));
         } else {
-            card.spawn((Text::new(answer.clone()), font(), main_text()));
+            card.spawn((Text::new(answer.clone()), cx.font(), main_text()));
         }
     }
 
@@ -679,10 +813,10 @@ impl PopupView for LspSignatureHelpPopup {
         ))
     }
 
-    fn spawn(content: &SignatureContent, _editor: Entity, card: &mut ChildSpawnerCommands) {
+    fn spawn(content: &SignatureContent, cx: &CardCx, card: &mut ChildSpawnerCommands) {
         let label = &content.label;
         let active = content.active.clone().unwrap_or(label.len()..label.len());
-        card.spawn((Text::default(), font(), dim_text()))
+        card.spawn((Text::default(), cx.font(), dim_text()))
             .with_children(|text| {
                 for (range, emphasis) in [
                     (0..active.start, false),
@@ -692,32 +826,74 @@ impl PopupView for LspSignatureHelpPopup {
                     if range.is_empty() {
                         continue;
                     }
-                    let style = if emphasis { main_text() } else { dim_text() };
-                    text.spawn((TextSpan::new(&label[range]), font(), style));
+                    let mut span = text.spawn((TextSpan::new(&label[range]), cx.font()));
+                    // The parameter being typed: brighter, bold where the
+                    // font has a bold face, and underlined, as Monaco
+                    // marks it.
+                    if emphasis {
+                        span.insert((
+                            main_text(),
+                            TextFont {
+                                weight: FontWeight::BOLD,
+                                ..cx.font()
+                            },
+                            Underline,
+                        ));
+                    } else {
+                        span.insert(dim_text());
+                    }
                 }
             });
     }
 }
 
+/// What the rename field shows: the new name, and whether it's selected
+/// (typing replaces it).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RenameContent {
+    name: String,
+    selected: bool,
+}
+
 impl PopupView for LspRenamePopup {
-    type Content = String;
+    type Content = RenameContent;
 
     fn placements() -> Vec<PopoverPlacement> {
         placements([PopoverSide::Bottom, PopoverSide::Top])
     }
 
-    fn content(&self, cx: &PopupCx) -> Option<(usize, String)> {
+    fn content(&self, cx: &PopupCx) -> Option<(usize, RenameContent)> {
         match self {
-            LspRenamePopup::Editing { new_name, .. } => Some((cx.caret, new_name.clone())),
+            LspRenamePopup::Editing {
+                new_name, selected, ..
+            } => Some((
+                cx.caret,
+                RenameContent {
+                    name: new_name.clone(),
+                    selected: *selected,
+                },
+            )),
             _ => None,
         }
     }
 
-    fn spawn(new_name: &String, _editor: Entity, card: &mut ChildSpawnerCommands) {
+    fn spawn(content: &RenameContent, cx: &CardCx, card: &mut ChildSpawnerCommands) {
+        let text = (
+            cx.font(),
+            ThemedText {
+                token: TEXT_INPUT_TEXT,
+                fallback: palette::LIGHT_GRAY_1,
+            },
+            TextLayout::no_wrap(),
+        );
         card.spawn((
             Node {
-                min_width: px(160),
-                padding: UiRect::axes(px(8), px(3)),
+                min_width: px(200),
+                // A line's height when empty too, so it doesn't jump.
+                min_height: px(FONT_SIZE * 1.4),
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(px(6), px(2)),
+                border: UiRect::all(px(1)),
                 border_radius: BorderRadius::all(px(3)),
                 ..default()
             },
@@ -725,15 +901,34 @@ impl PopupView for LspRenamePopup {
                 token: TEXT_INPUT_BG,
                 fallback: palette::GRAY_0,
             },
-        ))
-        .with_child((
-            Text::new(new_name.clone()),
-            font(),
-            ThemedText {
-                token: TEXT_INPUT_TEXT,
-                fallback: palette::LIGHT_GRAY_1,
+            // Focused, as the field takes the keys.
+            ThemedBorder {
+                token: FOCUS_RING,
+                fallback: palette::ACCENT,
             },
-        ));
+        ))
+        .with_children(|field| {
+            let mut name = field.spawn((Text::new(content.name.clone()), text.clone()));
+            if content.selected {
+                name.insert(ThemedBackground {
+                    token: crate::tokens::EDITOR_SELECTION,
+                    fallback: palette::ACCENT.with_alpha(0.35),
+                });
+            } else {
+                // The caret, after the name.
+                field.spawn((
+                    Node {
+                        width: px(1),
+                        height: px(FONT_SIZE * 1.2),
+                        ..default()
+                    },
+                    ThemedBackground {
+                        token: TEXT_INPUT_TEXT,
+                        fallback: palette::LIGHT_GRAY_1,
+                    },
+                ));
+            }
+        });
     }
 }
 
