@@ -905,6 +905,27 @@ the way span decorations are.
 - `spawn_markdown(parent, blocks, &MarkdownTheme, &MarkdownHighlighter)`:
   `MarkdownTheme` borrows the five theme components together.
 
+### Markdown block markers, tables, task lists and images
+
+- Each block node a `Markdown` view spawns carries a marker from
+  `bevy_markdown::blocks`: `Heading { level }`, `Paragraph`,
+  `CodeBlock { lang }`, `Quote`, `List { start }`, `ListItem { checked }`,
+  `TaskCheckbox`, `Rule`, `Table { columns }`,
+  `TableCell { row, column, header }` and `ImageBlock { src, title, alt }`.
+  All are `Reflect` and registered; they are not in the prelude.
+- GFM tables are parsed (`Block::Table`) and drawn as a CSS grid with
+  column alignment; short rows are padded.
+- GFM task lists are parsed (`ListEntry::checked`) and drawn with a
+  checkbox node (Bevy's `Checked` when ticked) instead of a bullet.
+- Ordered lists keep their start number (`Block::List { start }`).
+- A tight list item's text, emphasis and links stay one paragraph; each
+  run was its own block before.
+- Images are parsed (`Inline::Image`). An image on its own line becomes an
+  `ImageBlock` node showing its alt text (a linked image keeps its
+  `MarkdownLink`); the crate loads nothing, and a host
+  swaps in an `ImageNode` from an `On<Add<ImageBlock>>` observer. An image
+  among text is drawn as its alt text.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1061,3 +1082,8 @@ the way span decorations are.
   a `MarkdownHighlighter::new(..)` component on the view, and make a custom
   `CodeHighlighter` return `CodeSpan` token names (colours come from the
   view's `CodeColors`).
+- `bevy_markdown`: `Block::List { ordered, items: Vec<Vec<Block>> }` is now
+  `Block::List { start: Option<u64>, items: Vec<ListEntry> }`
+  (`ordered` is `start.is_some()`, an item's blocks are `entry.blocks`).
+  Matches on `Block` and `Inline` need arms for `Block::Table` and
+  `Inline::Image`.

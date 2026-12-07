@@ -450,3 +450,182 @@ fn a_highlighter_runs_at_most_max_in_flight_tasks() {
     update_until(&mut app, |_| calls.load(Ordering::SeqCst) == blocks);
     assert!(peak.load(Ordering::SeqCst) <= bevy_markdown::highlight::MAX_IN_FLIGHT);
 }
+
+fn view_with(app: &mut App, source: &str) -> Entity {
+    let view = app.world_mut().spawn(MarkdownSource::from(source)).id();
+    app.update();
+    view
+}
+
+/// Every component `C` under `root`.
+fn markers<C: Component + Clone>(app: &mut App, root: Entity) -> Vec<C> {
+    let world = app.world_mut();
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        let e = world.entity(entity);
+        if let Some(c) = e.get::<C>() {
+            out.push(c.clone());
+        }
+        if let Some(children) = e.get::<Children>() {
+            stack.extend(children.iter().rev());
+        }
+    }
+    out
+}
+
+#[test]
+fn every_block_node_has_its_marker() {
+    use bevy_markdown::blocks::*;
+    let mut app = host_app();
+    let view = view_with(
+        &mut app,
+        "## Title\n\nText.\n\n```py\nx = 1\n```\n\n> quote\n\n- a\n\n---\n",
+    );
+    assert_eq!(markers::<Heading>(&mut app, view), [Heading { level: 2 }]);
+    // The quote's paragraph counts too.
+    assert_eq!(markers::<Paragraph>(&mut app, view).len(), 3);
+    assert_eq!(
+        markers::<CodeBlock>(&mut app, view),
+        [CodeBlock {
+            lang: Some("py".into())
+        }]
+    );
+    assert_eq!(markers::<Quote>(&mut app, view).len(), 1);
+    assert_eq!(markers::<List>(&mut app, view), [List { start: None }]);
+    assert_eq!(markers::<ListItem>(&mut app, view).len(), 1);
+    assert_eq!(markers::<Rule>(&mut app, view).len(), 1);
+}
+
+#[test]
+fn an_ordered_list_counts_from_its_start() {
+    let mut app = host_app();
+    let view = view_with(&mut app, "7. seven\n8. eight");
+    assert_eq!(
+        markers::<bevy_markdown::blocks::List>(&mut app, view),
+        [bevy_markdown::blocks::List { start: Some(7) }]
+    );
+    let text = joined(&spans(&mut app, view));
+    assert!(text.starts_with("7.seven8.eight"), "{text}");
+}
+
+#[test]
+fn task_items_draw_checkboxes_ticked_as_checked() {
+    use bevy_markdown::blocks::{ListItem, TaskCheckbox};
+    let mut app = host_app();
+    let view = view_with(&mut app, "- [x] done\n- [ ] todo");
+    assert_eq!(
+        markers::<ListItem>(&mut app, view),
+        [
+            ListItem {
+                checked: Some(true)
+            },
+            ListItem {
+                checked: Some(false)
+            }
+        ]
+    );
+    let world = app.world_mut();
+    let boxes: Vec<bool> = world
+        .query_filtered::<Has<bevy::ui::Checked>, With<TaskCheckbox>>()
+        .iter(world)
+        .collect();
+    assert_eq!(boxes.len(), 2);
+    assert_eq!(boxes.iter().filter(|c| **c).count(), 1);
+    // No bullet glyph next to a checkbox.
+    assert_eq!(joined(&spans(&mut app, view)), "donetodo");
+}
+
+#[test]
+fn a_table_is_a_grid_of_cells_with_short_rows_padded() {
+    use bevy_markdown::blocks::{Table, TableCell};
+    let mut app = host_app();
+    let view = view_with(&mut app, "| a | b |\n|---|--:|\n| 1 |\n| 3 | 4 |");
+    assert_eq!(markers::<Table>(&mut app, view), [Table { columns: 2 }]);
+    let cells = markers::<TableCell>(&mut app, view);
+    assert_eq!(cells.len(), 6);
+    assert_eq!(cells.iter().filter(|c| c.header).count(), 2);
+    assert!(cells.contains(&TableCell {
+        row: 2,
+        column: 1,
+        header: false
+    }));
+    assert_eq!(joined(&spans(&mut app, view)), "ab134");
+}
+
+#[test]
+fn an_image_line_is_an_image_block_showing_its_alt_text() {
+    use bevy_markdown::blocks::{ImageBlock, Paragraph};
+    let mut app = host_app();
+    let view = view_with(&mut app, "![A cat](cat.png)\n\nSee ![dog](dog.png) here.");
+    assert_eq!(
+        markers::<ImageBlock>(&mut app, view),
+        [ImageBlock {
+            src: "cat.png".into(),
+            title: String::new(),
+            alt: "A cat".into(),
+        }]
+    );
+    // The image among text is a paragraph with its alt text inline.
+    assert_eq!(markers::<Paragraph>(&mut app, view).len(), 1);
+    assert_eq!(joined(&spans(&mut app, view)), "A catSee dog here.");
+}
+
+#[test]
+fn a_host_can_replace_an_image_block_from_an_observer() {
+    // The README's pattern, minus the asset load.
+    use bevy_markdown::blocks::ImageBlock;
+    #[derive(Component)]
+    struct Loaded(String);
+    let mut app = host_app();
+    app.add_observer(
+        |added: On<Add<ImageBlock>>, blocks: Query<&ImageBlock>, mut commands: Commands| {
+            let entity = added.event().entity;
+            let Ok(block) = blocks.get(entity) else {
+                return;
+            };
+            commands
+                .entity(entity)
+                .remove::<Text>()
+                .insert(Loaded(block.src.clone()));
+        },
+    );
+    let view = view_with(&mut app, "![A cat](cat.png)");
+    app.update();
+    let world = app.world_mut();
+    let loaded: Vec<String> = world
+        .query::<&Loaded>()
+        .iter(world)
+        .map(|l| l.0.clone())
+        .collect();
+    assert_eq!(loaded, ["cat.png"]);
+    assert_eq!(joined(&spans(&mut app, view)), "");
+}
+
+#[test]
+fn a_linked_image_line_is_an_image_block_keeping_its_link() {
+    use bevy_markdown::blocks::ImageBlock;
+    use bevy_markdown::MarkdownLink;
+    let mut app = host_app();
+    let view = view_with(
+        &mut app,
+        "[![build](badge.svg)](https://ci) [![docs](d.svg)](https://docs)",
+    );
+    let images = markers::<ImageBlock>(&mut app, view);
+    assert_eq!(images.len(), 2);
+    assert_eq!(images[0].src, "badge.svg");
+    let links: Vec<String> = markers::<MarkdownLink>(&mut app, view)
+        .into_iter()
+        .map(|l| l.0)
+        .collect();
+    assert_eq!(links, ["https://ci", "https://docs"]);
+}
+
+#[test]
+fn an_image_inside_a_tight_list_item_stays_inline() {
+    use bevy_markdown::blocks::ImageBlock;
+    let mut app = host_app();
+    let view = view_with(&mut app, "- see ![logo](logo.png) here");
+    assert!(markers::<ImageBlock>(&mut app, view).is_empty());
+    assert!(joined(&spans(&mut app, view)).contains("see logo here"));
+}

@@ -3,13 +3,13 @@
 //! Wraps `pulldown-cmark` so the rest of the crate works against a tree
 //! of [`Block`] / [`Inline`] values it owns, not borrowed parser events.
 //!
-//! Supported: headings, paragraphs, code blocks, lists, blockquote, hr,
-//! emphasis (bold/italic/strike), inline code, links, hard/soft breaks.
-//! Tables, images, footnotes, task-list markers, HTML, and math collapse
-//! to plain text.
+//! Supported: headings, paragraphs, code blocks, lists (ordered from any
+//! start, GFM task lists), blockquote, hr, GFM tables, emphasis
+//! (bold/italic), inline code, links, images, hard/soft breaks. Footnotes,
+//! HTML and math collapse to plain text or are dropped.
 
 use bevy::reflect::Reflect;
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 #[derive(Debug, Clone, PartialEq, Reflect)]
 pub enum Block {
@@ -23,18 +23,69 @@ pub enum Block {
         text: String,
     },
     List {
-        ordered: bool,
-        items: Vec<Vec<Block>>,
+        /// The first item's number for an ordered list, `None` for a
+        /// bulleted one.
+        start: Option<u64>,
+        items: Vec<ListEntry>,
     },
     Blockquote(Vec<Block>),
     Rule,
+    /// A GFM table: a header row and body rows of cells, each cell's
+    /// inlines; `alignments` has one entry per column.
+    Table {
+        alignments: Vec<ColumnAlignment>,
+        head: Vec<Vec<Inline>>,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
+}
+
+/// One item of a [`Block::List`].
+#[derive(Debug, Clone, Default, PartialEq, Reflect)]
+pub struct ListEntry {
+    /// `Some` for a GFM task-list item (`- [x] done`): whether it is ticked.
+    pub checked: Option<bool>,
+    pub blocks: Vec<Block>,
+}
+
+/// How a [`Block::Table`] column's cells are aligned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Reflect)]
+pub enum ColumnAlignment {
+    #[default]
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+impl From<Alignment> for ColumnAlignment {
+    fn from(alignment: Alignment) -> Self {
+        match alignment {
+            Alignment::None => Self::None,
+            Alignment::Left => Self::Left,
+            Alignment::Center => Self::Center,
+            Alignment::Right => Self::Right,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Reflect)]
 pub enum Inline {
-    Text { text: String, style: InlineStyle },
+    Text {
+        text: String,
+        style: InlineStyle,
+    },
     Code(String),
-    Link { href: String, children: Vec<Inline> },
+    Link {
+        href: String,
+        children: Vec<Inline>,
+    },
+    /// `![alt](src "title")`. A paragraph of only images is drawn as image
+    /// blocks; an image among text is drawn as its alt text.
+    Image {
+        src: String,
+        title: String,
+        alt: String,
+    },
     SoftBreak,
     HardBreak,
 }
@@ -49,7 +100,8 @@ pub struct InlineStyle {
 /// Parse a CommonMark string into a sequence of top-level blocks.
 pub fn parse(source: &str) -> Vec<Block> {
     let mut walker = Walker::default();
-    for event in Parser::new(source) {
+    let options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    for event in Parser::new_ext(source, options) {
         walker.feed(event);
     }
     walker.finish()
@@ -64,15 +116,22 @@ struct Walker {
     inline_stack: Vec<InlineFrame>,
     style: InlineStyle,
     code_buf: Option<CodeBuf>,
+    /// The last block pushed is a paragraph opened for stray inlines (a
+    /// tight list item has no paragraph tags), still taking more.
+    implicit_paragraph: bool,
 }
 
 enum BlockFrame {
     List {
-        ordered: bool,
-        items: Vec<Vec<Block>>,
+        start: Option<u64>,
+        items: Vec<ListEntry>,
     },
-    Item {
-        children: Vec<Block>,
+    Item(ListEntry),
+    Table {
+        alignments: Vec<ColumnAlignment>,
+        head: Vec<Vec<Inline>>,
+        rows: Vec<Vec<Vec<Inline>>>,
+        in_head: bool,
     },
     Blockquote {
         children: Vec<Block>,
@@ -81,8 +140,20 @@ enum BlockFrame {
 
 enum InlineFrame {
     Paragraph(Vec<Inline>),
-    Heading { level: u8, inlines: Vec<Inline> },
-    Link { href: String, children: Vec<Inline> },
+    Heading {
+        level: u8,
+        inlines: Vec<Inline>,
+    },
+    Link {
+        href: String,
+        children: Vec<Inline>,
+    },
+    Image {
+        src: String,
+        title: String,
+        alt: String,
+    },
+    Cell(Vec<Inline>),
 }
 
 struct CodeBuf {
@@ -98,6 +169,8 @@ impl Walker {
             Event::Text(s) => {
                 if let Some(code) = self.code_buf.as_mut() {
                     code.text.push_str(&s);
+                } else if let Some(InlineFrame::Image { alt, .. }) = self.inline_stack.last_mut() {
+                    alt.push_str(&s);
                 } else {
                     self.push_inline(Inline::Text {
                         text: s.into_string(),
@@ -111,7 +184,11 @@ impl Walker {
             Event::Rule => self.push_block(Block::Rule),
             Event::Html(_) | Event::InlineHtml(_) => {}
             Event::FootnoteReference(_) => {}
-            Event::TaskListMarker(_) => {}
+            Event::TaskListMarker(checked) => {
+                if let Some(BlockFrame::Item(entry)) = self.block_stack.last_mut() {
+                    entry.checked = Some(checked);
+                }
+            }
             Event::InlineMath(s) | Event::DisplayMath(s) => {
                 self.push_inline(Inline::Code(s.into_string()))
             }
@@ -145,16 +222,13 @@ impl Walker {
                     text: String::new(),
                 });
             }
-            Tag::List(start) => {
-                let ordered = start.is_some();
-                self.block_stack.push(BlockFrame::List {
-                    ordered,
-                    items: Vec::new(),
-                });
-            }
-            Tag::Item => self.block_stack.push(BlockFrame::Item {
-                children: Vec::new(),
+            Tag::List(start) => self.block_stack.push(BlockFrame::List {
+                start,
+                items: Vec::new(),
             }),
+            Tag::Item => self
+                .block_stack
+                .push(BlockFrame::Item(ListEntry::default())),
             Tag::Emphasis => self.style.italic = true,
             Tag::Strong => self.style.bold = true,
             Tag::Strikethrough => self.style.strike = true,
@@ -162,8 +236,30 @@ impl Walker {
                 href: dest_url.into_string(),
                 children: Vec::new(),
             }),
-            Tag::Image { .. } => {}
-            Tag::Table(_) | Tag::TableHead | Tag::TableRow | Tag::TableCell => {}
+            Tag::Image {
+                dest_url, title, ..
+            } => self.inline_stack.push(InlineFrame::Image {
+                src: dest_url.into_string(),
+                title: title.into_string(),
+                alt: String::new(),
+            }),
+            Tag::Table(alignments) => self.block_stack.push(BlockFrame::Table {
+                alignments: alignments.into_iter().map(Into::into).collect(),
+                head: Vec::new(),
+                rows: Vec::new(),
+                in_head: false,
+            }),
+            Tag::TableHead => {
+                if let Some(BlockFrame::Table { in_head, .. }) = self.block_stack.last_mut() {
+                    *in_head = true;
+                }
+            }
+            Tag::TableRow => {
+                if let Some(BlockFrame::Table { rows, .. }) = self.block_stack.last_mut() {
+                    rows.push(Vec::new());
+                }
+            }
+            Tag::TableCell => self.inline_stack.push(InlineFrame::Cell(Vec::new())),
             Tag::FootnoteDefinition(_) => {}
             Tag::HtmlBlock => {}
             Tag::DefinitionList | Tag::DefinitionListTitle | Tag::DefinitionListDefinition => {}
@@ -197,15 +293,58 @@ impl Walker {
                 }
             }
             TagEnd::List(_) => {
-                if let Some(BlockFrame::List { ordered, items }) = self.block_stack.pop() {
-                    self.push_block(Block::List { ordered, items });
+                if let Some(BlockFrame::List { start, items }) = self.block_stack.pop() {
+                    self.push_block(Block::List { start, items });
                 }
             }
             TagEnd::Item => {
-                if let Some(BlockFrame::Item { children }) = self.block_stack.pop() {
+                if let Some(BlockFrame::Item(entry)) = self.block_stack.pop() {
                     if let Some(BlockFrame::List { items, .. }) = self.block_stack.last_mut() {
-                        items.push(children);
+                        items.push(entry);
                     }
+                }
+            }
+            TagEnd::Image => {
+                if let Some(InlineFrame::Image { src, title, alt }) = self.inline_stack.pop() {
+                    self.push_inline(Inline::Image { src, title, alt });
+                }
+            }
+            TagEnd::TableHead => {
+                if let Some(BlockFrame::Table { in_head, .. }) = self.block_stack.last_mut() {
+                    *in_head = false;
+                }
+            }
+            TagEnd::TableCell => {
+                let Some(InlineFrame::Cell(cell)) = self.inline_stack.pop() else {
+                    return;
+                };
+                if let Some(BlockFrame::Table {
+                    head,
+                    rows,
+                    in_head,
+                    ..
+                }) = self.block_stack.last_mut()
+                {
+                    if *in_head {
+                        head.push(cell);
+                    } else if let Some(row) = rows.last_mut() {
+                        row.push(cell);
+                    }
+                }
+            }
+            TagEnd::Table => {
+                if let Some(BlockFrame::Table {
+                    alignments,
+                    head,
+                    rows,
+                    ..
+                }) = self.block_stack.pop()
+                {
+                    self.push_block(Block::Table {
+                        alignments,
+                        head,
+                        rows,
+                    });
                 }
             }
             TagEnd::Emphasis => self.style.italic = false,
@@ -224,22 +363,49 @@ impl Walker {
         match self.inline_stack.last_mut() {
             Some(InlineFrame::Paragraph(v))
             | Some(InlineFrame::Heading { inlines: v, .. })
-            | Some(InlineFrame::Link { children: v, .. }) => v.push(inline),
+            | Some(InlineFrame::Link { children: v, .. })
+            | Some(InlineFrame::Cell(v)) => v.push(inline),
+            Some(InlineFrame::Image { alt, .. }) => match inline {
+                // Markup inside alt text (`![a *b*](x)`) keeps its text.
+                Inline::Text { text, .. } | Inline::Code(text) => alt.push_str(&text),
+                Inline::SoftBreak | Inline::HardBreak => alt.push(' '),
+                _ => {}
+            },
             None => {
-                // Stray inline outside any paragraph (rare — usually only
-                // happens for top-level text in a list item without a
-                // wrapping paragraph). Wrap it in a fresh paragraph.
+                // Stray inlines outside any paragraph (a tight list item's
+                // text) gather into one paragraph until another block.
+                if self.implicit_paragraph {
+                    if let Some(Block::Paragraph(inlines)) =
+                        self.container().and_then(|c| c.last_mut())
+                    {
+                        inlines.push(inline);
+                        return;
+                    }
+                }
                 self.push_block(Block::Paragraph(vec![inline]));
+                self.implicit_paragraph = true;
             }
         }
     }
 
-    fn push_block(&mut self, block: Block) {
+    /// The blocks the next block goes into, if it is kept.
+    fn container(&mut self) -> Option<&mut Vec<Block>> {
         match self.block_stack.last_mut() {
-            Some(BlockFrame::Item { children }) | Some(BlockFrame::Blockquote { children }) => {
-                children.push(block)
-            }
-            Some(BlockFrame::List { .. }) => {
+            Some(BlockFrame::Item(ListEntry { blocks, .. }))
+            | Some(BlockFrame::Blockquote { children: blocks }) => Some(blocks),
+            Some(BlockFrame::List { .. }) | Some(BlockFrame::Table { .. }) => None,
+            None => Some(&mut self.blocks),
+        }
+    }
+
+    fn push_block(&mut self, block: Block) {
+        self.implicit_paragraph = false;
+        match self.block_stack.last_mut() {
+            Some(BlockFrame::Item(ListEntry {
+                blocks: children, ..
+            }))
+            | Some(BlockFrame::Blockquote { children }) => children.push(block),
+            Some(BlockFrame::List { .. }) | Some(BlockFrame::Table { .. }) => {
                 // A bare block directly inside a list (not in an item) —
                 // shouldn't happen with well-formed CommonMark; drop it.
             }
@@ -350,12 +516,10 @@ mod tests {
         let blocks = parse(src);
         assert_eq!(blocks.len(), 2);
         match &blocks[0] {
-            Block::List {
-                ordered: false,
-                items,
-            } => {
+            Block::List { start: None, items } => {
                 assert_eq!(items.len(), 1);
-                assert!(matches!(items[0].iter().last(), Some(Block::List { .. })));
+                assert_eq!(items[0].checked, None);
+                assert!(matches!(items[0].blocks.last(), Some(Block::List { .. })));
             }
             other => panic!("expected List, got {other:?}"),
         }
@@ -394,6 +558,91 @@ mod tests {
     fn parses_hr() {
         let blocks = parse("a\n\n---\n\nb");
         assert!(blocks.iter().any(|b| matches!(b, Block::Rule)));
+    }
+
+    #[test]
+    fn an_ordered_list_keeps_its_start() {
+        let blocks = parse("3. c\n4. d");
+        assert!(matches!(&blocks[0], Block::List { start: Some(3), items } if items.len() == 2));
+    }
+
+    #[test]
+    fn parses_task_list_items() {
+        let blocks = parse("- [x] done\n- [ ] todo\n- plain");
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        let checked: Vec<_> = items.iter().map(|i| i.checked).collect();
+        assert_eq!(checked, [Some(true), Some(false), None]);
+    }
+
+    #[test]
+    fn parses_a_table() {
+        let blocks = parse("| a | *b* |\n|:-|-:|\n| 1 | 2 |\n| 3 | `4` |");
+        let Block::Table {
+            alignments,
+            head,
+            rows,
+        } = &blocks[0]
+        else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(alignments, &[ColumnAlignment::Left, ColumnAlignment::Right]);
+        assert_eq!(head.len(), 2);
+        assert_eq!(head[0], vec![plain("a")]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1][1], vec![Inline::Code("4".into())]);
+    }
+
+    #[test]
+    fn parses_an_image_with_its_alt_text() {
+        let blocks = parse("![a *cat*](cat.png \"Cat\")");
+        let Block::Paragraph(inlines) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(
+            inlines,
+            &vec![Inline::Image {
+                src: "cat.png".into(),
+                title: "Cat".into(),
+                alt: "a cat".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_tight_list_items_inlines_stay_one_paragraph() {
+        let blocks = parse("- see ![logo](logo.png) **here**\n- next");
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(items[0].blocks.len(), 1, "{:?}", items[0].blocks);
+        let Block::Paragraph(inlines) = &items[0].blocks[0] else {
+            panic!("{:?}", items[0].blocks)
+        };
+        assert!(inlines.len() >= 3, "{inlines:?}");
+        assert_eq!(items[1].blocks.len(), 1);
+    }
+
+    #[test]
+    fn a_tight_item_with_a_nested_list_starts_a_new_paragraph_after_it() {
+        let blocks = parse("- a\n  - b\n- c");
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(matches!(
+            items[0].blocks.as_slice(),
+            [Block::Paragraph(_), Block::List { .. }]
+        ));
+    }
+
+    #[test]
+    fn breaks_in_alt_text_become_spaces() {
+        let blocks = parse("![first\nsecond](x.png)");
+        let Block::Paragraph(inlines) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(matches!(&inlines[0], Inline::Image { alt, .. } if alt == "first second"));
     }
 
     fn default_style() -> InlineStyle {

@@ -37,8 +37,18 @@ Paragraphs flow normally with `inline code`, [links](https://bevyengine.org),
   - inner a
   - inner b
 
-1. ordered one
-2. ordered two
+3. ordered, starting at three
+4. ordered four
+
+- [x] task done
+- [ ] task to do
+
+### Tables
+
+| Block | Marker | Notes |
+|:------|:------:|------:|
+| heading | `Heading` | level 1–6 |
+| table | `Table` | grid |
 
 ### Code blocks
 
