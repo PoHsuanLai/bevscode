@@ -1099,15 +1099,18 @@ the way span decorations are.
 - `TerminalPlugin` adds no other crate's plugins, and `TerminalPlugins` no
   longer adds `bevy_instanced_text`'s atlas, layout and render plugins. The
   app adds Bevy's `InputFocusPlugin` and `InputDispatchPlugin` (in
-  `DefaultPlugins`), `InstancedTextPlugins` and
+  `DefaultPlugins`), `InstancedTextPlugins` (its layout and atlas plugins
+  are checked; the render plugin isn't, for headless apps) and
   `InstancedTextWidgetsPlugin::<String>`. A missing one is named when the
   app starts. `TerminalPtyPlugin` checks for `TerminalPlugin` in `finish`,
   so the two can be added in either order.
 - The terminal no longer registers `bevy_instanced_text`'s types for
   reflection; that crate does.
-- **Fixed:** `TerminalExited` is written when the shell exits. It carries
-  `exit_code: Option<u32>`; the `status` field and `ExitStatusReflect` are
-  gone. (B5)
+- **Fixed:** `TerminalExited` is written when the shell exits, once, even
+  while a background job keeps the PTY open (a thread waits on the child).
+  It carries `exit_code: Option<u32>`; the `status` field and
+  `ExitStatusReflect` are gone. (B5) Despawning a terminal no longer
+  waits for its PTY to close.
 - **Fixed:** a PTY or shell that fails to start no longer despawns the
   host's entity. It writes `TerminalSpawnFailed` as before and leaves the
   new `TerminalSessionFailed { error }` on the entity, so the spawn isn't

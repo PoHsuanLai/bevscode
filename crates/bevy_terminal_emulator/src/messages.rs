@@ -33,7 +33,9 @@ pub struct TerminalReady {
     pub rows: u16,
 }
 
-/// PTY allocation or shell spawn failed.
+/// PTY allocation or shell spawn failed. The entity is kept and marked
+/// `TerminalSessionFailed`, so the spawn isn't retried every frame; remove
+/// the marker to try again, or despawn the terminal.
 #[derive(Message, Clone, Debug, Reflect)]
 pub struct TerminalSpawnFailed {
     pub entity: Entity,

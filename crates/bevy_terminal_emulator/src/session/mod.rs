@@ -22,8 +22,14 @@ use crate::viewport::{cells_from_viewport, MIN_COLS, MIN_ROWS};
 
 pub(crate) struct ReaderHandle {
     pub join: JoinHandle<()>,
+    /// Waits on the child: it, not the PTY closing, says the shell exited
+    /// (a background job can hold the PTY open after the shell is gone).
+    pub waiter: JoinHandle<()>,
     /// The child's exit code, sent once when it exits.
     pub exited: crossbeam_channel::Receiver<Option<u32>>,
+    /// Whether [`TerminalExited`](crate::messages::TerminalExited) was
+    /// written, so a finished handle isn't polled again.
+    pub exit_reported: bool,
     pub killer: Box<dyn ChildKiller + Send + Sync>,
     pub pty_master: Mutex<Box<dyn MasterPty + Send>>,
 }
@@ -121,13 +127,18 @@ pub(crate) fn open_pending_sessions(
     }
 }
 
-/// Write [`TerminalExited`] for each shell that exited.
-pub fn emit_exits(
-    registry: Res<TerminalEventLoopRegistry>,
+/// Write [`TerminalExited`](crate::messages::TerminalExited) for each shell
+/// that exited, once.
+pub(crate) fn emit_exits(
+    mut registry: ResMut<TerminalEventLoopRegistry>,
     mut exited_w: MessageWriter<crate::messages::TerminalExited>,
 ) {
-    for (&entity, handle) in &registry.handles {
+    for (&entity, handle) in registry.handles.iter_mut() {
+        if handle.exit_reported {
+            continue;
+        }
         if let Ok(exit_code) = handle.exited.try_recv() {
+            handle.exit_reported = true;
             exited_w.write(crate::messages::TerminalExited { entity, exit_code });
         }
     }
@@ -197,29 +208,27 @@ fn build_session(
 
     let (tx, rx) = crossbeam_channel::unbounded::<Vec<u8>>();
     let (exit_tx, exited) = crossbeam_channel::bounded::<Option<u32>>(1);
+    let waiter = std::thread::Builder::new()
+        .name("bevy_terminal_child_waiter".into())
+        .spawn(move || {
+            let code = child.wait().ok().map(|status| status.exit_code());
+            let _ = exit_tx.send(code);
+        })?;
     let join = std::thread::Builder::new()
         .name("bevy_terminal_pty_reader".into())
         .spawn(move || {
             let mut buf = vec![0u8; 4096];
-            // Whether the PTY closed (the child is gone or going), rather
-            // than the terminal being dropped.
-            let mut closed = true;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         if tx.send(buf[..n].to_vec()).is_err() {
-                            closed = false;
                             break;
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
-            }
-            if closed {
-                let code = child.wait().ok().map(|status| status.exit_code());
-                let _ = exit_tx.send(code);
             }
         })?;
 
@@ -235,7 +244,9 @@ fn build_session(
         },
         ReaderHandle {
             join,
+            waiter,
             exited,
+            exit_reported: false,
             killer,
             pty_master: Mutex::new(pty_pair.master),
         },
@@ -290,9 +301,13 @@ pub fn on_terminal_removed(
             warn!("bevy_terminal: kill failed for {entity:?}: {e}");
         }
     }
-    if let Err(panic) = handle.join.join() {
-        warn!("bevy_terminal: reader thread panicked for {entity:?}: {panic:?}");
+    if let Err(panic) = handle.waiter.join() {
+        warn!("bevy_terminal: child waiter thread panicked for {entity:?}: {panic:?}");
     }
+    // Not joined: a background job of the shell can hold the PTY open, and
+    // the reader ends only when the PTY closes or its next read finds the
+    // channel gone. Joining would stall the frame until then.
+    drop(handle.join);
 }
 
 pub struct TerminalPtyPlugin;
@@ -418,14 +433,28 @@ mod tests {
     /// B5: `TerminalExited` was never written.
     #[test]
     fn the_shell_exiting_writes_terminal_exited_with_its_code() {
+        assert_eq!(exit_of("exit 3", 10), Some(3));
+    }
+
+    /// The shell exiting is reported even while a background job keeps the
+    /// PTY open, so the reader never sees the end of it.
+    #[test]
+    fn an_exit_is_reported_while_a_background_job_holds_the_pty() {
+        // Well before the job ends (when the PTY would close).
+        assert_eq!(exit_of("sleep 5 & exit 4", 2), Some(4));
+    }
+
+    /// Run `script` in a terminal's shell and return the exit code reported
+    /// within `seconds`.
+    fn exit_of(script: &str, seconds: u64) -> Option<u32> {
         let mut app = app();
-        let entity = terminal(&mut app, "/bin/sh", &["-c", "exit 3"]);
+        let entity = terminal(&mut app, "/bin/sh", &["-c", script]);
         app.world_mut()
             .run_system_once(open_pending_sessions)
             .unwrap();
         app.world_mut().flush();
         assert!(app.world().get::<TerminalSession>(entity).is_some());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(seconds);
         let exits = loop {
             // The reader thread blocks until the PTY closes; keep the
             // channel drained so it can reach the end.
@@ -441,6 +470,9 @@ mod tests {
         };
         assert_eq!(exits.len(), 1, "one exit");
         assert_eq!(exits[0].entity, entity);
-        assert_eq!(exits[0].exit_code, Some(3));
+        // And only once.
+        app.world_mut().run_system_once(emit_exits).unwrap();
+        assert!(messages::<TerminalExited>(&mut app).is_empty());
+        exits[0].exit_code
     }
 }

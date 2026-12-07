@@ -28,7 +28,8 @@ pub struct TerminalSnapshotSet;
 /// `bevy_instanced_text`'s `InstancedTextPlugins`, and
 /// `InstancedTextWidgetsPlugin::<String>` (pointer selection, wheel scroll,
 /// copy, focus and a11y on the read-only grid). A missing one is named when
-/// the app starts.
+/// the app starts. Drawing is `InstancedTextPlugins`' render plugin, which
+/// isn't checked: a headless app leaves it out.
 #[derive(Default)]
 pub struct TerminalPlugin;
 
@@ -55,6 +56,11 @@ impl Plugin for TerminalPlugin {
             "`bevy::input_focus::InputDispatchPlugin` (in `DefaultPlugins`)",
         );
         require_plugin::<bevy_instanced_text::InstancedTextPlugin>(
+            app,
+            "TerminalPlugin",
+            "`bevy_instanced_text::InstancedTextPlugins`",
+        );
+        require_plugin::<bevy_instanced_text::GlyphAtlasPlugin>(
             app,
             "TerminalPlugin",
             "`bevy_instanced_text::InstancedTextPlugins`",
