@@ -55,6 +55,8 @@ lsp = [
     "dep:armas",
     "dep:lsp-types",
     "dep:bevy_code_editor_lsp",
+    # The popup views.
+    "bevscode/lsp",
 ]
 
 # Tracy-based performance profiling with named system spans

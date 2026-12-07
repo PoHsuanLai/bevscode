@@ -11,6 +11,9 @@
 //!   themed.
 //! - The editor gutter's drawing: icon images on its `GutterIcon` nodes and
 //!   turning chevrons on its fold toggles ([`gutter`]).
+//! - With the `lsp` feature, views of the language-server adapter's popups
+//!   (`popups`): completion, hover, signature help, code actions and the
+//!   rename field.
 //!
 //! ```rust,no_run
 //! use bevy::feathers::{theme::UiTheme, FeathersPlugins};
@@ -35,13 +38,15 @@ use bevy::feathers::theme::UiTheme;
 use bevy::prelude::*;
 
 pub mod gutter;
+#[cfg(feature = "lsp")]
+pub mod popups;
 mod scenes;
 mod sync;
 mod theme;
 pub mod tokens;
 
 pub use scenes::{code_editor, markdown};
-pub use sync::{ThemedBackground, ThemedEditor, ThemedMarkdown};
+pub use sync::{ThemedBackground, ThemedBorder, ThemedEditor, ThemedMarkdown, ThemedText};
 pub use theme::{dark_theme, extend_dark_theme, theme_color};
 
 /// Where the theme is written into the widgets.
@@ -52,13 +57,25 @@ pub enum BevscodeSystems {
     SyncTheme,
     /// Gutter icons and chevrons drawn. In `PostUpdate`, before UI layout.
     Gutter,
+    /// With the `lsp` feature, popup cards spawned, rebuilt or despawned
+    /// from the adapter's popup state. In `PostUpdate`, after the editor's
+    /// edits are applied and before the theme sync and UI layout.
+    Popups,
 }
 
-/// Syncs theme tokens into [`ThemedEditor`], [`ThemedMarkdown`] and
-/// [`ThemedBackground`] entities from Feathers' [`UiTheme`] (inserting an
-/// empty one if the app has none yet, so a theme inserted later, from a
-/// `Startup` system say, still applies), and draws the editor gutter's
-/// icons and fold chevrons (when the app has image assets).
+/// Syncs theme tokens into [`ThemedEditor`], [`ThemedMarkdown`],
+/// [`ThemedBackground`], [`ThemedText`] and [`ThemedBorder`] entities from
+/// Feathers' [`UiTheme`] (inserting an empty one if the app has none yet,
+/// so a theme inserted later, from a `Startup` system say, still applies),
+/// and draws the editor gutter's icons and fold chevrons (when the app has
+/// image assets).
+///
+/// With the `lsp` feature it also draws the language-server adapter's
+/// popups, and inserts the adapter's `LspPopupsPresented` so they take keys.
+/// The cards are placed by Bevy's `PopoverPlugin`, in `UiWidgetsPlugins`,
+/// which `DefaultPlugins` adds when Bevy's `bevy_ui_widgets` feature is on
+/// (Feathers turns it on). An app without it adds it; the plugin names it
+/// at startup if it's missing.
 pub struct BevscodePlugin;
 
 impl Plugin for BevscodePlugin {
@@ -66,6 +83,8 @@ impl Plugin for BevscodePlugin {
         app.register_type::<ThemedEditor>()
             .register_type::<ThemedMarkdown>()
             .register_type::<ThemedBackground>()
+            .register_type::<ThemedText>()
+            .register_type::<ThemedBorder>()
             .register_type::<gutter::ChevronTurn>()
             // Feathers inits it too; without Feathers every token falls
             // back to the widgets' own colours until the app inserts one.
@@ -79,7 +98,9 @@ impl Plugin for BevscodePlugin {
                 (
                     sync::sync_editors,
                     sync::sync_markdown,
-                    sync::sync_backgrounds,
+                    sync::sync_themed::<ThemedBackground>,
+                    sync::sync_themed::<ThemedText>,
+                    sync::sync_themed::<ThemedBorder>,
                 )
                     .in_set(BevscodeSystems::SyncTheme),
             )
@@ -105,5 +126,28 @@ impl Plugin for BevscodePlugin {
                     .chain()
                     .in_set(BevscodeSystems::Gutter),
             );
+        #[cfg(feature = "lsp")]
+        {
+            app.configure_sets(
+                PostUpdate,
+                BevscodeSystems::Popups
+                    .after(bevy_code_editor::input::queue_filter::AfterEditSet)
+                    .before(BevscodeSystems::SyncTheme)
+                    .before(bevy::ui::UiSystems::Prepare),
+            )
+            .init_resource::<bevy_code_editor_lsp::lsp_ui::LspPopupsPresented>();
+            popups::add_systems(app, BevscodeSystems::Popups);
+        }
+    }
+
+    #[cfg(feature = "lsp")]
+    fn finish(&self, app: &mut App) {
+        assert!(
+            app.is_plugin_added::<bevy::ui_widgets::popover::PopoverPlugin>(),
+            "BevscodePlugin's popup views (the `lsp` feature) need \
+             `bevy::ui_widgets::popover::PopoverPlugin`: add it, or \
+             `bevy::ui_widgets::UiWidgetsPlugins`, to the app. bevscode adds no \
+             other crate's plugins."
+        );
     }
 }

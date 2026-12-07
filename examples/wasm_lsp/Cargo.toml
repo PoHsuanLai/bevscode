@@ -38,7 +38,7 @@ bevy = { workspace = true, features = [
     "webgl2",
 ] }
 
-bevscode = { path = "../../crates/bevscode" }
+bevscode = { path = "../../crates/bevscode", features = ["lsp"] }
 bevy_code_editor = { path = "../../crates/bevy_code_editor", default-features = false, features = [
     "clipboard-wasm",
 ] }

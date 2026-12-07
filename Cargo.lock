@@ -948,8 +948,12 @@ version = "0.2.0"
 dependencies = [
  "bevy",
  "bevy_code_editor",
+ "bevy_code_editor_lsp",
  "bevy_instanced_text",
+ "bevy_instanced_text_editor",
+ "bevy_lsp",
  "bevy_markdown",
+ "lsp-types",
  "serde_json",
 ]
 

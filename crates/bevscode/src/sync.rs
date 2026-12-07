@@ -1,5 +1,6 @@
 //! Theme tokens → widget components, for widgets marked [`ThemedEditor`] or
-//! [`ThemedMarkdown`].
+//! [`ThemedMarkdown`], and single colours ([`ThemedBackground`],
+//! [`ThemedText`], [`ThemedBorder`]).
 //!
 //! Runs when [`UiTheme`] changes, when a widget is marked, and when its
 //! [`ThemeContext`] changes or goes (Feathers propagates it from
@@ -8,6 +9,7 @@
 //! derived decoration colours, or its defaults. So the result depends on
 //! the theme alone, and switching to a theme without a token undoes it.
 
+use bevy::ecs::component::Mutable;
 use bevy::ecs::entity::EntityHashSet;
 use bevy::feathers::theme::{SurfaceLevel, ThemeContext, ThemeToken, UiTheme};
 use bevy::prelude::*;
@@ -36,6 +38,17 @@ pub struct ThemedEditor;
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ThemedMarkdown;
 
+/// A component setting one colour of its entity from a theme token, or
+/// from `fallback` when the theme lacks it (unlike Feathers'
+/// `ThemeBackgroundColor` and kin, which show fuchsia).
+pub(crate) trait ThemedColor: Component {
+    /// The component the colour goes into.
+    type Target: Component<Mutability = Mutable>;
+    fn token(&self) -> &ThemeToken;
+    fn fallback(&self) -> Color;
+    fn apply(color: Color, target: &mut Mut<Self::Target>);
+}
+
 /// Sets a node's `BackgroundColor` from a theme token, or `fallback` when
 /// the theme lacks it (unlike Feathers' `ThemeBackgroundColor`, which
 /// shows fuchsia). The [`code_editor`](crate::code_editor) row uses it so
@@ -46,6 +59,65 @@ pub struct ThemedMarkdown;
 pub struct ThemedBackground {
     pub token: ThemeToken,
     pub fallback: Color,
+}
+
+impl ThemedColor for ThemedBackground {
+    type Target = BackgroundColor;
+    fn token(&self) -> &ThemeToken {
+        &self.token
+    }
+    fn fallback(&self) -> Color {
+        self.fallback
+    }
+    fn apply(color: Color, target: &mut Mut<BackgroundColor>) {
+        target.set_if_neq(BackgroundColor(color));
+    }
+}
+
+/// Sets a text entity's (or text span's) `TextColor` from a theme token,
+/// or `fallback` when the theme lacks it.
+#[derive(Component, Clone, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
+#[require(TextColor)]
+pub struct ThemedText {
+    pub token: ThemeToken,
+    pub fallback: Color,
+}
+
+impl ThemedColor for ThemedText {
+    type Target = TextColor;
+    fn token(&self) -> &ThemeToken {
+        &self.token
+    }
+    fn fallback(&self) -> Color {
+        self.fallback
+    }
+    fn apply(color: Color, target: &mut Mut<TextColor>) {
+        target.set_if_neq(TextColor(color));
+    }
+}
+
+/// Sets all four sides of a node's `BorderColor` from a theme token, or
+/// `fallback` when the theme lacks it.
+#[derive(Component, Clone, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
+#[require(BorderColor)]
+pub struct ThemedBorder {
+    pub token: ThemeToken,
+    pub fallback: Color,
+}
+
+impl ThemedColor for ThemedBorder {
+    type Target = BorderColor;
+    fn token(&self) -> &ThemeToken {
+        &self.token
+    }
+    fn fallback(&self) -> Color {
+        self.fallback
+    }
+    fn apply(color: Color, target: &mut Mut<BorderColor>) {
+        target.set_if_neq(BorderColor::all(color));
+    }
 }
 
 /// Entities to re-sync this frame without a theme change: those whose
@@ -69,25 +141,26 @@ fn needs_sync<T: Component>(
         || removed.contains(&entity)
 }
 
-type BackgroundItem = (
+type ThemedItem<C> = (
     Entity,
-    Ref<'static, ThemedBackground>,
+    Ref<'static, C>,
     Option<Ref<'static, ThemeContext>>,
-    &'static mut BackgroundColor,
+    &'static mut <C as ThemedColor>::Target,
 );
 
-pub(crate) fn sync_backgrounds(
+/// Writes each `C`'s colour into its target.
+pub(crate) fn sync_themed<C: ThemedColor>(
     theme: Res<UiTheme>,
     mut removed: RemovedComponents<ThemeContext>,
-    mut nodes: Query<BackgroundItem>,
+    mut nodes: Query<ThemedItem<C>>,
 ) {
     let removed = removed_contexts(&mut removed);
-    for (entity, themed, context, mut background) in &mut nodes {
+    for (entity, themed, context, mut target) in &mut nodes {
         if !needs_sync(theme.is_changed(), &themed, &context, &removed, entity) {
             continue;
         }
         let look = Lookup::new(&theme, context.as_deref());
-        background.set_if_neq(BackgroundColor(look.or(&themed.token, themed.fallback)));
+        C::apply(look.or(themed.token(), themed.fallback()), &mut target);
     }
 }
 

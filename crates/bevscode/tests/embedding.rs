@@ -22,6 +22,10 @@ use bevy_code_editor::settings::{
 use bevy_instanced_text::TextSelectionColor;
 use bevy_markdown::{CodeColors, Markdown, MarkdownColors, MarkdownSource};
 
+#[cfg(feature = "lsp")]
+#[path = "embedding/popups.rs"]
+mod popups;
+
 fn app(theme: ThemeProps) -> App {
     let mut app = App::new();
     app.add_plugins((
@@ -31,6 +35,8 @@ fn app(theme: ThemeProps) -> App {
     ))
     .insert_resource(UiTheme(theme))
     .add_plugins(BevscodePlugin);
+    #[cfg(feature = "lsp")]
+    app.add_plugins(bevy::ui_widgets::popover::PopoverPlugin);
     app.finish();
     app
 }
@@ -260,6 +266,8 @@ fn the_markdown_scene_is_a_themed_view() {
 fn a_theme_inserted_after_startup_applies() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, BevscodePlugin));
+    #[cfg(feature = "lsp")]
+    app.add_plugins(bevy::ui_widgets::popover::PopoverPlugin);
     app.finish();
     let editor = app.world_mut().spawn((CodeEditor, ThemedEditor)).id();
     app.update();

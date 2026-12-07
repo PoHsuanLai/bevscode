@@ -1036,6 +1036,36 @@ the way span decorations are.
   crate can order against the focused editor's queue filter.
   `input::mouse::hit_to_local_px` and `plugin::require_plugin` are public.
 
+### Popup views in `bevscode`
+
+- New `lsp` feature on `bevscode`: views of `bevy_code_editor_lsp`'s
+  popups, in `bevscode::popups`. The completion menu, hover card,
+  signature help, code actions list and rename field are drawn from the
+  adapter's state on the editor (`CompletionMenu`, `LspHoverPopup`,
+  `LspSignatureHelpPopup`, `LspCodeActionsPopup`, `LspRenamePopup`).
+- Each card (`PopupCard`) is a child of a `TextAnchor` on the editor,
+  placed by Bevy's `Popover`, unclipped (`OverrideClip`) and above other
+  UI (`GlobalZIndex`). It is rebuilt only when what it shows changes; a
+  hover card doesn't rebuild as the pointer moves over the same word, and
+  a list's selection moves without rebuilding its rows. A card taller
+  than 320 px scrolls with the wheel.
+- Rows (`PopupRow { index }`) trigger `ApplyCompletion` /
+  `ApplyCodeAction` on a primary click. Presses, moves and scrolls on a
+  card don't reach the editor. The pointer on a hover card keeps it open
+  (entering and leaving it set the adapter's
+  `HoverLifecycle::pointer_in_popup`).
+- Signature help shows the active parameter in `TEXT_MAIN` and the rest in
+  `TEXT_DIM`. Parameters given by name are found in order after the
+  opening parenthesis; those given as label offsets are read as UTF-16.
+- `BevscodePlugin` with `lsp` inserts `LspPopupsPresented` and asserts
+  Bevy's `PopoverPlugin` at startup. New set `BevscodeSystems::Popups`
+  (`PostUpdate`, after the editor's `AfterEditSet`, before the theme sync
+  and UI layout).
+- New `ThemedText` and `ThemedBorder` beside `ThemedBackground`: a token
+  with a fallback, for `TextColor` and all sides of `BorderColor`.
+- The examples' `lsp` feature turns on `bevscode/lsp`, so their popups are
+  drawn and take keys.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1230,3 +1260,8 @@ the way span decorations are.
   `bevy_code_editor_lsp::settings::...`,
   `bevy_code_editor::plugin::EditorLspPlugin` →
   `bevy_code_editor_lsp::EditorLspPlugin`.
+- A host that drew the LSP popups itself and inserted `LspPopupsPresented`
+  can keep doing so. To use bevscode's views instead, turn on
+  `bevscode`'s `lsp` feature and drop its own views. With the feature on,
+  `BevscodePlugin` needs Bevy's `PopoverPlugin` (in `DefaultPlugins` with
+  `bevy_ui_widgets`).
