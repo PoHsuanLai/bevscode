@@ -29,6 +29,7 @@ bevy = { workspace = true, features = [
     # bevy_winit needs the matching feature.
     "custom_cursor",
     "x11",
+    "wayland",
     "bevy_log",
     "multi_threaded",
 ] }

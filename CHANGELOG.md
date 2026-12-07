@@ -1248,13 +1248,15 @@ crates leave to an app:
   the LSP commands, sent to the focused editor; Ctrl+` moves focus between
   the editor and the terminal.
 - **Files:** `bevscode PATH` opens a directory as the workspace or a file in
-  it; save writes the buffer and tells the language server; go-to-definition
+  it (a missing path or a flag prints usage); save writes the buffer through
+  a temporary file renamed over it, and tells the language server; go-to-definition
   into another file opens it at the definition (refused while the editor has
   unsaved changes); the part of a workspace edit no open editor holds is
   written to disk (text edits, create, rename, delete) and
   `workspace/applyEdit` is answered.
 - **Language servers** by extension (rust-analyzer, clangd, pyright), one
-  per language, started when a file of that language first opens; grammars
+  per language, started when a file of that language first opens (and again
+  after one crashes or isn't found); grammars
   for Rust, C, Python and TOML.
 - **Shell** `$SHELL` (PowerShell on Windows) started in the workspace.
 - **Window and theme:** a themed editor over a terminal panel,

@@ -87,6 +87,11 @@ pub struct LanguageServers {
 }
 
 impl LanguageServers {
+    /// The running server for the language `id`, if any.
+    pub fn get(&self, id: &str) -> Option<Entity> {
+        self.clients.get(id).copied()
+    }
+
     /// The server for `language`, started (and sent `initialize` with
     /// `root`) if it isn't running yet. `None` if the app starts no server
     /// for it.
@@ -117,12 +122,25 @@ impl LanguageServers {
     }
 }
 
-/// A server that couldn't start or died: say so, once, in the log.
-pub(crate) fn report_crashed_server(crashed: On<bevy_lsp::LspServerCrashed>, names: Query<&Name>) {
+/// A server that couldn't start or died: say so in the log and forget it,
+/// so the next file of its language starts it again. Despawning the client
+/// detaches its editors.
+pub(crate) fn forget_crashed_server(
+    crashed: On<bevy_lsp::LspServerCrashed>,
+    names: Query<&Name>,
+    mut servers: ResMut<LanguageServers>,
+    mut commands: Commands,
+) {
     let name = names
         .get(crashed.entity)
         .map_or("language server", |n| n.as_str());
     warn!("{name} stopped: {:?}", crashed.reason);
+    servers
+        .clients
+        .retain(|_, client| *client != crashed.entity);
+    if let Ok(mut client) = commands.get_entity(crashed.entity) {
+        client.despawn();
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +154,29 @@ mod tests {
         assert_eq!(language_for(Path::new("Cargo.toml")).unwrap().id, "toml");
         assert!(language_for(Path::new("README")).is_none());
         assert!(language_for(Path::new("notes.txt")).is_none());
+    }
+
+    /// Review of #67: a server that couldn't start stayed in the map, so
+    /// every later file of its language attached to the dead client.
+    #[test]
+    fn a_crashed_server_is_forgotten() {
+        let mut app = App::new();
+        app.init_resource::<LanguageServers>()
+            .add_observer(forget_crashed_server);
+        let client = app.world_mut().spawn(Name::new("rust-analyzer")).id();
+        app.world_mut()
+            .resource_mut::<LanguageServers>()
+            .clients
+            .insert("rust", client);
+        app.world_mut().trigger(bevy_lsp::LspServerCrashed {
+            entity: client,
+            reason: bevy_lsp::LspCrashReason::ConnectFailed {
+                message: "not found".into(),
+            },
+        });
+        app.world_mut().flush();
+        assert_eq!(app.world().resource::<LanguageServers>().get("rust"), None);
+        assert!(app.world().get_entity(client).is_err());
     }
 
     #[test]

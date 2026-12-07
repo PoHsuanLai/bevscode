@@ -79,7 +79,7 @@ impl Plugin for PolicyPlugin {
             .add_observer(files::on_save_file)
             .add_observer(files::on_navigate_to_file)
             .add_observer(files::on_workspace_edit)
-            .add_observer(language::report_crashed_server)
+            .add_observer(language::forget_crashed_server)
             .add_systems(Startup, spawn_keymap)
             .add_systems(
                 Update,
@@ -114,25 +114,25 @@ fn title_from_file(
 
 /// The workspace and the file to open for `bevscode [PATH]`, run in `cwd`:
 /// a directory is the workspace; a file is opened, in `cwd` if it is inside
-/// it, else in its own directory; no path is `cwd` with no file.
-pub fn workspace_for(path: Option<&Path>, cwd: &Path) -> (Workspace, Option<PathBuf>) {
+/// it, else in its own directory; no path is `cwd` with no file. Paths are
+/// canonical (no `.`, `..` or symlinks), so `../x` can't pass for inside
+/// `cwd`; a path that doesn't exist is an error.
+pub fn workspace_for(
+    path: Option<&Path>,
+    cwd: &Path,
+) -> std::io::Result<(Workspace, Option<PathBuf>)> {
+    let cwd = cwd.canonicalize()?;
     let Some(path) = path else {
-        return (
-            Workspace {
-                root: cwd.to_path_buf(),
-            },
-            None,
-        );
+        return Ok((Workspace { root: cwd }, None));
     };
-    let path = cwd.join(path);
+    let path = cwd.join(path).canonicalize()?;
     if path.is_dir() {
-        return (Workspace { root: path }, None);
+        return Ok((Workspace { root: path }, None));
     }
-    let root = if path.starts_with(cwd) {
-        cwd.to_path_buf()
+    let root = if path.starts_with(&cwd) {
+        cwd
     } else {
-        path.parent()
-            .map_or_else(|| cwd.to_path_buf(), Path::to_path_buf)
+        path.parent().map_or(cwd.clone(), Path::to_path_buf)
     };
-    (Workspace { root }, Some(path))
+    Ok((Workspace { root }, Some(path)))
 }

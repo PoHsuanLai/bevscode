@@ -215,10 +215,25 @@ fn a_saved_editor_is_clean() {
     let path = root.join("a.toml");
     fs::write(&path, "a = 1\n").unwrap();
     let file = OpenFile(path);
-    assert!(!is_dirty(Some(&file), &ropey::Rope::from_str("a = 1\n")));
-    assert!(is_dirty(Some(&file), &ropey::Rope::from_str("a = 2\n")));
-    assert!(!is_dirty(None, &ropey::Rope::new()));
-    assert!(is_dirty(None, &ropey::Rope::from_str("scratch")));
+    assert!(!is_dirty(
+        Some(&file),
+        &ropey::Rope::from_str("a = 1\n"),
+        &[]
+    ));
+    assert!(is_dirty(
+        Some(&file),
+        &ropey::Rope::from_str("a = 2\n"),
+        &[]
+    ));
+    assert!(!is_dirty(None, &ropey::Rope::new(), &[]));
+    assert!(is_dirty(None, &ropey::Rope::from_str("scratch"), &[]));
+    // An open still in the queue is what the editor is about to hold.
+    let queued = [CodeEdit::SetText("a = 1\n".into())];
+    assert!(!is_dirty(
+        Some(&file),
+        &ropey::Rope::from_str("other"),
+        &queued
+    ));
 }
 
 #[test]
@@ -239,10 +254,7 @@ fn go_to_definition_in_another_file_opens_it_at_the_definition() {
     app.world_mut().flush();
     assert_eq!(app.world().get::<OpenFile>(editor), Some(&OpenFile(target)));
     // The editor applies its queue; here, by hand.
-    app.world_mut()
-        .get_mut::<InstancedText<RopeBuffer>>(editor)
-        .unwrap()
-        .set_text(text);
+    apply_queue(&mut app, editor);
     app.update();
     assert_eq!(
         app.world().get::<CursorState>(editor).unwrap().position.0,
@@ -278,10 +290,7 @@ fn the_caret_waits_for_the_new_text_not_one_of_its_length() {
         app.world().get::<CursorState>(editor).unwrap().position.0,
         0
     );
-    app.world_mut()
-        .get_mut::<InstancedText<RopeBuffer>>(editor)
-        .unwrap()
-        .set_text(text);
+    apply_queue(&mut app, editor);
     app.update();
     assert_eq!(
         app.world().get::<CursorState>(editor).unwrap().position.0,
@@ -374,22 +383,148 @@ fn the_workspace_is_the_directory_or_the_files_home() {
     let cwd = scratch("args");
     fs::create_dir_all(cwd.join("proj")).unwrap();
     fs::write(cwd.join("main.rs"), "").unwrap();
+    let at = |path: Option<&Path>| workspace_for(path, &cwd).unwrap();
 
-    let (ws, file) = workspace_for(None, &cwd);
+    let (ws, file) = at(None);
     assert_eq!((ws.root, file), (cwd.clone(), None));
 
-    let (ws, file) = workspace_for(Some(Path::new("proj")), &cwd);
+    let (ws, file) = at(Some(Path::new("proj")));
     assert_eq!((ws.root, file), (cwd.join("proj"), None));
 
-    let (ws, file) = workspace_for(Some(Path::new("main.rs")), &cwd);
+    let (ws, file) = at(Some(Path::new("main.rs")));
     assert_eq!((ws.root, file), (cwd.clone(), Some(cwd.join("main.rs"))));
 
     let elsewhere = scratch("args-elsewhere").join("x.rs");
-    let (ws, file) = workspace_for(Some(&elsewhere), &cwd);
+    fs::write(&elsewhere, "").unwrap();
+    let (ws, file) = at(Some(&elsewhere));
     assert_eq!(
         (ws.root, file),
         (elsewhere.parent().unwrap().to_path_buf(), Some(elsewhere))
     );
+
+    assert!(workspace_for(Some(Path::new("srx/main.rs")), &cwd).is_err());
+}
+
+/// Review of #67: paths weren't normalized, so `../other/x.rs` counted as
+/// inside the current directory (a lexical `starts_with`), and `.` gave the
+/// server a root ending in `/.`.
+#[test]
+fn dot_and_dot_dot_are_resolved() {
+    let cwd = scratch("args-dots");
+    let other = scratch("args-dots-other").join("x.rs");
+    fs::write(&other, "").unwrap();
+    let up = Path::new("..").join(other.strip_prefix(cwd.parent().unwrap()).unwrap());
+    let (ws, file) = workspace_for(Some(&up), &cwd).unwrap();
+    assert_eq!(ws.root, other.parent().unwrap());
+    assert_eq!(file, Some(other));
+
+    let (ws, _) = workspace_for(Some(Path::new(".")), &cwd).unwrap();
+    assert_eq!(ws.root, cwd);
+}
+
+/// Review of #67: a file opened through a symlink didn't match the
+/// server's (canonical) URI for it, so a definition in the same file
+/// reloaded it.
+#[cfg(unix)]
+#[test]
+fn a_definition_in_the_file_opened_through_a_symlink_doesnt_reload_it() {
+    let root = scratch("symlink");
+    fs::create_dir_all(root.join("real")).unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    let real = root.join("real/a.toml");
+    fs::write(&real, "a = 1\n").unwrap();
+    let mut app = app(&root);
+    let editor = spawn_editor(&mut app, "");
+    app.world_mut().trigger(OpenPath {
+        entity: editor,
+        path: root.join("link/./a.toml"),
+        reveal: None,
+    });
+    app.world_mut().flush();
+    apply_queue(&mut app, editor);
+    app.world_mut().trigger(NavigateToFile {
+        entity: editor,
+        uri: Url::from_file_path(&real).unwrap(),
+        line: 0,
+        character: 4,
+        encoding: PositionEncoding::Utf16,
+    });
+    app.update();
+    assert!(app.world().get::<CodeEditQueue>(editor).unwrap().is_empty());
+    assert_eq!(
+        app.world().get::<CursorState>(editor).unwrap().position.0,
+        4
+    );
+}
+
+/// Review of #67: a second open queued before the first was applied saw
+/// the old text against the new file, and was refused as unsaved.
+#[test]
+fn a_second_open_before_the_first_is_applied_is_allowed() {
+    let root = scratch("two-opens");
+    let (a, b) = (root.join("a.toml"), root.join("b.toml"));
+    fs::write(&a, "a = 1\n").unwrap();
+    fs::write(&b, "b = 2\n").unwrap();
+    let mut app = app(&root);
+    let editor = spawn_editor(&mut app, "");
+    for path in [a, b.clone()] {
+        app.world_mut().trigger(OpenPath {
+            entity: editor,
+            path,
+            reveal: None,
+        });
+        app.world_mut().flush();
+    }
+    assert_eq!(app.world().get::<OpenFile>(editor), Some(&OpenFile(b)));
+}
+
+/// Review of #67: the caret waited for the buffer to equal the file's text,
+/// forever if the editor stored it differently (line endings).
+#[test]
+fn the_caret_moves_once_the_queue_is_applied_whatever_the_text() {
+    let root = scratch("reveal-normalized");
+    let target = root.join("crlf.toml");
+    fs::write(&target, "x = 1\r\nanswer\r\n").unwrap();
+    let mut app = app(&root);
+    let editor = spawn_editor(&mut app, "");
+    app.world_mut().trigger(NavigateToFile {
+        entity: editor,
+        uri: Url::from_file_path(&target).unwrap(),
+        line: 1,
+        character: 2,
+        encoding: PositionEncoding::Utf16,
+    });
+    app.world_mut().flush();
+    // The editor stores the text with its line endings normalized.
+    app.world_mut()
+        .get_mut::<InstancedText<RopeBuffer>>(editor)
+        .unwrap()
+        .set_text("x = 1\nanswer\n");
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(editor)
+        .unwrap()
+        .retain(|_| false);
+    app.update();
+    assert_eq!(
+        app.world().get::<CursorState>(editor).unwrap().position.0,
+        "x = 1\nan".chars().count()
+    );
+}
+
+/// What the editor does with its queue: apply the `SetText`.
+fn apply_queue(app: &mut App, editor: Entity) {
+    let mut queue = app.world_mut().get_mut::<CodeEditQueue>(editor).unwrap();
+    let text = queue.pending().iter().rev().find_map(|e| match e {
+        CodeEdit::SetText(t) => Some(t.clone()),
+        _ => None,
+    });
+    queue.retain(|_| false);
+    if let Some(text) = text {
+        app.world_mut()
+            .get_mut::<InstancedText<RopeBuffer>>(editor)
+            .unwrap()
+            .set_text(&text);
+    }
 }
 
 #[test]
@@ -399,7 +534,7 @@ fn the_app_starts_with_an_editor_showing_the_file_and_a_terminal() {
     fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     fs::write(root.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
-    let (workspace, file) = workspace_for(Some("Cargo.toml".as_ref()), &root);
+    let (workspace, file) = workspace_for(Some("Cargo.toml".as_ref()), &root).unwrap();
 
     let mut app = App::new();
     app.add_plugins(

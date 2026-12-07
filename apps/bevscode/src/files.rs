@@ -58,33 +58,31 @@ pub struct Reveal {
     pub encoding: PositionEncoding,
 }
 
-/// A caret move waiting for the opened text to reach the buffer, which
-/// happens when the editor applies its queue. `text` is the text's
-/// [`text_hash`]: a length alone would match an old text of the same size.
+/// A caret move waiting for the opened text to reach the buffer: it waits
+/// for the editor to apply its queue (which holds the `SetText`), then
+/// moves the caret in whatever text the buffer holds. Waiting on the text
+/// itself would wait forever if the editor stored it differently.
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct PendingReveal {
     reveal: Reveal,
-    text: u64,
-}
-
-/// A hash of the text's bytes, the same however the rope splits them.
-fn text_hash<'a>(chunks: impl IntoIterator<Item = &'a str>) -> u64 {
-    use std::hash::Hasher;
-    let mut hasher = std::hash::DefaultHasher::new();
-    for chunk in chunks {
-        hasher.write(chunk.as_bytes());
-    }
-    hasher.finish()
 }
 
 /// Whether the editor's text differs from its file (or, with no file, is
-/// not empty): what opening another file would lose.
-pub fn is_dirty(file: Option<&OpenFile>, rope: &Rope) -> bool {
+/// not empty): what opening another file would lose. `pending` is the
+/// editor's queue: an open waiting there (a `SetText` last) is the text the
+/// editor is about to hold.
+pub fn is_dirty(file: Option<&OpenFile>, rope: &Rope, pending: &[CodeEdit]) -> bool {
+    let queued = match pending.last() {
+        Some(CodeEdit::SetText(text)) => Some(text.as_str()),
+        _ => None,
+    };
+    let differs = |disk: &str| match queued {
+        Some(text) => text != disk,
+        None => *rope != disk,
+    };
     match file {
-        Some(OpenFile(path)) => {
-            fs::read_to_string(path).map_or(true, |disk| *rope != disk.as_str())
-        }
-        None => rope.len_chars() > 0,
+        Some(OpenFile(path)) => fs::read_to_string(path).map_or(true, |disk| differs(&disk)),
+        None => queued.map_or(rope.len_chars(), |t| t.len()) > 0,
     }
 }
 
@@ -106,17 +104,23 @@ pub(crate) fn on_open_path(
     let Ok((file, buffer, mut queue)) = editors.get_mut(entity) else {
         return;
     };
-    let path = open.path.as_path();
+    // One spelling per file (no `.`, `..` or symlinks), so a server's URI
+    // and the path the user typed compare equal.
+    let path = match open.path.canonicalize() {
+        Ok(path) => path,
+        Err(err) => {
+            warn!("could not open {}: {err}", open.path.display());
+            return;
+        }
+    };
+    let path = path.as_path();
     if file.is_some_and(|f| f.0 == path) {
         if let Some(reveal) = open.reveal {
-            let text = text_hash(buffer.rope().chunks());
-            commands
-                .entity(entity)
-                .insert(PendingReveal { reveal, text });
+            commands.entity(entity).insert(PendingReveal { reveal });
         }
         return;
     }
-    if is_dirty(file, buffer.rope()) {
+    if is_dirty(file, buffer.rope(), queue.pending()) {
         warn!(
             "not opening {}: the editor has unsaved changes (save them first)",
             path.display()
@@ -134,10 +138,7 @@ pub(crate) fn on_open_path(
     let mut editor = commands.entity(entity);
     editor.insert(OpenFile(path.to_path_buf()));
     match open.reveal {
-        Some(reveal) => editor.insert(PendingReveal {
-            reveal,
-            text: text_hash([text.as_str()]),
-        }),
+        Some(reveal) => editor.insert(PendingReveal { reveal }),
         None => editor.remove::<PendingReveal>(),
     };
 
@@ -149,10 +150,7 @@ pub(crate) fn on_open_path(
     let server = language.and_then(|language| {
         servers.get_or_start(language, &workspace.root, &mut commands, &mut lsp_requests)
     });
-    let uri = path
-        .canonicalize()
-        .ok()
-        .and_then(|p| Url::from_file_path(p).ok());
+    let uri = Url::from_file_path(path).ok();
     match (language, server, uri) {
         (Some(language), Some(server), Some(uri)) => attach_lsp(
             &mut commands,
@@ -172,22 +170,22 @@ pub(crate) fn on_open_path(
     }
 }
 
+type RevealRow<'a> = (
+    Entity,
+    &'a PendingReveal,
+    &'a InstancedText<RopeBuffer>,
+    &'a CodeEditQueue,
+    &'a mut CursorState,
+    &'a mut SelectionState,
+);
+
 /// Move the caret once the opened text is in the buffer.
-pub(crate) fn reveal_pending(
-    mut editors: Query<(
-        Entity,
-        &PendingReveal,
-        &InstancedText<RopeBuffer>,
-        &mut CursorState,
-        &mut SelectionState,
-    )>,
-    mut commands: Commands,
-) {
-    for (entity, pending, buffer, mut cursor, mut selection) in &mut editors {
-        let rope = buffer.rope();
-        if text_hash(rope.chunks()) != pending.text {
+pub(crate) fn reveal_pending(mut editors: Query<RevealRow>, mut commands: Commands) {
+    for (entity, pending, buffer, queue, mut cursor, mut selection) in &mut editors {
+        if !queue.is_empty() {
             continue;
         }
+        let rope = buffer.rope();
         let at =
             lsp_position_to_rope_char(rope, pending.reveal.position, pending.reveal.encoding).get();
         cursor.position.0 = at;
@@ -234,9 +232,32 @@ pub(crate) fn on_save_file(
 }
 
 fn write_rope(path: &Path, rope: &Rope) -> std::io::Result<()> {
-    let mut out = std::io::BufWriter::new(fs::File::create(path)?);
-    rope.write_to(&mut out)?;
-    std::io::Write::flush(&mut out)
+    write_atomically(path, |out| rope.write_to(out))
+}
+
+/// Write `path` through a temporary file beside it, renamed over it once
+/// complete, so a failed write (a full disk) leaves the old file whole.
+/// The file keeps its permissions.
+pub fn write_atomically(
+    path: &Path,
+    write: impl FnOnce(&mut std::io::BufWriter<fs::File>) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = path.with_file_name(format!(".{name}.bevscode-{}", std::process::id()));
+    let result = (|| {
+        let mut out = std::io::BufWriter::new(fs::File::create(&temp)?);
+        write(&mut out)?;
+        let file = out.into_inner().map_err(|e| e.into_error())?;
+        file.sync_all()?;
+        if let Ok(meta) = fs::metadata(path) {
+            fs::set_permissions(&temp, meta.permissions())?;
+        }
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 /// Apply the edit's remaining files on disk, and answer the server if it
@@ -309,7 +330,10 @@ fn edit_file(uri: &Url, edits: &[TextEdit], encoding: PositionEncoding) -> Resul
     let path = path_of(uri)?;
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let edited = apply_text_edits(&text, edits, encoding).map_err(|e| format!("{uri}: {e}"))?;
-    fs::write(&path, edited).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomically(&path, |out| {
+        std::io::Write::write_all(out, edited.as_bytes())
+    })
+    .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `text` with the server's `edits` applied. Every range is in the
@@ -329,8 +353,9 @@ pub fn apply_text_edits(
             (start, char_at(e.range.end).max(start), e.new_text.as_str())
         })
         .collect();
-    // Stable: inserts at one offset keep their order.
-    ranges.sort_by_key(|&(start, _, _)| start);
+    // An insert sorts before a replace starting where it is; stable, so
+    // inserts at one offset keep their order.
+    ranges.sort_by_key(|&(start, end, _)| (start, end));
     let mut out = String::with_capacity(text.len());
     let mut done = 0;
     for (start, end, new_text) in ranges {
@@ -439,6 +464,41 @@ mod tests {
             apply_text_edits("x", &edits, PositionEncoding::Utf16).unwrap(),
             "abx"
         );
+    }
+
+    /// Review of #67: an insert listed after a replace at the same start
+    /// sorted after it and was refused as overlapping.
+    #[test]
+    fn an_insert_at_a_replaces_start_goes_first() {
+        let edits = [edit((0, 0), (0, 3), "new"), edit((0, 0), (0, 0), "use x; ")];
+        assert_eq!(
+            apply_text_edits("old()", &edits, PositionEncoding::Utf16).unwrap(),
+            "use x; new()"
+        );
+    }
+
+    /// Review of #67: saving truncated the file before writing, so a failed
+    /// write left it cut short.
+    #[test]
+    fn a_failed_write_leaves_the_file_whole() {
+        let dir = std::env::temp_dir().join(format!("bevscode-app-{}-atomic", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+        let failed = write_atomically(&path, |out| {
+            std::io::Write::write_all(out, b"fn ma")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "fn main() {}\n");
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no temporary file left"
+        );
+        write_atomically(&path, |out| std::io::Write::write_all(out, b"new")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
     }
 
     #[test]
