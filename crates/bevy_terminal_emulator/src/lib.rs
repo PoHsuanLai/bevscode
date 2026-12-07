@@ -4,10 +4,13 @@
 //!
 //! ```rust,no_run
 //! use bevy::prelude::*;
-//! use bevsterm::prelude::*;
+//! use bevy_terminal_emulator::prelude::*;
 //!
 //! App::new()
 //!     .add_plugins(DefaultPlugins)
+//!     // What the terminal needs; it adds no other crate's plugins.
+//!     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
+//!     .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<String>::default())
 //!     .add_plugins(TerminalPlugins)   // renderer + PTY backend
 //!     .add_systems(Startup, |mut commands: Commands| {
 //!         commands.spawn(BevyTerminal);
@@ -23,16 +26,16 @@
 //!
 //! ```rust,no_run
 //! # use bevy::prelude::*;
-//! # use bevsterm::prelude::*;
-//! # use bevsterm::{TerminalSession, TerminalEventChannel};
+//! # use bevy_terminal_emulator::prelude::*;
+//! # use bevy_terminal_emulator::{TerminalSession, TerminalEventChannel};
 //! # fn setup(mut commands: Commands) {
 //! let (tx, rx) = crossbeam_channel::unbounded();
 //! let (alerts_tx, alerts_rx) = crossbeam_channel::unbounded();
 //! let writer = /* Box<dyn std::io::Write + Send> backed by WebSocket */
 //! # Box::new(std::io::sink());
-//! let size = bevsterm::backend::TerminalSize { rows: 24, cols: 80, ..Default::default() };
-//! let config = std::sync::Arc::new(bevsterm::backend::DefaultConfig::default());
-//! let (terminal, _, pty_input) = bevsterm::backend::make_terminal(size, config, writer);
+//! let size = bevy_terminal_emulator::backend::TerminalSize { rows: 24, cols: 80, ..Default::default() };
+//! let config = std::sync::Arc::new(bevy_terminal_emulator::backend::DefaultConfig::default());
+//! let (terminal, _, pty_input) = bevy_terminal_emulator::backend::make_terminal(size, config, writer);
 //! let terminal = std::sync::Arc::new(parking_lot::Mutex::new(terminal));
 //! commands.spawn((
 //!     BevyTerminal,
@@ -70,7 +73,7 @@ pub mod viewport;
 pub use crate::messages::*;
 pub use crate::plugin::{TerminalPlugin, TerminalPlugins};
 #[cfg(feature = "pty")]
-pub use crate::session::TerminalPtyPlugin;
+pub use crate::session::{TerminalPtyPlugin, TerminalSessionFailed};
 pub use crate::text::{
     BevyTerminal, BlockStatus, TerminalBlock, TerminalBlockState, TerminalColorPalette,
     TerminalConfig, TerminalDefaultBackground, TerminalEventChannel, TerminalGridSnapshot,

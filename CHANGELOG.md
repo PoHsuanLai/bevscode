@@ -1091,6 +1091,32 @@ the way span decorations are.
 - Still in the adapter: opening the menu after typing (`Suggest`), the
   menu's keys (with `LspPopupsPresented`), and the tabstop session.
 
+### `bevsterm` is `bevy_terminal_emulator`
+
+- The terminal crate is renamed `bevy_terminal_emulator` (design D8),
+  following Bevy's naming for unstyled widgets. Code paths are unchanged
+  but for the crate name.
+- `TerminalPlugin` adds no other crate's plugins, and `TerminalPlugins` no
+  longer adds `bevy_instanced_text`'s atlas, layout and render plugins. The
+  app adds Bevy's `InputFocusPlugin` and `InputDispatchPlugin` (in
+  `DefaultPlugins`), `InstancedTextPlugins` (its layout and atlas plugins
+  are checked; the render plugin isn't, for headless apps) and
+  `InstancedTextWidgetsPlugin::<String>`. A missing one is named when the
+  app starts. `TerminalPtyPlugin` checks for `TerminalPlugin` in `finish`,
+  so the two can be added in either order.
+- The terminal no longer registers `bevy_instanced_text`'s types for
+  reflection; that crate does.
+- **Fixed:** `TerminalExited` is written when the shell exits, once, even
+  while a background job keeps the PTY open (a thread waits on the child).
+  It carries `exit_code: Option<u32>`; the `status` field and
+  `ExitStatusReflect` are gone. (B5) Despawning a terminal no longer
+  waits for its PTY to close.
+- **Fixed:** a PTY or shell that fails to start no longer despawns the
+  host's entity. It writes `TerminalSpawnFailed` as before and leaves the
+  new `TerminalSessionFailed { error }` on the entity, so the spawn isn't
+  retried every frame; remove it to try again. (B6)
+- The unused `leafwing-input-manager` dependency is gone.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1296,3 +1322,11 @@ the way span decorations are.
   that build their own plugin list (not `CodeEditorPlugins`) add
   `bevy_code_editor::completion::CompletionPlugin`. For fuzzy ranking
   without the adapter, turn on `bevy_code_editor/fuzzy`.
+- `bevsterm` → `bevy_terminal_emulator` (dependency and paths). Add
+  `bevy_instanced_text::InstancedTextPlugins` and
+  `InstancedTextWidgetsPlugin::<String>::default()` next to
+  `TerminalPlugins`/`TerminalPlugin` (and Bevy's input-focus plugins
+  without `DefaultPlugins`). `TerminalExited::status` →
+  `TerminalExited::exit_code`. A terminal whose spawn failed is no longer
+  despawned: despawn it yourself on `TerminalSpawnFailed` if you relied on
+  that.

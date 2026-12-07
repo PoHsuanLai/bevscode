@@ -4,10 +4,10 @@
 //! window. Type into it; resize it; drag-select; Cmd+C / Cmd+V (or
 //! Ctrl+Shift+C / Ctrl+Shift+V on Linux/Windows).
 //!
-//! Run with: `cargo run -p bevsterm --example basic_terminal`
+//! Run with: `cargo run -p examples --example terminal`
 
-use bevsterm::prelude::*;
 use bevy::prelude::*;
+use bevy_terminal_emulator::prelude::*;
 
 #[cfg(feature = "profile")]
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -18,7 +18,7 @@ fn main() {
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "bevsterm — basic".into(),
+                    title: "bevy_terminal_emulator — basic".into(),
                     resolution: [960u32, 600u32].into(),
                     ..default()
                 }),
@@ -29,6 +29,11 @@ fn main() {
                 ..default()
             }),
     )
+    // The terminal adds no other crate's plugins: these are what it needs.
+    .add_plugins(bevy_instanced_text::InstancedTextPlugins)
+    .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<
+        String,
+    >::default())
     .add_plugins(TerminalPlugins)
     .add_systems(Startup, (setup_camera, spawn_terminal))
     .add_systems(Update, log_events);

@@ -32,14 +32,14 @@ pub struct ZshIntegration;
 
 impl ShellIntegration for ZshIntegration {
     fn inject(&self, pty_input: &SharedWriter) {
-        let script = r#"__bevsterm_precmd() { print -Pn "\e]133;A\a"; }
-__bevsterm_preexec() { print -Pn "\e]133;C\a"; }
+        let script = r#"__bevy_term_precmd() { print -Pn "\e]133;A\a"; }
+__bevy_term_preexec() { print -Pn "\e]133;C\a"; }
 typeset -ag precmd_functions preexec_functions
-precmd_functions+=(__bevsterm_precmd)
-preexec_functions+=(__bevsterm_preexec)
-export BEVSTERM_BOOTSTRAPPED=1"#;
+precmd_functions+=(__bevy_term_precmd)
+preexec_functions+=(__bevy_term_preexec)
+export BEVY_TERM_BOOTSTRAPPED=1"#;
         let cmd = format!(
-            " [[ -z $BEVSTERM_BOOTSTRAPPED ]] && eval '{}'\n",
+            " [[ -z $BEVY_TERM_BOOTSTRAPPED ]] && eval '{}'\n",
             script.replace('\'', "'\\''")
         );
         let _ = pty_input.write_bytes(cmd.as_bytes());
@@ -50,17 +50,17 @@ pub struct BashIntegration;
 
 impl ShellIntegration for BashIntegration {
     fn inject(&self, pty_input: &SharedWriter) {
-        let script = r#"__bevsterm_prompt_command() { printf '\e]133;A\a'; }
-__bevsterm_preexec() {
+        let script = r#"__bevy_term_prompt_command() { printf '\e]133;A\a'; }
+__bevy_term_preexec() {
     if [[ "$BASH_COMMAND" != "$PROMPT_COMMAND" ]]; then
         printf '\e]133;C\a'
     fi
 }
-PROMPT_COMMAND="__bevsterm_prompt_command;${PROMPT_COMMAND:-:}"
-trap '__bevsterm_preexec' DEBUG
-export BEVSTERM_BOOTSTRAPPED=1"#;
+PROMPT_COMMAND="__bevy_term_prompt_command;${PROMPT_COMMAND:-:}"
+trap '__bevy_term_preexec' DEBUG
+export BEVY_TERM_BOOTSTRAPPED=1"#;
         let cmd = format!(
-            " [[ -z $BEVSTERM_BOOTSTRAPPED ]] && eval '{}'\n",
+            " [[ -z $BEVY_TERM_BOOTSTRAPPED ]] && eval '{}'\n",
             script.replace('\'', "'\\''")
         );
         let _ = pty_input.write_bytes(cmd.as_bytes());

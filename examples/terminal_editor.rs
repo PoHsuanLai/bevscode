@@ -7,10 +7,10 @@
 //!
 //! Run with: `cargo run --example terminal_editor`
 
-use bevsterm::prelude::*;
 use bevy::prelude::*;
 use bevy_camera::visibility::RenderLayers;
 use bevy_code_editor::prelude::*;
+use bevy_terminal_emulator::prelude::*;
 
 const DIVIDER_PX: u32 = 1;
 
@@ -28,7 +28,7 @@ fn main() {
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "bevsterm — editor + terminal".into(),
+                        title: "bevy_terminal_emulator — editor + terminal".into(),
                         resolution: [1280u32, 720u32].into(),
                         ..default()
                     }),
@@ -50,8 +50,11 @@ fn main() {
         // Draws the gutter's icons and fold chevrons.
         .add_plugins(bevscode::BevscodePlugin)
         .add_plugins(lsp_prerequisites)
-        .add_plugins(TerminalPlugin)
-        .add_plugins(bevsterm::TerminalPtyPlugin)
+        // The terminal's read-only selection on its `String` grid.
+        .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<
+            String,
+        >::default())
+        .add_plugins(TerminalPlugins)
         .add_systems(Startup, layout_panes)
         .add_systems(PostStartup, setup_editor_content)
         .run();
