@@ -824,6 +824,18 @@ the way span decorations are.
   all of them once you report any.
 - `futures-lite` is no longer a dependency.
 
+### Syntax tree updates are events
+
+- A landed parse triggers `SyntaxTreeUpdated { entity, changed_rows }` on
+  its entity. `changed_rows` is the rows its edits touched, end exclusive,
+  or `None` for a full parse.
+- `Parsing` marks an entity while its parse runs.
+- `SyntaxTree`'s fields are private: read them with `tree()`,
+  `content_version()` and `tree_version()`.
+- `ParseSet` is renamed `SyntaxParseSystems`.
+- `Parsing` and `SyntaxTreeUpdated` are `Reflect` and registered by
+  `TreeSitterPlugin`.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -954,3 +966,8 @@ the way span decorations are.
 - `bevy_tree_sitter`: replace direct `SyntaxTree::tree.edit(..)` calls and
   writes to `dirty_rows` with `SyntaxTree::edit(edit)`. Drop any huge-edit
   `tree = None` reset; `edit` forces a full parse for those itself.
+- `bevy_tree_sitter`: observe `SyntaxTreeUpdated` instead of filtering on
+  `Changed<SyntaxTree>`, and read its `changed_rows` instead of
+  `SyntaxTree::dirty_rows` (a `Range`, end exclusive). Use `tree()`,
+  `content_version()` and `tree_version()` instead of the fields. Rename
+  `ParseSet` to `SyntaxParseSystems`.

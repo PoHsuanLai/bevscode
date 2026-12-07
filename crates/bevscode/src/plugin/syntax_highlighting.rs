@@ -134,7 +134,7 @@ impl EditorSyntaxState {
             return Vec::new();
         };
         let window = first_byte..last_byte;
-        let tree = syntax_tree.and_then(|t| t.tree.as_ref());
+        let tree = syntax_tree.and_then(|t| t.tree());
         let base = match (&mut self.provider, tree) {
             (Some(provider), Some(tree)) => provider.highlight_range(tree, rope, window.clone()),
             _ => None,
@@ -422,7 +422,7 @@ impl Plugin for SyntaxPlugin {
             (react_language_changed, sync_editor_parse_source)
                 .chain()
                 .in_set(crate::plugin::ApplyStateSet)
-                .before(bevy_tree_sitter::ParseSet),
+                .before(bevy_tree_sitter::SyntaxParseSystems),
         );
     }
 
