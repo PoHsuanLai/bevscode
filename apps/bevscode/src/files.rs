@@ -144,8 +144,8 @@ pub(crate) fn on_open_path(
 
     let language = language_for(path);
     match language {
-        Some(language) => editor.insert(language.grammar()),
-        None => editor.remove::<bevy_tree_sitter::TreeSitterGrammar>(),
+        Some(language) => editor.insert(bevy_tree_sitter::GrammarName::from(language.grammar)),
+        None => editor.remove::<bevy_tree_sitter::GrammarName>(),
     };
     let server = language.and_then(|language| {
         servers.get_or_start(language, &workspace.root, &mut commands, &mut lsp_requests)

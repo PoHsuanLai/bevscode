@@ -2,60 +2,38 @@
 
 use bevy::prelude::*;
 use bevy::scene::{bsn, Scene};
-use bevy_code_editor::gutter::{
-    ChangeBars, EditorPartOf, FoldGutter, GlyphMargin, GutterSeparator, LineNumbers,
-};
-use bevy_code_editor::prelude::CodeEditor;
 use bevy_code_editor::settings::DEFAULT_BACKGROUND;
 use bevy_markdown::MarkdownSource;
 
 use crate::sync::{ThemedBackground, ThemedEditor, ThemedMarkdown};
 use crate::tokens;
 
-/// A themed code editor with the standard gutter: a row of `GlyphMargin`,
+/// A themed code editor with the standard gutter:
+/// [`bevy_code_editor::gutter::code_editor`]'s row of `GlyphMargin`,
 /// `LineNumbers`, `FoldGutter`, `ChangeBars` and `GutterSeparator`, then
-/// the `CodeEditor` (named `editor`). Size the row like any node.
+/// the `CodeEditor` (named `CodeEditor`), coloured from the theme. `editor`
+/// adds to the editor: its text, grammar, settings (`()` for none). Size
+/// the row by patching its `Node` after including the scene.
 ///
 /// ```rust,no_run
 /// # use bevy::prelude::*;
+/// # use bevy::scene::bsn;
+/// # use bevy_code_editor::prelude::{GrammarName, TextSource};
 /// # fn setup(mut commands: Commands) {
-/// commands.spawn_scene(bevscode::code_editor());
+/// commands.spawn_scene(bsn! {
+///     @bevscode::code_editor(bsn! { TextSource("fn main() {}\n") GrammarName("rust") })
+///     Node { width: percent(100), height: percent(100) }
+/// });
 /// # }
 /// ```
-pub fn code_editor() -> impl Scene {
+pub fn code_editor(editor: impl Scene) -> impl Scene {
     bsn! {
-        Node {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Stretch,
-        }
-        // The gutter parts have no background of their own.
+        @bevy_code_editor::gutter::code_editor(bsn! { ThemedEditor @editor })
+        // Behind the gutter parts, which have no background of their own.
         ThemedBackground {
             token: tokens::EDITOR_BG,
             fallback: DEFAULT_BACKGROUND,
         }
-        Children [
-            GlyphMargin EditorPartOf(#editor)
-            --
-            LineNumbers EditorPartOf(#editor)
-            --
-            FoldGutter EditorPartOf(#editor)
-            --
-            ChangeBars EditorPartOf(#editor)
-            --
-            GutterSeparator EditorPartOf(#editor)
-            --
-            #editor
-            CodeEditor
-            ThemedEditor
-            Node {
-                flex_grow: 1.0,
-                min_width: px(0),
-                padding: UiRect {
-                    left: px(4),
-                    top: px(10),
-                },
-            }
-        ]
     }
 }
 

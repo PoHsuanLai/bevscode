@@ -30,15 +30,13 @@ One parse runs per entity at a time; entities parse concurrently. The plugin add
 
 ```rust
 use bevy::prelude::*;
-use bevy_tree_sitter::{grammars, prelude::*};
+use bevy_tree_sitter::prelude::*;
 use ropey::Rope;
 
 fn setup(mut commands: Commands) {
     commands.spawn((
-        TreeSitterGrammar::new(
-            grammars::rust::language().into(),
-            grammars::rust::HIGHLIGHTS_QUERY,
-        ),
+        // A bundled grammar by name; or a `TreeSitterGrammar` of your own.
+        GrammarName::from("rust"),
         ParseInput(Rope::from_str("fn main() {}")),
     ));
 }
@@ -101,7 +99,7 @@ fn run_highlights(
 
 ## Languages
 
-Grammars come from [arborium](https://crates.io/crates/arborium). Each `lang-*` feature (`lang-rust`, `lang-python`, ...) adds a module under `bevy_tree_sitter::grammars` (`grammars::rust`, `grammars::python`, ...) with `language()` and `HIGHLIGHTS_QUERY` (a `&str`, or a lazily built `String` for `typescript`, `tsx` and `cpp`: use `.as_str()`). Build a `TreeSitterGrammar` from any `tree_sitter::Language` and highlight query, bundled or your own.
+Grammars come from [arborium](https://crates.io/crates/arborium). Each `lang-*` feature (`lang-rust`, `lang-python`, ...) adds a module under `bevy_tree_sitter::grammars` (`grammars::rust`, `grammars::python`, ...) with `language()` and `HIGHLIGHTS_QUERY` (a `&str`, or a lazily built `String` for `typescript`, `tsx` and `cpp`: use `.as_str()`). `grammars::by_name("rust")` builds the `TreeSitterGrammar` of a bundled one (`grammars::NAMES` lists them), and a `GrammarName("rust")` component sets it on its entity, which is how a `bsn!` scene names a grammar. Build a `TreeSitterGrammar` from any `tree_sitter::Language` and highlight query for one of your own.
 
 ## What's not here
 

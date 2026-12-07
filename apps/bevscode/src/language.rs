@@ -8,7 +8,6 @@ use std::path::Path;
 
 use bevy::prelude::*;
 use bevy_lsp::{LspClient, LspOutbound, LspRequest};
-use bevy_tree_sitter::{grammars, TreeSitterGrammar};
 
 /// A language the app can open.
 pub struct Language {
@@ -17,14 +16,9 @@ pub struct Language {
     pub extensions: &'static [&'static str],
     /// The language server's command and arguments, if the app starts one.
     pub server: Option<(&'static str, &'static [&'static str])>,
-    grammar: fn() -> TreeSitterGrammar,
-}
-
-impl Language {
-    /// The syntax-highlighting grammar.
-    pub fn grammar(&self) -> TreeSitterGrammar {
-        (self.grammar)()
-    }
+    /// The syntax-highlighting grammar, by its name in
+    /// `bevy_tree_sitter::grammars`.
+    pub grammar: &'static str,
 }
 
 pub const LANGUAGES: &[Language] = &[
@@ -32,45 +26,25 @@ pub const LANGUAGES: &[Language] = &[
         id: "rust",
         extensions: &["rs"],
         server: Some(("rust-analyzer", &[])),
-        grammar: || {
-            TreeSitterGrammar::new(
-                grammars::rust::language().into(),
-                grammars::rust::HIGHLIGHTS_QUERY,
-            )
-        },
+        grammar: "rust",
     },
     Language {
         id: "c",
         extensions: &["c", "h"],
         server: Some(("clangd", &[])),
-        grammar: || {
-            TreeSitterGrammar::new(
-                grammars::c::language().into(),
-                grammars::c::HIGHLIGHTS_QUERY,
-            )
-        },
+        grammar: "c",
     },
     Language {
         id: "python",
         extensions: &["py"],
         server: Some(("pyright-langserver", &["--stdio"])),
-        grammar: || {
-            TreeSitterGrammar::new(
-                grammars::python::language().into(),
-                grammars::python::HIGHLIGHTS_QUERY,
-            )
-        },
+        grammar: "python",
     },
     Language {
         id: "toml",
         extensions: &["toml"],
         server: None,
-        grammar: || {
-            TreeSitterGrammar::new(
-                grammars::toml::language().into(),
-                grammars::toml::HIGHLIGHTS_QUERY,
-            )
-        },
+        grammar: "toml",
     },
 ];
 
@@ -183,7 +157,9 @@ mod tests {
     fn every_grammar_compiles() {
         for language in LANGUAGES {
             assert!(
-                language.grammar().create_provider().is_some(),
+                bevy_tree_sitter::grammars::by_name(language.grammar)
+                    .and_then(|grammar| grammar.create_provider())
+                    .is_some(),
                 "{}: highlight query",
                 language.id
             );

@@ -210,13 +210,6 @@ fn the_first_mount_adopts_a_matching_primary_window() {
 }
 
 #[test]
-fn every_language_has_a_grammar() {
-    for language in bevscode_web::LANGUAGES {
-        assert!(bevscode_web::grammar(language).is_some(), "{language}");
-    }
-}
-
-#[test]
 fn two_editors_are_independent_and_unmount_cleans_up() {
     let (mut app, bridge) = app();
     mount(&bridge, 1, "first\n", None);
@@ -298,4 +291,25 @@ fn a_user_edit_in_the_frame_of_a_set_text_is_reported() {
     assert_ne!(now, "alpha\nbeta\n");
     assert_eq!(bridge.lock().texts[&1], now);
     assert_eq!(bridge.lock().changed, vec![1]);
+}
+
+/// The languages the page is told about are the ones the crate's features
+/// bundle; dropping a feature fails here, not silently in the page.
+#[test]
+fn the_page_gets_every_bundled_language() {
+    for language in [
+        "rust",
+        "c",
+        "python",
+        "javascript",
+        "typescript",
+        "json",
+        "toml",
+    ] {
+        assert!(bevscode_web::LANGUAGES.contains(&language), "{language}");
+        assert!(
+            bevy_tree_sitter::grammars::by_name(language).is_some(),
+            "{language}"
+        );
+    }
 }

@@ -23,8 +23,8 @@ streaming-iterator = "0.1"
 ropey = { workspace = true }
 
 [dev-dependencies]
-# The harness parses Rust.
-arborium = { version = "2.17", default-features = false, features = ["lang-rust"] }
+# The harness parses Rust, through the bundled grammar.
+bevy_tree_sitter = { path = ".", features = ["lang-rust"] }
 
 [features]
 default = []

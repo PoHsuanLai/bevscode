@@ -220,7 +220,7 @@ fn the_code_editor_scene_links_its_parts() {
     let mut app = app(bevscode::dark_theme());
     let row = app
         .world_mut()
-        .spawn_scene(bevscode::code_editor())
+        .spawn_scene(bevscode::code_editor(()))
         .unwrap()
         .id();
     app.update();

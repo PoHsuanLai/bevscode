@@ -63,6 +63,35 @@ pub enum CodeEdit {
     SetText(String),
 }
 
+/// The text to load into a [`TextEditor`](crate::TextEditor): each insert
+/// replaces the editor's text, as a [`CodeEdit::SetText`] applied that
+/// frame. Edits don't change it. The form for scenes, where the text
+/// buffer can't be written: `bsn! { CodeEditor TextSource("fn main() {}") }`.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Component, Default, Debug, PartialEq, Clone)]
+#[component(immutable)]
+pub struct TextSource(pub String);
+
+impl<S: Into<String>> From<S> for TextSource {
+    fn from(text: S) -> Self {
+        Self(text.into())
+    }
+}
+
+/// A new source, or a source on a new editor.
+type NewSourceOrEditor = Or<(Changed<TextSource>, Added<CodeEditQueue>)>;
+
+/// Queue each new [`TextSource`] as a [`CodeEdit::SetText`], and the one an
+/// entity already had when it becomes an editor, so the source applies
+/// whichever of it and the editor comes first, in any frames.
+pub(crate) fn load_text_sources(
+    mut sources: Query<(&TextSource, &mut CodeEditQueue), NewSourceOrEditor>,
+) {
+    for (source, mut queue) in &mut sources {
+        queue.push(CodeEdit::SetText(source.0.clone()));
+    }
+}
+
 /// Pending [`CodeEdit`]s for an editor, applied after the editor's queued
 /// `TextEdit`s in the same pass.
 #[derive(Component, Default, Debug)]

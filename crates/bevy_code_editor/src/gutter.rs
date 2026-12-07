@@ -21,6 +21,7 @@
 use bevy::picking::events::{PointerLeave, PointerMove, PointerPress, PointerScroll};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
+use bevy::scene::{bsn, Scene};
 use bevy::ui::ScrollPosition;
 use bevy_instanced_text::MonoCellWidth;
 use bevy_instanced_text_editor::RopeBuffer;
@@ -150,16 +151,87 @@ pub struct CodeEditorRow {
     pub editor: Entity,
 }
 
-/// Spawn the standard assembly: a row node (`row`, typically the host's
-/// `Node` sizing it and its `RenderLayers`; its flex direction and
-/// alignment are set to a stretched row) holding a [`GlyphMargin`],
-/// [`LineNumbers`], [`FoldGutter`], [`ChangeBars`] and a
-/// [`GutterSeparator`] linked to the editor (`editor`, a [`CodeEditor`] and
-/// its settings), which fills the rest of the row. The editor gets 10 px of
-/// top padding and 4 px left of its text unless `editor` brings its own
-/// `Node`. The editor draws [`DEFAULT_BACKGROUND`] unless `editor` brings a
-/// `BackgroundColor` (`BackgroundColor(Color::NONE)` for a see-through
-/// editor), and the gutter parts take the editor's background.
+/// The editor's `Node` in the standard assembly: it fills the rest of the
+/// row, with 10 px of top padding and 4 px left of its text.
+fn editor_node() -> Node {
+    Node {
+        flex_grow: 1.0,
+        min_width: Val::Px(0.0),
+        padding: UiRect {
+            left: Val::Px(4.0),
+            top: Val::Px(10.0),
+            ..default()
+        },
+        ..default()
+    }
+}
+
+/// The standard assembly as a scene: a row (named `CodeEditorRow`, a
+/// stretched flex row) holding a [`GlyphMargin`], [`LineNumbers`],
+/// [`FoldGutter`], [`ChangeBars`] and a [`GutterSeparator`] linked to the
+/// editor (named `CodeEditor`), which fills the rest of the row and takes
+/// `editor`'s entries (its text, grammar, settings, a `Node` patch). Size
+/// the row by patching its `Node` after including the scene. The editor
+/// draws [`DEFAULT_BACKGROUND`] unless `editor` sets a `BackgroundColor`,
+/// and the gutter parts take the editor's background.
+/// [`spawn_code_editor`] spawns the same with bundles, for code that needs
+/// the entities.
+///
+/// ```rust,no_run
+/// # use bevy::prelude::*;
+/// # use bevy::scene::bsn;
+/// # use bevy_code_editor::prelude::*;
+/// # fn setup(mut commands: Commands) {
+/// commands.spawn_scene(bsn! {
+///     @bevy_code_editor::gutter::code_editor(bsn! { TextSource("fn main() {}\n") })
+///     Node { width: percent(100), height: percent(100) }
+/// });
+/// # }
+/// ```
+///
+/// [`DEFAULT_BACKGROUND`]: crate::settings::DEFAULT_BACKGROUND
+pub fn code_editor(editor: impl Scene) -> impl Scene {
+    use crate::settings::DEFAULT_BACKGROUND;
+    let editor_node = editor_node();
+    bsn! {
+        #CodeEditorRow
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Stretch,
+        }
+        Children [
+            #GlyphMargin GlyphMargin EditorPartOf(#CodeEditor)
+            --
+            #LineNumbers LineNumbers EditorPartOf(#CodeEditor)
+            --
+            #FoldGutter FoldGutter EditorPartOf(#CodeEditor)
+            --
+            #ChangeBars ChangeBars EditorPartOf(#CodeEditor)
+            --
+            #GutterSeparator GutterSeparator EditorPartOf(#CodeEditor)
+            --
+            #CodeEditor
+            CodeEditor
+            editor_node
+            // `Node` requires a transparent `BackgroundColor`, which would
+            // win over `CodeEditor`'s required one.
+            BackgroundColor(DEFAULT_BACKGROUND)
+            @editor
+        ]
+    }
+}
+
+/// Spawn the standard assembly ([`code_editor`]'s, with bundles): a row
+/// node (`row`, typically the host's `Node` sizing it and its
+/// `RenderLayers`; its flex direction and alignment are set to a stretched
+/// row) holding a [`GlyphMargin`], [`LineNumbers`], [`FoldGutter`],
+/// [`ChangeBars`] and a [`GutterSeparator`] linked to the editor (`editor`,
+/// a [`CodeEditor`] and its settings), which fills the rest of the row. The
+/// editor gets 10 px of top padding and 4 px left of its text unless
+/// `editor` brings its own `Node`. The editor draws [`DEFAULT_BACKGROUND`]
+/// unless `editor` brings a `BackgroundColor` (`BackgroundColor(Color::NONE)`
+/// for a see-through editor), and the gutter parts take the editor's
+/// background.
 ///
 /// [`DEFAULT_BACKGROUND`]: crate::settings::DEFAULT_BACKGROUND
 pub fn spawn_code_editor(
@@ -178,16 +250,7 @@ pub fn spawn_code_editor(
     });
     let editor = commands
         .spawn((
-            Node {
-                flex_grow: 1.0,
-                min_width: Val::Px(0.0),
-                padding: UiRect {
-                    left: Val::Px(4.0),
-                    top: Val::Px(10.0),
-                    ..default()
-                },
-                ..default()
-            },
+            editor_node(),
             // `Node` requires a transparent `BackgroundColor`, which would
             // win over `CodeEditor`'s required one; `editor` may override.
             BackgroundColor(crate::settings::DEFAULT_BACKGROUND),
@@ -782,6 +845,73 @@ mod tests {
             world.get::<EditorParts>(editor).unwrap().parts(),
             &children[..2]
         );
+    }
+
+    /// The scene and `spawn_code_editor` build the same assembly, and the
+    /// scene's `editor` entries reach the editor (patching its `Node`).
+    #[test]
+    fn the_scene_matches_spawn_code_editor() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::scene::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::scene::ScenePlugin,
+        ));
+        let world = app.world_mut();
+        let scene_row = world
+            .spawn_scene(code_editor(bsn! { Node { padding: UiRect::all(px(2)) } }))
+            .unwrap()
+            .id();
+        let spawned = world
+            .run_system_once(|mut commands: Commands| {
+                spawn_code_editor(
+                    &mut commands,
+                    (),
+                    (
+                        CodeEditor,
+                        Node {
+                            padding: UiRect::all(px(2)),
+                            ..editor_node()
+                        },
+                    ),
+                )
+            })
+            .unwrap();
+        world.flush();
+
+        let shape = |world: &World, row: Entity| {
+            let node = world.get::<Node>(row).unwrap();
+            let children: Vec<Entity> = world.get::<Children>(row).unwrap().to_vec();
+            let editor = *children.last().unwrap();
+            let names: Vec<String> = children
+                .iter()
+                .map(|c| world.get::<Name>(*c).unwrap().to_string())
+                .collect();
+            let parts_link = children[..children.len() - 1]
+                .iter()
+                .all(|p| world.get::<EditorPartOf>(*p) == Some(&EditorPartOf(editor)));
+            let editor_node = world.get::<Node>(editor).unwrap();
+            (
+                world.get::<Name>(row).unwrap().to_string(),
+                node.flex_direction,
+                node.align_items,
+                names,
+                parts_link,
+                world.get::<CodeEditor>(editor).is_some(),
+                (
+                    editor_node.flex_grow,
+                    editor_node.min_width,
+                    editor_node.padding,
+                ),
+                world.get::<BackgroundColor>(editor).map(|b| b.0),
+            )
+        };
+        let from_scene = shape(world, scene_row);
+        assert_eq!(from_scene, shape(world, spawned.row));
+        assert_eq!(from_scene.6 .2, UiRect::all(px(2)));
+        assert_eq!(from_scene.7, Some(crate::settings::DEFAULT_BACKGROUND));
     }
 
     #[test]

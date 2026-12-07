@@ -30,7 +30,7 @@ use bevy::window::WindowRef;
 use bevy_code_editor::prelude::*;
 use bevy_code_editor::text_view::InstancedText;
 use bevy_instanced_text_editor::{RopeBuffer, TextRevision};
-use bevy_tree_sitter::{grammars, TreeSitterGrammar};
+use bevy_tree_sitter::{grammars, GrammarName};
 
 #[cfg(target_arch = "wasm32")]
 mod js;
@@ -131,40 +131,9 @@ pub struct Embed {
     host_text: Option<String>,
 }
 
-/// The language ids [`EmbedCommand::Mount`] and `SetLanguage` accept.
-pub const LANGUAGES: &[&str] = &[
-    "rust",
-    "c",
-    "python",
-    "javascript",
-    "typescript",
-    "json",
-    "toml",
-];
-
-/// The grammar for a language id, if this build has it.
-pub fn grammar(language: &str) -> Option<TreeSitterGrammar> {
-    let (language, query) = match language {
-        "rust" => (grammars::rust::language(), grammars::rust::HIGHLIGHTS_QUERY),
-        "c" => (grammars::c::language(), grammars::c::HIGHLIGHTS_QUERY),
-        "python" => (
-            grammars::python::language(),
-            grammars::python::HIGHLIGHTS_QUERY,
-        ),
-        "javascript" => (
-            grammars::javascript::language(),
-            grammars::javascript::HIGHLIGHTS_QUERY,
-        ),
-        "typescript" => (
-            grammars::typescript::language(),
-            grammars::typescript::HIGHLIGHTS_QUERY.as_str(),
-        ),
-        "json" => (grammars::json::language(), grammars::json::HIGHLIGHTS_QUERY),
-        "toml" => (grammars::toml::language(), grammars::toml::HIGHLIGHTS_QUERY),
-        _ => return None,
-    };
-    Some(TreeSitterGrammar::new(language.into(), query))
-}
+/// The language ids [`EmbedCommand::Mount`] and `SetLanguage` accept: the
+/// grammars this build bundles.
+pub const LANGUAGES: &[&str] = grammars::NAMES;
 
 /// The embedding app's logic: applies [`EmbedCommand`]s and copies text
 /// changes back to the [`EmbedBridge`]. Needs the editor's plugins
@@ -252,9 +221,9 @@ fn apply_commands(
                 }
             }
             (EmbedCommand::SetLanguage { language, .. }, Some(editor)) => {
-                match language.as_deref().and_then(grammar) {
-                    Some(grammar) => commands.entity(editor).insert(grammar),
-                    None => commands.entity(editor).remove::<TreeSitterGrammar>(),
+                match language {
+                    Some(language) => commands.entity(editor).insert(GrammarName(language)),
+                    None => commands.entity(editor).remove::<GrammarName>(),
                 };
             }
             (EmbedCommand::Focus { .. }, Some(editor)) => {
@@ -354,8 +323,8 @@ fn mount(
         seen: None,
         host_text: Some(text),
     });
-    if let Some(grammar) = language.and_then(grammar) {
-        entity.insert(grammar);
+    if let Some(language) = language {
+        entity.insert(GrammarName::from(language));
     }
 }
 

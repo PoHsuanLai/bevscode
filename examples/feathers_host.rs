@@ -1,7 +1,7 @@
 //! bevscode in a Feathers app. Feathers adds `CursorIconPlugin` and
 //! `TabNavigationPlugin` itself, so the app adds the editor's other
 //! prerequisites and not those (a second add would panic). The editor
-//! comes from bevscode's `code_editor()` scene next to a Feathers button,
+//! comes from bevscode's `code_editor` scene next to a Feathers button,
 //! and both take their colours from the same `UiTheme`.
 //!
 //! Run: `cargo run --example feathers_host`
@@ -59,7 +59,7 @@ fn setup(mut commands: Commands) {
                 on(clear_editor)
             ]
             --
-            @bevscode::code_editor()
+            @bevscode::code_editor(())
             Node {
                 flex_grow: 1.0,
                 min_height: px(0),

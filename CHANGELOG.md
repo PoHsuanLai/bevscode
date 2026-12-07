@@ -1337,6 +1337,29 @@ fallback colours).
   click-to-focus request from a gutter part bubbled up to the window, which
   clears focus; the gutter now focuses its editor.
 
+### Widgets compose in `bsn!`
+
+- Every widget can be written in a `bsn!` scene. `TerminalView` and
+  `TextEditor` derive `Clone` (and `Copy`, `Debug`), which `bsn!` needs.
+- `TextSource("…")` (`bevy_instanced_text_editor`, in the editor's
+  prelude) loads an editor's or text input's text: each insert replaces
+  the text, as a `CodeEdit::SetText` that frame.
+- `GrammarName("rust")` (`bevy_tree_sitter`) sets an entity's grammar to a
+  bundled one, and removing it removes the grammar.
+  `grammars::by_name(name)` builds one; `grammars::NAMES` lists those the
+  build bundles.
+- `bevy_code_editor::gutter::code_editor(editor)` is the standard editor
+  row as a scene, the same assembly as `spawn_code_editor`, with a test
+  keeping the two alike. `editor` adds to the editor: its text, grammar,
+  settings, a `Node` patch. `bevscode::code_editor(editor)` is it themed.
+- The app's layout, terminal included, is one `bsn!` scene, and its
+  language table names grammars instead of building them. The examples
+  and the web app name grammars too.
+- `apps/bevscode/tests/scenes.rs` composes the widgets in scenes: two
+  themed editors with their own text, grammar and gutter; a gutter part
+  placed elsewhere in the tree; a terminal and a text input; markdown
+  beside an editor.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1585,3 +1608,7 @@ fallback colours).
   instead of being transparent, and its gutter parts take that colour. A
   host that relied on seeing its own background through the editor
   inserts `BackgroundColor(Color::NONE)` in the editor bundle.
+- `bevscode::code_editor()` takes the editor's additions:
+  `bevscode::code_editor(())` for none, or
+  `bevscode::code_editor(bsn! { TextSource("…") GrammarName("rust") })`.
+  Its editor is named `CodeEditor` (it was `editor`).
