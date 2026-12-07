@@ -3,8 +3,8 @@
 use bevy::prelude::*;
 
 /// Marker component for a code editor entity.
-#[derive(Component, Default, Reflect)]
-#[reflect(Component, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
 #[require(
     bevy_instanced_text_editor::TextEditor,
     // Soft wrap is off by default, as code editors do; set `TextLayout`'s

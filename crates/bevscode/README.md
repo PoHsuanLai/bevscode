@@ -1,0 +1,43 @@
+# bevscode
+
+The styled layer for [`bevy_code_editor`](../bevy_code_editor) and
+[`bevy_markdown`](../bevy_markdown), built on Bevy's Feathers. It plays the
+role for these widgets that `bevy_feathers` plays for `bevy_ui_widgets`.
+The unstyled crates have no theme dependency. This crate maps a Feathers
+`UiTheme` onto their plain colour components.
+
+```rust,no_run
+use bevy::feathers::{theme::UiTheme, FeathersPlugins};
+use bevy::prelude::*;
+
+App::new()
+    .add_plugins((DefaultPlugins, FeathersPlugins))
+    // ... the widgets' own plugins (`CodeEditorPlugins`, `BevyMarkdownPlugin`).
+    .add_plugins(bevscode::BevscodePlugin)
+    .insert_resource(UiTheme(bevscode::dark_theme()))
+    .add_systems(Startup, |mut commands: Commands| {
+        commands.spawn(Camera2d);
+        commands.spawn_scene(bevscode::code_editor());
+        commands.spawn_scene(bevscode::markdown("# Hello"));
+    })
+    .run();
+```
+
+- **Tokens** (`bevscode::tokens`): `bevscode.editor.*`,
+  `bevscode.diagnostic.*`, `bevscode.syntax.*` and `bevscode.markdown.*`,
+  in Feathers' token namespace.
+- **Dark theme**: `extend_dark_theme(&mut props)` adds them to any theme,
+  keeping tokens it already has. `dark_theme()` is Feathers' dark theme
+  with them. The editor's background and text follow Feathers' pane surface
+  and text. Decoration and markdown accent colours are left to the widgets,
+  which derive them from text and background.
+- **Sync**: put `ThemedEditor` on a `CodeEditor` or `ThemedMarkdown` on a
+  `Markdown` view to style it. The theme then owns those colours. A token
+  the theme lacks falls back to the widget's own colour, not Feathers'
+  fuchsia, so a theme written without bevscode's tokens still looks right.
+  Containers' `ThemeContext` picks surface overrides.
+- **Scenes**: `code_editor()` is the editor with its standard gutter row.
+  `markdown(source)` is a markdown view. Both are themed.
+
+`BevscodePlugin` adds no other crate's plugins. Add Feathers and the
+widgets' plugins yourself.

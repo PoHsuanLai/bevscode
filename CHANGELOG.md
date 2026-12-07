@@ -975,6 +975,29 @@ the way span decorations are.
   (design D8), freeing `bevscode` for the styled layer on Feathers. Code,
   features and behaviour are unchanged.
 
+### The styled `bevscode` crate
+
+- New `bevscode` crate: the styled layer on Bevy's Feathers (design D5),
+  for the editor and markdown views (the terminal joins in item 25).
+  - `bevscode::tokens`: `bevscode.editor.*`, `bevscode.diagnostic.*`,
+    `bevscode.syntax.*` and `bevscode.markdown.*` design tokens.
+  - `extend_dark_theme(&mut ThemeProps)` / `dark_theme()`: Feathers' dark
+    theme with them. Editor background and text follow Feathers' pane
+    surface and text. Decoration and markdown accent colours stay derived.
+  - `ThemedEditor` / `ThemedMarkdown`: mark a widget and `BevscodePlugin`
+    writes the theme's colours into it. This happens on a theme change, on
+    marking, and on a `ThemeContext` change. A token the theme lacks
+    falls back to the widget's own colour (`theme_color`), not Feathers'
+    fuchsia.
+  - `code_editor()` / `markdown(source)`: scene functions (`spawn_scene`)
+    for a themed editor with its gutter, and a themed markdown view.
+  - `BevscodePlugin` adds no other crate's plugins. It names
+    `FeathersPlugins` if `UiTheme` is missing.
+- A layering test (`cargo tree`) keeps Feathers out of every crate but
+  `bevscode`, and keeps tempera, `bevy_resvg` and `bevy_ui_text_input`
+  out of the workspace.
+- `CodeEditor` derives `Clone`, `Copy` and `Debug`, so scenes can hold it.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

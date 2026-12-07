@@ -1,0 +1,28 @@
+[package]
+name = "bevscode"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.97.1"
+authors = ["PoHsuanLai"]
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+description = "Styled layer for bevy_code_editor and bevy_markdown on Bevy's Feathers: theme tokens, a dark-theme extension, token sync and scene functions."
+repository = "https://github.com/PoHsuanLai/bevscode"
+keywords = ["bevy", "editor", "feathers", "theme", "ui"]
+categories = ["game-development", "gui"]
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "bevy_color",
+    "bevy_feathers",
+    "bevy_scene",
+    "bevy_text",
+    "bevy_ui",
+] }
+bevy_code_editor = { path = "../bevy_code_editor", version = "0.2.0", default-features = false }
+bevy_instanced_text = { workspace = true }
+bevy_markdown = { path = "../bevy_markdown", version = "0.2.0", default-features = false }
+
+[dev-dependencies]
+bevy = { workspace = true, features = ["bevy_asset", "bevy_window"] }
+serde_json = { workspace = true }
