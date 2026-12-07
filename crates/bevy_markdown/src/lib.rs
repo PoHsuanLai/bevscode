@@ -65,7 +65,10 @@ use bevy::text::LineHeight;
 pub use highlight::{CodeColors, CodeHighlighter, CodeSpan, MarkdownHighlighter, NoHighlight};
 pub use parse::{parse, Block, ColumnAlignment, Inline, InlineStyle, ListEntry};
 pub use spawn::{spawn_markdown, MarkdownLink};
-pub use theme::{MarkdownColors, MarkdownFonts, MarkdownTheme, HEADING_SCALES, INLINE_CODE_SCALE};
+pub use theme::{
+    MarkdownColors, MarkdownFonts, MarkdownPalette, MarkdownTheme, HEADING_SCALES,
+    INLINE_CODE_SCALE,
+};
 
 /// A parsed markdown document: the model a [`Markdown`] view draws.
 ///
@@ -112,10 +115,10 @@ impl<S: Into<String>> From<S> for MarkdownSource {
     Node,
     MarkdownDocument,
     TextFont,
+    TextColor,
     LineHeight = theme::DEFAULT_LINE_HEIGHT,
     MarkdownFonts,
     MarkdownColors,
-    CodeColors,
     MarkdownHighlighter
 )]
 pub struct Markdown;
@@ -147,6 +150,7 @@ impl Plugin for BevyMarkdownPlugin {
             .register_type::<MarkdownSource>()
             .register_type::<MarkdownDocument>()
             .register_type::<MarkdownStale>()
+            .register_type::<MarkdownColors>()
             .register_type::<Block>()
             .register_type::<Inline>()
             .register_type::<InlineStyle>()
@@ -155,6 +159,8 @@ impl Plugin for BevyMarkdownPlugin {
             .add_observer(parse_source)
             .add_observer(mark_stale::<MarkdownDocument>)
             .add_observer(mark_stale::<Markdown>)
+            // `CodeColors` is optional: removing it switches to a preset.
+            .add_observer(mark_stale_on_remove::<CodeColors>)
             .configure_sets(
                 PostUpdate,
                 (MarkdownSystems::Rebuild, MarkdownSystems::Highlight)
@@ -173,6 +179,7 @@ impl Plugin for BevyMarkdownPlugin {
 
 type ThemeChanged = Or<(
     Changed<TextFont>,
+    Changed<TextColor>,
     Changed<LineHeight>,
     Changed<MarkdownFonts>,
     Changed<MarkdownColors>,
@@ -208,6 +215,18 @@ fn mark_stale<C: Component>(
     }
 }
 
+/// An optional theme component removed: rebuild with the derived colours.
+fn mark_stale_on_remove<C: Component>(
+    removed: On<Remove<C>>,
+    views: Query<(), With<Markdown>>,
+    mut commands: Commands,
+) {
+    let entity = removed.event().entity;
+    if views.contains(entity) {
+        commands.entity(entity).try_insert(MarkdownStale);
+    }
+}
+
 /// Rebuilds each stale or re-themed view once, however many times it was
 /// marked this frame.
 fn rebuild_views(views: Query<Entity, (With<Markdown>, NeedsRebuild)>, mut commands: Commands) {
@@ -224,16 +243,28 @@ fn rebuild_views(views: Query<Entity, (With<Markdown>, NeedsRebuild)>, mut comma
 /// what is current). Queued per entity: a view despawned before it applies
 /// is skipped, and no orphan children are spawned.
 fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
-    let (Some(document), Some(text), Some(fonts), Some(colors), Some(code), Some(highlighter)) = (
+    let (
+        Some(document),
+        Some(text),
+        Some(text_color),
+        Some(fonts),
+        Some(colors),
+        Some(highlighter),
+    ) = (
         view.get::<MarkdownDocument>().cloned(),
         view.get::<TextFont>().cloned(),
+        view.get::<TextColor>().map(|c| c.0),
         view.get::<MarkdownFonts>().cloned(),
         view.get::<MarkdownColors>().cloned(),
-        view.get::<CodeColors>().cloned(),
         view.get::<MarkdownHighlighter>().cloned(),
-    ) else {
+    )
+    else {
         return;
     };
+    let code = view
+        .get::<CodeColors>()
+        .cloned()
+        .unwrap_or_else(|| CodeColors::for_text(text_color));
     let line_height = view
         .get::<LineHeight>()
         .copied()
@@ -244,7 +275,7 @@ fn rebuild_view(mut view: bevy::ecs::world::EntityWorldMut) {
         text: &text,
         line_height,
         fonts: &fonts,
-        colors: &colors,
+        colors: colors.resolve(text_color),
         code: &code,
     };
     view.world_scope(|world| {

@@ -30,10 +30,7 @@ fn host_app() -> App {
 
 fn spawn_document(app: &mut App, source: &str, text: Color) -> Entity {
     app.world_mut()
-        .spawn((
-            MarkdownSource::from(source),
-            MarkdownColors { text, ..default() },
-        ))
+        .spawn((MarkdownSource::from(source), TextColor(text)))
         .id()
 }
 
@@ -101,7 +98,7 @@ fn changing_one_document_rebuilds_only_that_one() {
     );
 
     // A theme change alone rebuilds with the new colour.
-    app.world_mut().get_mut::<MarkdownColors>(b).unwrap().text = LIGHT_TEXT;
+    app.world_mut().get_mut::<TextColor>(b).unwrap().0 = LIGHT_TEXT;
     app.update();
     let rebuilt = spans(&mut app, b);
     assert_eq!(joined(&rebuilt), "second");
@@ -198,10 +195,7 @@ fn a_theme_change_with_a_new_document_still_restyles() {
     app.world_mut()
         .entity_mut(view)
         .insert(MarkdownSource::from("two"));
-    app.world_mut()
-        .get_mut::<MarkdownColors>(view)
-        .unwrap()
-        .text = DARK_TEXT;
+    app.world_mut().get_mut::<TextColor>(view).unwrap().0 = DARK_TEXT;
     app.update();
     let drawn = spans(&mut app, view);
     assert_eq!(joined(&drawn), "two");
@@ -365,7 +359,7 @@ fn views_keep_their_own_highlighters() {
     for _ in 0..5 {
         app.update();
     }
-    let text = MarkdownColors::default().text;
+    let text = TextColor::default().0;
     assert!(spans(&mut app, plain).iter().all(|(_, c)| *c == text));
 }
 
@@ -386,7 +380,7 @@ fn without_syntect_code_stays_plain() {
         app.update();
         std::thread::sleep(Duration::from_millis(5));
     }
-    let text = MarkdownColors::default().text;
+    let text = TextColor::default().0;
     let spans = spans(&mut app, view);
     assert_eq!(joined(&spans), "fn main() {}");
     assert!(spans.iter().all(|(_, c)| *c == text));
@@ -804,4 +798,110 @@ fn text_nodes_take_the_views_line_height() {
     assert!(heights
         .iter()
         .all(|h| *h == LineHeight::RelativeToFont(2.0)));
+}
+
+fn code_block_background(app: &mut App) -> Color {
+    let world = app.world_mut();
+    world
+        .query_filtered::<&BackgroundColor, With<bevy_markdown::blocks::CodeBlock>>()
+        .single(world)
+        .unwrap()
+        .0
+}
+
+#[test]
+fn decorations_derive_from_the_views_text_colour() {
+    let mut app = host_app();
+    let view = spawn_document(&mut app, "```\ncode\n```\n\n[link](x)", LIGHT_TEXT);
+    app.update();
+    // A faint tint of the text: dark text gets a dark tint.
+    let bg = code_block_background(&mut app);
+    assert_eq!(bg, LIGHT_TEXT.with_alpha(0.07));
+    // The link is a blue for a light background.
+    let link = spans(&mut app, view)
+        .into_iter()
+        .find(|(t, _)| t == "link")
+        .unwrap()
+        .1;
+    assert_eq!(link, MarkdownColors::default().resolve(LIGHT_TEXT).link);
+    assert_ne!(link, MarkdownColors::default().resolve(DARK_TEXT).link);
+}
+
+#[test]
+fn a_colour_override_replaces_only_its_field() {
+    let mut app = host_app();
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    app.world_mut().spawn((
+        MarkdownSource::from("```\ncode\n```\n\n---"),
+        MarkdownColors {
+            code_bg: Some(red),
+            ..default()
+        },
+    ));
+    app.update();
+    assert_eq!(code_block_background(&mut app), red);
+    let world = app.world_mut();
+    let hr = world
+        .query_filtered::<&BackgroundColor, With<bevy_markdown::blocks::Rule>>()
+        .single(world)
+        .unwrap()
+        .0;
+    assert_eq!(
+        hr,
+        Color::WHITE.with_alpha(0.2),
+        "derived from the default white text"
+    );
+}
+
+#[test]
+fn dark_text_gets_the_light_code_preset_until_code_colours_are_set() {
+    let mut app = host_app();
+    let view = app
+        .world_mut()
+        .spawn((
+            MarkdownSource::from(CODE_DOC),
+            TextColor(LIGHT_TEXT),
+            MarkdownHighlighter::new(SlowFnHighlighter {
+                calls: Default::default(),
+            }),
+        ))
+        .id();
+    let light_keyword = CodeColors::light().keyword;
+    update_until(&mut app, |app| {
+        spans(app, view)
+            .iter()
+            .any(|(t, c)| t == "fn" && *c == light_keyword)
+    });
+
+    let purple = Color::srgb(0.5, 0.0, 0.5);
+    app.world_mut().entity_mut(view).insert(CodeColors {
+        keyword: purple,
+        ..CodeColors::light()
+    });
+    app.update();
+    assert!(spans(&mut app, view)
+        .iter()
+        .any(|(t, c)| t == "fn" && *c == purple));
+
+    // Removing it goes back to the preset.
+    app.world_mut().entity_mut(view).remove::<CodeColors>();
+    app.update();
+    assert!(spans(&mut app, view)
+        .iter()
+        .any(|(t, c)| t == "fn" && *c == light_keyword));
+}
+
+#[test]
+fn inline_code_has_a_background_and_the_text_colour() {
+    let mut app = host_app();
+    spawn_document(&mut app, "Run `cargo test` now.", DARK_TEXT);
+    app.update();
+    let world = app.world_mut();
+    let (span, color, bg) = world
+        .query::<(&TextSpan, &TextColor, &TextBackgroundColor)>()
+        .single(world)
+        .unwrap();
+    assert_eq!(span.0, "cargo test");
+    assert_eq!(color.0, DARK_TEXT);
+    assert_eq!(bg.0, DARK_TEXT.with_alpha(0.12));
 }
