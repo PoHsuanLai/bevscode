@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[reflect(Component, Default, Debug)]
 pub struct Folding {
     pub enabled: bool,
+    /// Who finds what can fold (Monaco `editor.foldingStrategy`).
+    pub strategy: FoldingStrategy,
     pub highlight: bool,
     pub imports_by_default: bool,
     pub max_regions: u32,
@@ -23,10 +25,27 @@ pub enum ShowFoldingControls {
     Mouseover,
 }
 
+/// Who fills an editor's [`crate::types::FoldRanges`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Debug, Default, PartialEq)]
+pub enum FoldingStrategy {
+    /// Tree-sitter for an editor with a grammar (`SyntaxTree`), indentation
+    /// otherwise.
+    #[default]
+    Auto,
+    /// Indentation always: a line folds the lines after it that are
+    /// indented further.
+    Indentation,
+    /// No built-in provider: a host or a language-server adapter fills
+    /// `FoldRanges`.
+    Provided,
+}
+
 impl Default for Folding {
     fn default() -> Self {
         Self {
             enabled: true,
+            strategy: FoldingStrategy::Auto,
             highlight: true,
             imports_by_default: false,
             max_regions: 5000,

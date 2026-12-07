@@ -73,23 +73,38 @@ impl FoldKind {
     }
 }
 
-/// Per-editor fold-region state.
-#[derive(Component, Clone, Debug, Reflect)]
+/// A range of lines that can fold, as a provider found it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Debug, PartialEq)]
+pub struct FoldRange {
+    /// 0-indexed; the line that stays visible when folded.
+    pub start_line: usize,
+    /// 0-indexed, inclusive.
+    pub end_line: usize,
+    pub kind: FoldKind,
+}
+
+/// What can fold in an editor (design D15): a provider's output, separate
+/// from which regions are folded ([`FoldState`]). Built-in providers fill it
+/// per [`crate::settings::Folding::strategy`] (tree-sitter for an editor
+/// with a grammar, else indentation); with `FoldingStrategy::Provided` a
+/// host or language-server adapter fills it. The editor merges each new
+/// list into `FoldState`, keeping regions folded that still exist.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Deref, DerefMut, Reflect)]
+#[reflect(Component, Debug, Default, PartialEq)]
+pub struct FoldRanges(pub Vec<FoldRange>);
+
+/// Per-editor fold-region state: the regions from [`FoldRanges`] and which
+/// are folded. Folding commands change it; write `FoldRanges` to change
+/// what can fold.
+#[derive(Component, Clone, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug)]
 pub struct FoldState {
     /// Sorted by start line.
     pub regions: Vec<FoldRegion>,
-    /// Initialized to `usize::MAX` to force detection on first run.
-    pub content_version: usize,
-}
-
-impl Default for FoldState {
-    fn default() -> Self {
-        Self {
-            regions: Vec::new(),
-            content_version: usize::MAX,
-        }
-    }
+    /// Whether ranges have been merged in yet (imports fold by default
+    /// only the first time, `Folding::imports_by_default`).
+    pub(crate) filled: bool,
 }
 
 impl FoldState {

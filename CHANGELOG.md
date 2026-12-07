@@ -736,6 +736,22 @@ the way span decorations are.
   `RenderValidationDecorations` setting now hides diagnostics in the views
   rather than dropping them, so code actions still see them.
 
+### Fold ranges
+
+- New `FoldRanges` (a list of `FoldRange { start_line, end_line, kind }`,
+  required by `CodeEditor`): what can fold, as a provider found it,
+  separate from `FoldState` (which regions are folded). The editor merges
+  each new list into `FoldState`, keeping regions that still exist folded
+  (design D15).
+- `Folding::strategy` (`FoldingStrategy`, Monaco `editor.foldingStrategy`):
+  `Auto` (default) uses tree-sitter for an editor with a grammar and
+  indentation otherwise, so plain text and languages without a grammar
+  fold now; `Indentation` always uses indentation; `Provided` runs no
+  built-in provider, for a host or a language server's `foldingRange`.
+  `indentation_fold_ranges` is public.
+- Fixed: `Folding::imports_by_default` never applied; imports now start
+  folded the first time an editor's ranges arrive.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -852,3 +868,7 @@ the way span decorations are.
   `bevscode::diagnostics::Diagnostics` (char ranges, `Severity`), or
   `bevscode::lsp_ui::LspDiagnostics` for the server's own diagnostics. To
   show your own diagnostics, set `Diagnostics` on the editor.
+- `FoldState::content_version` is gone. To supply your own fold regions,
+  set `Folding { strategy: FoldingStrategy::Provided, .. }` and write
+  `FoldRanges`, not `FoldState::regions` (a built-in provider would replace
+  them).

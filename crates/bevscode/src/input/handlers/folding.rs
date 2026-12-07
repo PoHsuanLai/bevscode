@@ -61,7 +61,7 @@ pub fn on_unfold_all(trigger: On<UnfoldAll>, mut q: Query<&mut FoldState, With<C
 
 /// Watches `Changed<FoldState>` and triggers one `FoldStateChanged` per
 /// region whose `is_folded` flipped since the last frame. The fold-region
-/// detector bumps `content_version` (re-parse) without changing fold flags;
+/// detector rebuilds `regions` on each re-parse without changing fold flags;
 /// without per-region diffing hosts would see a flood of false positives on
 /// every keystroke.
 ///
