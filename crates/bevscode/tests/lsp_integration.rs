@@ -666,7 +666,7 @@ fn utf16_emoji_edit_and_goto_definition_land_at_exact_rope_char() {
 
 #[test]
 fn diagnostics_are_scoped_per_editor_with_same_uri() {
-    use bevscode::lsp_ui::DiagnosticMarker;
+    use bevscode::diagnostics::Diagnostics;
     use bevy_lsp::{LspDiagnosticsUpdated, LspDocument, LspDocumentOf};
     use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 
@@ -711,15 +711,12 @@ fn diagnostics_are_scoped_per_editor_with_same_uri() {
     });
     app.update();
 
-    let markers: Vec<(Entity, String)> = app
-        .world_mut()
-        .query::<&DiagnosticMarker>()
-        .iter(app.world())
-        .map(|m| (m.editor, m.message.clone()))
-        .collect();
-    assert_eq!(markers.len(), 2);
-    assert!(markers.contains(&(editor_a, "diag for a".into())));
-    assert!(markers.contains(&(editor_b, "diag for b".into())));
+    let messages = |editor| -> Vec<String> {
+        let diagnostics = app.world().get::<Diagnostics>(editor).unwrap();
+        diagnostics.iter().map(|d| d.message.clone()).collect()
+    };
+    assert_eq!(messages(editor_a), ["diag for a"]);
+    assert_eq!(messages(editor_b), ["diag for b"]);
 }
 
 fn rpc_error(message: &str) -> bevy_lsp::LspProtocolError {

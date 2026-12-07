@@ -21,7 +21,7 @@ use crate::input::commands::{
     RequestCodeActions,
 };
 use crate::lsp_ui::state::{CodeActionsLifecycle, LspCodeActionsPopup, LspDidChangeBatcher};
-use crate::lsp_ui::systems::{execute_code_action, DiagnosticMarker};
+use crate::lsp_ui::systems::{execute_code_action, LspDiagnostics};
 use crate::lsp_ui::workspace_edit::WorkspaceEdits;
 use crate::settings::{Indentation, Misc};
 use crate::text_view::InstancedText;
@@ -142,7 +142,7 @@ pub fn on_request_code_actions(
     trigger: On<RequestCodeActions>,
     mut editors: Query<RequestTarget, With<CodeEditor>>,
     mut popups: Query<(&mut LspCodeActionsPopup, &mut CodeActionsLifecycle)>,
-    diagnostics: Query<&DiagnosticMarker>,
+    diagnostics: Query<&LspDiagnostics>,
     mut requests: MessageWriter<LspRequest>,
     mut commands: Commands,
 ) {
@@ -162,11 +162,14 @@ pub fn on_request_code_actions(
         end: target.position(Some(end.0)),
     };
     let overlapping = diagnostics
-        .iter()
-        .filter(|d| d.editor == entity && d.uri == target.document.uri)
-        .filter(|d| overlaps(&d.range, &range))
-        .map(|d| d.diagnostic.clone())
-        .collect();
+        .get(entity)
+        .map(|all| {
+            all.iter()
+                .filter(|d| overlaps(&d.range, &range))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     popup.dismiss();
     lifecycle.dismiss();
     commands.entity(entity).remove::<PendingCodeActionResolve>();

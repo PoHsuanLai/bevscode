@@ -47,7 +47,7 @@ pub mod prelude {
     pub use super::sync::{sync_document_highlights, sync_inlay_hints};
     pub use super::systems::{
         execute_code_action, handle_lsp_diagnostics, request_inlay_hints, sync_lsp_document,
-        DiagnosticMarker, LocationType, MultipleLocations, NavigateToFile,
+        LocationType, LspDiagnostics, MultipleLocations, NavigateToFile,
     };
     pub use super::workspace_edit::{WorkspaceEditRequested, WorkspaceEdits};
 }
@@ -72,7 +72,7 @@ pub use state::{
     LspHoverPopup, LspInlayHints, LspRenamePopup, LspSignatureHelpPopup, PendingLspRequest,
 };
 pub use systems::{
-    sync_lsp_document, DiagnosticMarker, LocationType, MultipleLocations, NavigateToFile,
+    sync_lsp_document, LocationType, LspDiagnostics, MultipleLocations, NavigateToFile,
 };
 pub use workspace_edit::{
     text_edits_to_ranges, WorkspaceEditError, WorkspaceEditRequested, WorkspaceEdits,

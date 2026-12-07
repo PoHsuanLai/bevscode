@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use super::common::{diff_place, RowGeometry};
 
 /// One bar in the line-decoration strip.
-#[derive(Clone, Debug, Reflect)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 #[reflect(Debug)]
 pub struct LineDecoration {
     pub line: usize,

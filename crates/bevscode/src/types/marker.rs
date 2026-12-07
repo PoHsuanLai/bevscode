@@ -46,6 +46,8 @@ use bevy::prelude::*;
     crate::display_map::RowDecorations,
     crate::display_map::VisibleLines,
     crate::plugin::LinkRanges,
+    crate::diagnostics::Diagnostics,
+    crate::diagnostics::DiagnosticColors,
     crate::plugin::HoveredLink,
     crate::plugin::GlyphMarkers,
     crate::plugin::GutterDecorations,

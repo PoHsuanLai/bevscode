@@ -718,6 +718,24 @@ the way span decorations are.
 - CI: the embedding harness runs an editor and a popup's behaviours with no
   render plugin (design D21).
 
+### Diagnostics model
+
+- New `bevscode::diagnostics`: an editor's `Diagnostics` (a list of
+  `Diagnostic { range, severity, message, source, code }`, char ranges and
+  bevscode's own `Severity`) is the one input its squiggles and gutter icons
+  and bars draw from (design D15). Any provider fills it: the LSP adapter,
+  or a host's own linter; underlines and gutter diagnostics now work
+  without the `lsp` feature. `CodeEditor` requires `Diagnostics` and
+  `DiagnosticColors`; `DiagnosticsPlugin` is in `CodeEditorPlugins`.
+- `DiagnosticColors` moved to `bevscode::diagnostics` (still re-exported
+  from `bevscode::settings` and the prelude, now without `lsp`), with
+  `DiagnosticColors::of(severity)`.
+- LSP: a published batch fills `Diagnostics` (converted from the negotiated
+  encoding) and keeps the server's originals in `LspDiagnostics` for
+  code-action requests; an edit or a server crash clears both. The
+  `RenderValidationDecorations` setting now hides diagnostics in the views
+  rather than dropping them, so code actions still see them.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -830,3 +848,7 @@ the way span decorations are.
   (`CompletionPopupData`, `HoverPopupData`, `SignatureHelpPopupData`,
   `CodeActionsPopupData`, `RenamePopupData`, the `PopupData` trait) and
   their `sync_*_popup` systems: read the popup state on the editor.
+- `DiagnosticMarker` entities are gone: read the editor's
+  `bevscode::diagnostics::Diagnostics` (char ranges, `Severity`), or
+  `bevscode::lsp_ui::LspDiagnostics` for the server's own diagnostics. To
+  show your own diagnostics, set `Diagnostics` on the editor.

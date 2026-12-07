@@ -1,17 +1,18 @@
-//! Wavy underlines for LSP diagnostics: each editor's `DiagnosticMarker`s
-//! become its [`DecorationLayer::Diagnostics`] spans, a squiggle tinted by
+//! Wavy underlines for diagnostics: each editor's [`Diagnostics`] become its
+//! [`DecorationLayer::Diagnostics`] spans, a squiggle tinted by
 //! [`DiagnosticColors`] per severity, drawn by the text view
 //! (`TextDecoration::SQUIGGLE`).
 
+use std::ops::Range;
+
 use bevy::prelude::*;
 use bevy_instanced_text_editor::RopeBuffer;
-use lsp_types::DiagnosticSeverity;
 
+use crate::diagnostics::{DiagnosticColors, Diagnostics};
 use crate::display_map::{
     set_layer_spans, DecorationLayer, DecorationSpan, LineDecorations, SpanStyle,
 };
-use crate::lsp_ui::systems::DiagnosticMarker;
-use crate::settings::{DiagnosticColors, RenderSettings, RenderValidationDecorations};
+use crate::settings::{RenderSettings, RenderValidationDecorations};
 use crate::text_view::InstancedText;
 use crate::types::CodeEditor;
 
@@ -19,9 +20,8 @@ type DiagnosticEditors<'w, 's> = Query<
     'w,
     's,
     (
-        Entity,
         Ref<'static, InstancedText<RopeBuffer>>,
-        Option<&'static bevy_lsp::LspServerCapabilities>,
+        Ref<'static, Diagnostics>,
         Ref<'static, DiagnosticColors>,
         Ref<'static, RenderSettings>,
         Ref<'static, crate::settings::Misc>,
@@ -30,16 +30,20 @@ type DiagnosticEditors<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
+/// Whether diagnostics are drawn, per `render_validation_decorations`.
+pub(crate) fn diagnostics_shown(render: &RenderSettings, misc: &crate::settings::Misc) -> bool {
+    match render.render_validation_decorations {
+        RenderValidationDecorations::Off => false,
+        RenderValidationDecorations::On => true,
+        RenderValidationDecorations::Editable => !misc.read_only,
+    }
+}
+
 /// Rebuild an editor's diagnostic spans when its diagnostics, text, colours
 /// or settings changed.
-pub(crate) fn update_diagnostic_underlines(
-    diagnostics: Query<Ref<DiagnosticMarker>>,
-    mut removed: RemovedComponents<DiagnosticMarker>,
-    mut editors: DiagnosticEditors,
-) {
-    let markers_changed = removed.read().count() > 0 || diagnostics.iter().any(|d| d.is_changed());
-    for (editor, buffer, caps, colors, render, misc, mut decorations) in &mut editors {
-        if !markers_changed
+pub(crate) fn update_diagnostic_underlines(mut editors: DiagnosticEditors) {
+    for (buffer, diagnostics, colors, render, misc, mut decorations) in &mut editors {
+        if !diagnostics.is_changed()
             && !buffer.is_changed()
             && !colors.is_changed()
             && !render.is_changed()
@@ -47,59 +51,40 @@ pub(crate) fn update_diagnostic_underlines(
         {
             continue;
         }
-        let shown = match render.render_validation_decorations {
-            RenderValidationDecorations::Off => false,
-            RenderValidationDecorations::On => true,
-            RenderValidationDecorations::Editable => !misc.read_only,
-        };
         let mut spans = Vec::new();
-        if shown {
+        if diagnostics_shown(&render, &misc) {
             let rope = buffer.rope();
-            for d in diagnostics.iter().filter(|d| d.editor == editor) {
-                let style = SpanStyle::squiggle(color_for(d.severity, &colors));
-                push_diagnostic_spans(&mut spans, rope, caps, &d.range, style);
+            for d in diagnostics.iter() {
+                let style = SpanStyle::squiggle(colors.of(d.severity));
+                push_diagnostic_spans(&mut spans, rope, d.range.clone(), style);
             }
         }
         set_layer_spans(&mut decorations, DecorationLayer::Diagnostics, spans);
     }
 }
 
-/// The spans covering `range`, one per line. A zero-width range (e.g.
-/// rust-analyzer's `expected an item` at 0..0) is widened to the line's
-/// non-whitespace text so it can be seen, like VS Code.
+/// The spans covering the char range `range`, one per line. An empty range
+/// (e.g. rust-analyzer's `expected an item` at 0..0) is widened to the
+/// line's non-whitespace text so it can be seen, like VS Code.
 fn push_diagnostic_spans(
     out: &mut Vec<DecorationSpan>,
     rope: &ropey::Rope,
-    caps: Option<&bevy_lsp::LspServerCapabilities>,
-    range: &lsp_types::Range,
+    range: Range<usize>,
     style: SpanStyle,
 ) {
-    let line_count = rope.len_lines() as u32;
-    let to_byte = |position: lsp_types::Position| -> usize {
-        match caps {
-            Some(caps) => {
-                bevy_lsp::lsp_position_to_rope_byte(rope, position, caps.position_encoding()).get()
-            }
-            None => {
-                let line = rope.line(position.line as usize);
-                let char = (position.character as usize).min(line.len_chars());
-                rope.line_to_byte(position.line as usize) + line.slice(..char).len_bytes()
-            }
-        }
-    };
-    let content_end = |line: u32| -> usize {
-        let text = rope.line(line as usize);
-        let trimmed = text.to_string();
-        trimmed.trim_end_matches(['\n', '\r']).len()
-    };
-    let start_line = range.start.line;
-    if start_line >= line_count {
+    let len = rope.len_chars();
+    if range.start > len {
         return;
     }
-    let end_line = range.end.line.min(line_count - 1);
-    if (range.start.line, range.start.character) >= (range.end.line, range.end.character) {
-        let text = rope.line(start_line as usize).to_string();
-        let content = text.trim_end_matches(['\n', '\r']);
+    let start = range.start.min(len);
+    let end = range.end.clamp(start, len);
+    let content = |line: usize| -> String {
+        let text = rope.line(line).to_string();
+        text.trim_end_matches(['\n', '\r']).to_string()
+    };
+    let start_line = rope.char_to_line(start);
+    if start == end {
+        let content = content(start_line);
         let first = content.len() - content.trim_start().len();
         let last = content.trim_end().len();
         // Its text, else its whitespace; an empty line has nothing to draw
@@ -112,81 +97,91 @@ fn push_diagnostic_spans(
             return;
         };
         out.push(DecorationSpan {
-            line: start_line,
+            line: start_line as u32,
             bytes,
             style,
         });
         return;
     }
+    let end_line = rope.char_to_line(end);
+    let byte_in_line = |char: usize, line: usize| rope.char_to_byte(char) - rope.line_to_byte(line);
     for line in start_line..=end_line {
-        let line_start = rope.line_to_byte(line as usize);
-        let start = if line == start_line {
-            to_byte(range.start).saturating_sub(line_start)
+        let from = if line == start_line {
+            byte_in_line(start, line)
         } else {
             0
         };
-        let end = if line == range.end.line {
-            to_byte(range.end).saturating_sub(line_start)
+        let to = if line == end_line {
+            byte_in_line(end, line)
         } else {
-            content_end(line)
+            content(line).len()
         };
-        if start < end {
+        let to = to.min(content(line).len());
+        if from < to {
             out.push(DecorationSpan {
-                line,
-                bytes: start..end,
+                line: line as u32,
+                bytes: from..to,
                 style: style.clone(),
             });
         }
     }
 }
 
-fn color_for(severity: DiagnosticSeverity, colors: &DiagnosticColors) -> Color {
-    match severity {
-        DiagnosticSeverity::ERROR => colors.error,
-        DiagnosticSeverity::WARNING => colors.warning,
-        DiagnosticSeverity::INFORMATION => colors.info,
-        _ => colors.hint,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lsp_types::{Position, Range};
 
-    fn spans(text: &str, range: Range) -> Vec<(u32, std::ops::Range<usize>)> {
+    /// Spans for the range from (line, char) to (line, char).
+    fn spans(text: &str, from: (usize, usize), to: (usize, usize)) -> Vec<(u32, Range<usize>)> {
         let rope = ropey::Rope::from_str(text);
+        let at = |(line, char): (usize, usize)| rope.line_to_char(line) + char;
         let mut out = Vec::new();
-        push_diagnostic_spans(&mut out, &rope, None, &range, SpanStyle::default());
+        push_diagnostic_spans(&mut out, &rope, at(from)..at(to), SpanStyle::default());
         out.into_iter().map(|s| (s.line, s.bytes)).collect()
-    }
-
-    fn range(sl: u32, sc: u32, el: u32, ec: u32) -> Range {
-        Range::new(Position::new(sl, sc), Position::new(el, ec))
     }
 
     #[test]
     fn a_range_on_one_line_is_one_span() {
-        assert_eq!(spans("let x = 1;\n", range(0, 4, 0, 5)), [(0, 4..5)]);
+        assert_eq!(spans("let x = 1;\n", (0, 4), (0, 5)), [(0, 4..5)]);
     }
 
     #[test]
     fn a_multi_line_range_spans_each_line_to_its_end() {
         assert_eq!(
-            spans("fn a() {\n  b\n}\n", range(0, 3, 2, 1)),
+            spans("fn a() {\n  b\n}\n", (0, 3), (2, 1)),
             [(0, 3..8), (1, 0..3), (2, 0..1)]
         );
     }
 
     #[test]
+    fn a_range_ending_at_a_line_start_stops_at_the_line_before() {
+        assert_eq!(spans("ab\ncd\n", (0, 1), (1, 0)), [(0, 1..2)]);
+    }
+
+    #[test]
+    fn ranges_are_chars_not_bytes() {
+        // `é` is two bytes: char 3 (`x`) is bytes 5..6.
+        assert_eq!(spans("éé x\n", (0, 3), (0, 4)), [(0, 5..6)]);
+    }
+
+    #[test]
     fn a_zero_width_range_covers_the_lines_text() {
-        assert_eq!(spans("  bad\n", range(0, 0, 0, 0)), [(0, 2..5)]);
-        assert_eq!(spans("  bad  \r\n", range(0, 0, 0, 0)), [(0, 2..5)]);
+        assert_eq!(spans("  bad\n", (0, 0), (0, 0)), [(0, 2..5)]);
+        assert_eq!(spans("  bad  \r\n", (0, 0), (0, 0)), [(0, 2..5)]);
     }
 
     #[test]
     fn a_zero_width_range_on_a_blank_line_never_covers_the_newline() {
-        assert_eq!(spans("   \n", range(0, 0, 0, 0)), [(0, 0..3)]);
-        assert_eq!(spans("\nx\n", range(0, 0, 0, 0)), []);
+        assert_eq!(spans("   \n", (0, 0), (0, 0)), [(0, 0..3)]);
+        assert_eq!(spans("\nx\n", (0, 0), (0, 0)), []);
+    }
+
+    #[test]
+    fn a_range_past_the_end_is_clamped() {
+        let rope = ropey::Rope::from_str("ab");
+        let mut out = Vec::new();
+        push_diagnostic_spans(&mut out, &rope, 1..99, SpanStyle::default());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].bytes, 1..2);
     }
 }
