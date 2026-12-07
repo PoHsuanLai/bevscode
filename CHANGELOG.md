@@ -791,6 +791,20 @@ the way span decorations are.
   scanner off; edits move a provider's links, and turning the scanner
   off leaves links that are no longer the ones it found.
 
+### Embedding harnesses for the headless crates
+
+- `bevy_tree_sitter`, `bevy_markdown`, `bevy_lsp` (with `test-support`) and
+  `bevy_instanced_text_editor` each gain `tests/embedding.rs`: the crate's
+  plugin goes in first and its prerequisites after it, the app is built the
+  way `App::run` builds it, and two instances run side by side (two parse
+  targets, two documents with light and dark text, two language servers, two
+  editors with light and dark `TextColor`). Each test checks that one
+  instance's text, traffic and colour never reach the other.
+- Known issue, fixed in the next `bevy_tree_sitter` change: when a
+  `ParseSource` changes and nobody edits the cached tree, the re-parse reuses
+  the stale tree and yields the old text. Until then, edit
+  `SyntaxTree::tree` before bumping the source's version.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
