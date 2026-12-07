@@ -6,6 +6,7 @@
 //! Pass an output path to write a PNG and exit:
 //!   `cargo run -p bevy_markdown --example markdown_viewer -- out.png`
 
+use bevy::feathers::constants::fonts;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy_markdown::prelude::*;
@@ -74,15 +75,15 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         MarkdownSource::from(SAMPLE),
         // The body font and size: headings and gaps scale with it.
         TextFont {
-            font: assets.load("fonts/Inter-Regular.ttf").into(),
+            font: assets.load(fonts::REGULAR).into(),
             font_size: FontSize::Px(15.0),
             ..default()
         },
         MarkdownFonts {
-            mono: assets.load("fonts/FiraMono-Regular.ttf").into(),
-            bold: Some(assets.load("fonts/Inter-Bold.ttf")),
-            italic: Some(assets.load("fonts/Inter-Italic.ttf")),
-            bold_italic: Some(assets.load("fonts/Inter-BoldItalic.ttf")),
+            mono: assets.load(fonts::MONO).into(),
+            bold: Some(assets.load(fonts::BOLD)),
+            italic: Some(assets.load(fonts::ITALIC)),
+            bold_italic: Some(assets.load(fonts::BOLD_ITALIC)),
         },
         Node {
             width: Val::Percent(100.0),
@@ -104,25 +105,16 @@ fn main() {
         exit_at_frame: 300,
     });
     app.init_resource::<FrameCounter>();
-    let assets_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .to_string_lossy()
-        .into_owned();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "markdown_viewer".to_string(),
-                    resolution: (900u32, 700u32).into(),
-                    ..default()
-                }),
-                ..default()
-            })
-            .set(AssetPlugin {
-                file_path: assets_path,
-                ..default()
-            }),
-    )
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "markdown_viewer".to_string(),
+            resolution: (900u32, 700u32).into(),
+            ..default()
+        }),
+        ..default()
+    }))
+    // Feathers' fonts: Fira Sans for the text, Fira Mono for code.
+    .add_plugins(bevy::feathers::FeathersPlugins)
     .add_plugins(BevyMarkdownPlugin)
     .add_systems(Startup, setup)
     .add_systems(Update, (tick_frames, capture_then_exit));

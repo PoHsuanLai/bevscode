@@ -16,9 +16,11 @@
 //! aren't on crates.io, so a published `bevscode` can't depend on it.
 
 use bevy::ecs::entity::EntityHashSet;
+use bevy::feathers::constants::fonts;
 use bevy::feathers::theme::{ThemeContext, UiTheme};
 use bevy::prelude::*;
 use bevy::scene::{bsn, Scene};
+use bevy::text::FontSourceTemplate;
 use bevy_instanced_text::{TextCursorColor, TextSelectionColor};
 use bevy_terminal_emulator::prelude::*;
 
@@ -38,6 +40,7 @@ pub fn terminal(config: TerminalConfig) -> impl Scene {
         #Terminal
         TerminalView
         ThemedTerminal
+        TextFont { font: FontSourceTemplate::Handle(fonts::MONO) }
         config
         Node {
             padding: UiRect::axes(px(12), px(6)),

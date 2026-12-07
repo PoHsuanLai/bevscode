@@ -78,7 +78,8 @@ With `bevy_winit`, enable Bevy's `custom_cursor` feature (in Bevy's
 defaults): Feathers turns on custom cursors in `bevy_window`, and
 `bevy_winit` doesn't build without the matching feature.
 
-`BevscodePlugin` adds no other crate's plugins. Add Feathers and the
-widgets' plugins yourself; it checks for `bevy_markdown::BevyMarkdownPlugin`
+`BevscodePlugin` adds no other crate's plugins. Add Feathers
+(`FeathersPlugins`, which also registers the Fira Mono the `code_editor`
+scene uses) and the widgets' plugins yourself; it checks for `bevy_markdown::BevyMarkdownPlugin`
 and Bevy's `PopoverPlugin` and `MenuPlugin` when the app starts, and names
 what's missing.

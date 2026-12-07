@@ -1,7 +1,9 @@
 //! Scene functions assembling the unstyled widgets, themed (design D12).
 
+use bevy::feathers::constants::fonts;
 use bevy::prelude::*;
 use bevy::scene::{bsn, Scene};
+use bevy::text::FontSourceTemplate;
 use bevy::text::LineHeight;
 use bevy_code_editor::settings::DEFAULT_BACKGROUND;
 use bevy_markdown::MarkdownSource;
@@ -17,8 +19,9 @@ pub const LINE_HEIGHT: LineHeight = LineHeight::RelativeToFont(1.4);
 /// A themed code editor with the standard gutter:
 /// [`bevy_code_editor::gutter::code_editor`]'s row of `GlyphMargin`,
 /// `LineNumbers`, `FoldGutter`, `ChangeBars` and `GutterSeparator`, then
-/// the `CodeEditor` (named `CodeEditor`), coloured from the theme, with
-/// rows [`LINE_HEIGHT`] apart. `editor` adds to the editor: its text,
+/// the `CodeEditor` (named `CodeEditor`), coloured from the theme, in
+/// Feathers' Fira Mono (`FeathersPlugins` registers it), with rows
+/// [`LINE_HEIGHT`] apart. `editor` adds to the editor: its text,
 /// grammar, settings, its own `LineHeight` (`()` for none). Size the row by
 /// patching its `Node` after including the scene.
 ///
@@ -35,7 +38,12 @@ pub const LINE_HEIGHT: LineHeight = LineHeight::RelativeToFont(1.4);
 /// ```
 pub fn code_editor(editor: impl Scene) -> impl Scene {
     bsn! {
-        @bevy_code_editor::gutter::code_editor(bsn! { ThemedEditor LINE_HEIGHT @editor })
+        @bevy_code_editor::gutter::code_editor(bsn! {
+            ThemedEditor
+            LINE_HEIGHT
+            TextFont { font: FontSourceTemplate::Handle(fonts::MONO) }
+            @editor
+        })
         // Behind the gutter parts, which have no background of their own.
         ThemedBackground {
             token: tokens::EDITOR_BG,

@@ -22,6 +22,8 @@ fn main() {
             "bevy_instanced_text_editor — simple text input",
             (800, 400),
         ))
+        // Feathers' Fira Mono.
+        .add_plugins(bevy::feathers::FeathersPlugins)
         .add_plugins(InstancedTextPlugins)
         .add_plugins(InstancedTextEditPlugin)
         .add_systems(Startup, setup)
@@ -42,9 +44,8 @@ fn setup(
                 "Type here. Arrows move, Shift+arrows select, drag to select.\n",
             )),
             TextFont::from_font_size(20.0)
-                .with_font(asset_server.load("fonts/FiraMono-Regular.ttf")),
+                .with_font(asset_server.load(bevy::feathers::constants::fonts::MONO)),
             LineHeight::RelativeToFont(1.4),
-            MonoFontFaces::default().with_bold(asset_server.load("fonts/FiraMono-Medium.ttf")),
             // A TextEditor is a UI node; without a size it lays out empty.
             Node {
                 width: percent(100),

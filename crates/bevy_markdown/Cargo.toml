@@ -31,6 +31,8 @@ syntect = ["dep:syntect"]
 [dev-dependencies]
 bevy = { workspace = true, features = [
     "ui",
+    # The example's fonts.
+    "bevy_feathers",
     "bevy_text",
     "default_font",
     "png",

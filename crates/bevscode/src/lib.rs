@@ -153,6 +153,15 @@ impl Plugin for BevscodePlugin {
     }
 
     fn finish(&self, app: &mut App) {
+        // The scenes' text is in Feathers' Fira Mono, which Feathers'
+        // plugin registers: without it the text has no font. A warning,
+        // not a panic: views and tests without the scenes don't need it.
+        if !app.is_plugin_added::<bevy::feathers::FeathersCorePlugin>() {
+            warn!(
+                "BevscodePlugin: the `code_editor` and terminal scenes use Feathers' Fira Mono; \
+                 add `bevy::feathers::FeathersPlugins` or their text has no font."
+            );
+        }
         // Without it markdown views (the `markdown` scene, hover cards)
         // stay empty, with no error.
         assert!(
