@@ -1,7 +1,8 @@
 //! Tree-sitter syntax highlighter for fenced code blocks.
 //!
-//! Dispatches the code block's `lang` tag to a bundled `arborium`
-//! grammar. One [`TreeSitterProvider`] is built and cached per
+//! Dispatches the code block's `lang` tag to a bundled grammar: one per
+//! enabled `lang-*` feature (all of them by default); other languages get
+//! no highlighting. One [`TreeSitterProvider`] is built and cached per
 //! language on first use.
 //!
 //! ```rust,no_run
@@ -22,7 +23,6 @@ use std::ops::Range;
 use std::sync::Mutex;
 
 use bevy::prelude::*;
-use bevy_tree_sitter::grammars;
 use bevy_tree_sitter::ts;
 use bevy_tree_sitter::TreeSitterProvider;
 use ropey::Rope;
@@ -178,71 +178,105 @@ fn canonical_lang(raw: &str) -> Option<&'static str> {
     Some(canon)
 }
 
+/// The bundled grammar and highlight query for `slot`, if its `lang-*`
+/// feature is on.
+fn grammar_for(slot: &str) -> Option<(ts::Language, &'static str)> {
+    match slot {
+        #[cfg(feature = "lang-rust")]
+        "rust" => Some((
+            bevy_tree_sitter::grammars::rust::language().into(),
+            bevy_tree_sitter::grammars::rust::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-typescript")]
+        "typescript" => Some((
+            bevy_tree_sitter::grammars::typescript::language().into(),
+            bevy_tree_sitter::grammars::typescript::HIGHLIGHTS_QUERY.as_str(),
+        )),
+        #[cfg(feature = "lang-tsx")]
+        "tsx" => Some((
+            bevy_tree_sitter::grammars::tsx::language().into(),
+            bevy_tree_sitter::grammars::tsx::HIGHLIGHTS_QUERY.as_str(),
+        )),
+        #[cfg(feature = "lang-javascript")]
+        "javascript" => Some((
+            bevy_tree_sitter::grammars::javascript::language().into(),
+            bevy_tree_sitter::grammars::javascript::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-python")]
+        "python" => Some((
+            bevy_tree_sitter::grammars::python::language().into(),
+            bevy_tree_sitter::grammars::python::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-go")]
+        "go" => Some((
+            bevy_tree_sitter::grammars::go::language().into(),
+            bevy_tree_sitter::grammars::go::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-c")]
+        "c" => Some((
+            bevy_tree_sitter::grammars::c::language().into(),
+            bevy_tree_sitter::grammars::c::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-cpp")]
+        "cpp" => Some((
+            bevy_tree_sitter::grammars::cpp::language().into(),
+            bevy_tree_sitter::grammars::cpp::HIGHLIGHTS_QUERY.as_str(),
+        )),
+        #[cfg(feature = "lang-json")]
+        "json" => Some((
+            bevy_tree_sitter::grammars::json::language().into(),
+            bevy_tree_sitter::grammars::json::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-toml")]
+        "toml" => Some((
+            bevy_tree_sitter::grammars::toml::language().into(),
+            bevy_tree_sitter::grammars::toml::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-yaml")]
+        "yaml" => Some((
+            bevy_tree_sitter::grammars::yaml::language().into(),
+            bevy_tree_sitter::grammars::yaml::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-bash")]
+        "bash" => Some((
+            bevy_tree_sitter::grammars::bash::language().into(),
+            bevy_tree_sitter::grammars::bash::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-html")]
+        "html" => Some((
+            bevy_tree_sitter::grammars::html::language().into(),
+            bevy_tree_sitter::grammars::html::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-css")]
+        "css" => Some((
+            bevy_tree_sitter::grammars::css::language().into(),
+            bevy_tree_sitter::grammars::css::HIGHLIGHTS_QUERY,
+        )),
+        #[cfg(feature = "lang-markdown")]
+        "markdown" => Some((
+            bevy_tree_sitter::grammars::markdown::language().into(),
+            bevy_tree_sitter::grammars::markdown::HIGHLIGHTS_QUERY,
+        )),
+        _ => None,
+    }
+}
+
 fn build_cached(slot: &'static str) -> Option<Cached> {
-    let (language, query): (ts::Language, &str) = match slot {
-        "rust" => (
-            grammars::rust::language().into(),
-            grammars::rust::HIGHLIGHTS_QUERY,
-        ),
-        "typescript" => (
-            grammars::typescript::language().into(),
-            grammars::typescript::HIGHLIGHTS_QUERY.as_str(),
-        ),
-        "tsx" => (
-            grammars::tsx::language().into(),
-            grammars::tsx::HIGHLIGHTS_QUERY.as_str(),
-        ),
-        "javascript" => (
-            grammars::javascript::language().into(),
-            grammars::javascript::HIGHLIGHTS_QUERY,
-        ),
-        "python" => (
-            grammars::python::language().into(),
-            grammars::python::HIGHLIGHTS_QUERY,
-        ),
-        "go" => (
-            grammars::go::language().into(),
-            grammars::go::HIGHLIGHTS_QUERY,
-        ),
-        "c" => (
-            grammars::c::language().into(),
-            grammars::c::HIGHLIGHTS_QUERY,
-        ),
-        "cpp" => (
-            grammars::cpp::language().into(),
-            grammars::cpp::HIGHLIGHTS_QUERY.as_str(),
-        ),
-        "json" => (
-            grammars::json::language().into(),
-            grammars::json::HIGHLIGHTS_QUERY,
-        ),
-        "toml" => (
-            grammars::toml::language().into(),
-            grammars::toml::HIGHLIGHTS_QUERY,
-        ),
-        "yaml" => (
-            grammars::yaml::language().into(),
-            grammars::yaml::HIGHLIGHTS_QUERY,
-        ),
-        "bash" => (
-            grammars::bash::language().into(),
-            grammars::bash::HIGHLIGHTS_QUERY,
-        ),
-        "html" => (
-            grammars::html::language().into(),
-            grammars::html::HIGHLIGHTS_QUERY,
-        ),
-        "css" => (
-            grammars::css::language().into(),
-            grammars::css::HIGHLIGHTS_QUERY,
-        ),
-        "markdown" => (
-            grammars::markdown::language().into(),
-            grammars::markdown::HIGHLIGHTS_QUERY,
-        ),
-        _ => return None,
-    };
+    let (language, query) = grammar_for(slot)?;
     let mut provider = TreeSitterProvider::new();
     provider.set_query(query, language.clone()).ok()?;
     Some(Cached { provider, language })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A grammar is bundled only when its `lang-*` feature is on.
+    #[test]
+    fn only_enabled_grammars_are_built() {
+        assert_eq!(build_cached("rust").is_some(), cfg!(feature = "lang-rust"));
+        assert_eq!(build_cached("go").is_some(), cfg!(feature = "lang-go"));
+        assert_eq!(build_cached("cpp").is_some(), cfg!(feature = "lang-cpp"));
+    }
 }

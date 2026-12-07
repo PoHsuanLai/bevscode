@@ -5,25 +5,23 @@ edition = "2021"
 rust-version = "1.97.1"
 authors = ["PoHsuanLai"]
 license = "MIT OR Apache-2.0"
+readme = "README.md"
 description = "CommonMark renderer for Bevy: parses markdown with pulldown-cmark and spawns a bevy_ui + bevy_text flex tree. Designed for LSP hover/docs, README viewers, and inline help."
 repository = "https://github.com/PoHsuanLai/bevscode"
 keywords = ["bevy", "markdown", "commonmark", "ui", "lsp"]
 categories = ["game-development", "rendering", "text-processing"]
 
 [dependencies]
-bevy = { workspace = true, features = [
-    "bevy_asset",
-    "bevy_color",
-    "bevy_render",
-    "bevy_core_pipeline",
-    "bevy_sprite",
-    "bevy_sprite_render",
-    "bevy_text",
-    "bevy_ui",
-    "default_font",
-] }
+bevy = { workspace = true, features = ["bevy_asset", "bevy_color", "bevy_text", "bevy_ui"] }
 pulldown-cmark = { version = "0.12", default-features = false }
-bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0", features = [
+bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0", optional = true }
+ropey = { workspace = true, optional = true }
+
+[features]
+# Fenced code blocks highlighted by tree-sitter, for every bundled grammar.
+# `default-features = false` drops tree-sitter; re-enable `tree-sitter`
+# with only the `lang-*` features you need.
+default = [
     "lang-rust",
     "lang-typescript",
     "lang-tsx",
@@ -39,8 +37,23 @@ bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0", features =
     "lang-html",
     "lang-css",
     "lang-markdown",
-] }
-ropey = { workspace = true }
+]
+tree-sitter = ["dep:bevy_tree_sitter", "dep:ropey"]
+lang-rust = ["tree-sitter", "bevy_tree_sitter/lang-rust"]
+lang-typescript = ["tree-sitter", "bevy_tree_sitter/lang-typescript"]
+lang-tsx = ["tree-sitter", "bevy_tree_sitter/lang-tsx"]
+lang-javascript = ["tree-sitter", "bevy_tree_sitter/lang-javascript"]
+lang-python = ["tree-sitter", "bevy_tree_sitter/lang-python"]
+lang-go = ["tree-sitter", "bevy_tree_sitter/lang-go"]
+lang-c = ["tree-sitter", "bevy_tree_sitter/lang-c"]
+lang-cpp = ["tree-sitter", "bevy_tree_sitter/lang-cpp"]
+lang-json = ["tree-sitter", "bevy_tree_sitter/lang-json"]
+lang-toml = ["tree-sitter", "bevy_tree_sitter/lang-toml"]
+lang-yaml = ["tree-sitter", "bevy_tree_sitter/lang-yaml"]
+lang-bash = ["tree-sitter", "bevy_tree_sitter/lang-bash"]
+lang-html = ["tree-sitter", "bevy_tree_sitter/lang-html"]
+lang-css = ["tree-sitter", "bevy_tree_sitter/lang-css"]
+lang-markdown = ["tree-sitter", "bevy_tree_sitter/lang-markdown"]
 
 [dev-dependencies]
 bevy = { workspace = true, features = [
@@ -50,3 +63,7 @@ bevy = { workspace = true, features = [
     "png",
     "x11",
 ] }
+
+[[example]]
+name = "markdown_viewer"
+required-features = ["tree-sitter"]

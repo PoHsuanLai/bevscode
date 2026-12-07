@@ -1,0 +1,134 @@
+# bevy_markdown
+
+[![crates.io](https://img.shields.io/crates/v/bevy_markdown.svg)](https://crates.io/crates/bevy_markdown)
+[![docs.rs](https://docs.rs/bevy_markdown/badge.svg)](https://docs.rs/bevy_markdown)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/PoHsuanLai/bevscode/blob/main/LICENSE-MIT)
+[![Bevy](https://img.shields.io/badge/Bevy-0.20-blue)](https://bevyengine.org)
+
+A CommonMark renderer for Bevy. It parses markdown with [pulldown-cmark](https://crates.io/crates/pulldown-cmark) and builds a `bevy_ui` + `bevy_text` node tree under the entity you put it on.
+
+Use it for LSP hover and documentation popups, README and changelog viewers, in-game help, and patch notes: any short-to-medium document in a Bevy UI.
+
+## Quick start
+
+```rust
+use bevy::prelude::*;
+use bevy_markdown::prelude::*;
+
+fn setup(mut commands: Commands) {
+    commands.spawn(Camera2d);
+    commands.spawn((
+        Markdown { source: "# Hello\n\nSome **bold** text and `code`.".into() },
+        Node {
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(Val::Px(16.0)),
+            ..default()
+        },
+    ));
+}
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins)
+        .add_plugins(BevyMarkdownPlugin)
+        .add_systems(Startup, setup)
+        .run();
+}
+```
+
+`BevyMarkdownPlugin` adds no other plugin. Whenever `Markdown` or one of its theme components changes, the entity's children are rebuilt.
+
+## What it renders
+
+- Headings, H1 to H6
+- Paragraphs, with **bold**, *italic*, `inline code` and links
+- Fenced code blocks, optionally syntax-highlighted
+- Ordered and unordered lists, including nested ones
+- Blockquotes
+- Horizontal rules
+
+Strikethrough, tables, images and task lists are not rendered yet.
+
+## Theming
+
+`Markdown` requires four theme components. Each one defaults on its own, so override only the one you need:
+
+| Component | What it controls |
+|---|---|
+| **`MarkdownFonts`** | Font handles: `body` and `mono`, plus optional `bold`, `italic` and `bold_italic` (falling back to `body`). |
+| **`MarkdownColors`** | Text, link, inline-code and code-block backgrounds, code-block border, blockquote border, rule. |
+| **`MarkdownSpacing`** | Base font size, line height, block gap, list indent, code-block padding and corner radius, blockquote border width. |
+| **`MarkdownScales`** | H1 to H6 size multipliers of the base font size. |
+
+```rust
+commands.spawn((
+    Markdown { source: doc.into() },
+    MarkdownColors { text: Color::srgb(0.1, 0.1, 0.12), ..default() },
+    MarkdownSpacing { base_font_size: 16.0, ..default() },
+));
+```
+
+## Code highlighting
+
+Fenced code blocks are highlighted by the `MarkdownHighlighter` resource, which wraps any `CodeHighlighter`:
+
+```rust
+pub trait CodeHighlighter: Send + Sync + 'static {
+    /// Byte ranges into `code` and their colours, sorted by start.
+    fn highlight(&self, lang: Option<&str>, code: &str) -> Vec<(Range<usize>, Color)>;
+}
+```
+
+With no resource, code is drawn unhighlighted (`NoHighlight`). With the `tree-sitter` feature, `tree_sitter::TreeSitterHighlighter` maps the fence's language tag (`rs`, `py`, `ts`, ...) to a bundled grammar:
+
+```rust
+use std::sync::Arc;
+use bevy_markdown::tree_sitter::TreeSitterHighlighter;
+
+app.insert_resource(MarkdownHighlighter(Arc::new(
+    TreeSitterHighlighter::with_default_colors(),
+)));
+```
+
+To use another highlighter, such as syntect or your editor's theme, implement `CodeHighlighter` for it.
+
+## Links
+
+Each link's text span has a `MarkdownLink(href)` component. Clicks are not handled yet, so query or observe those spans to open links yourself.
+
+## Features
+
+| Feature | Default | What it adds |
+|---|---|---|
+| `tree-sitter` | yes | `TreeSitterHighlighter` for fenced code blocks. |
+| `lang-*` | yes, all | One bundled grammar each: `lang-rust`, `lang-typescript`, `lang-tsx`, `lang-javascript`, `lang-python`, `lang-go`, `lang-c`, `lang-cpp`, `lang-json`, `lang-toml`, `lang-yaml`, `lang-bash`, `lang-html`, `lang-css`, `lang-markdown`. Each one turns on `tree-sitter`. |
+
+To trim the build, use `default-features = false` and turn on only the languages you need, or none:
+
+```toml
+bevy_markdown = { version = "0.2", default-features = false, features = ["lang-rust", "lang-toml"] }
+```
+
+The crate enables only the Bevy features it uses (`bevy_ui`, `bevy_text`, `bevy_color` and `bevy_asset`): no renderer and no font. To see anything, your app needs Bevy's UI rendering (`bevy_ui_render`, part of the `ui` feature and of the defaults) and a font (Bevy's `default_font` feature, or `MarkdownFonts`).
+
+## Parsing without rendering
+
+`bevy_markdown::parse(source)` returns the document as a `Vec<Block>` of headings, paragraphs, code blocks, lists, blockquotes and rules, with `Inline` runs. Use it to build your own view, or to inspect a document without spawning anything.
+
+## Example
+
+```sh
+cargo run -p bevy_markdown --example markdown_viewer
+# or write a screenshot and exit:
+cargo run -p bevy_markdown --example markdown_viewer -- out.png
+```
+
+## Bevy compatibility
+
+| `bevy_markdown` | Bevy |
+|---|---|
+| 0.2 | 0.20 |
+
+## License
+
+MIT OR Apache-2.0
