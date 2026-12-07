@@ -4,6 +4,7 @@
 //! results as ECS components. Rendering-agnostic — produces structured data
 //! ([`SyntaxTree`], [`HighlightRange`]); hosts decide what to do with it.
 
+pub mod grammars;
 pub mod highlight;
 pub mod language;
 pub mod pipeline;
@@ -11,7 +12,6 @@ pub mod plugin;
 pub mod prelude;
 pub mod tree_sitter;
 
-pub use ::arborium;
 pub use ::arborium::tree_sitter as ts;
 
 pub use crate::highlight::{highlight_ranges, overlay_highlights, HighlightRange, HighlightSpans};

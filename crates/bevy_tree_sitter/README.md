@@ -30,14 +30,14 @@ One parse runs per entity at a time; entities parse concurrently. The plugin add
 
 ```rust
 use bevy::prelude::*;
-use bevy_tree_sitter::prelude::*;
+use bevy_tree_sitter::{grammars, prelude::*};
 use ropey::Rope;
 
 fn setup(mut commands: Commands) {
     commands.spawn((
         TreeSitterGrammar::new(
-            arborium::lang_rust::language().into(),
-            arborium::lang_rust::HIGHLIGHTS_QUERY,
+            grammars::rust::language().into(),
+            grammars::rust::HIGHLIGHTS_QUERY,
         ),
         ParseInput(Rope::from_str("fn main() {}")),
     ));
@@ -101,7 +101,7 @@ fn run_highlights(
 
 ## Languages
 
-Grammars come from [arborium](https://crates.io/crates/arborium); each `lang-*` feature enables one (`lang-rust`, `lang-python`, ...). Build a `TreeSitterGrammar` from any `tree_sitter::Language` and highlight query, bundled or your own.
+Grammars come from [arborium](https://crates.io/crates/arborium). Each `lang-*` feature (`lang-rust`, `lang-python`, ...) adds a module under `bevy_tree_sitter::grammars` (`grammars::rust`, `grammars::python`, ...) with `language()` and `HIGHLIGHTS_QUERY`. Build a `TreeSitterGrammar` from any `tree_sitter::Language` and highlight query, bundled or your own.
 
 ## What's not here
 

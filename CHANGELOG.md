@@ -848,6 +848,13 @@ the way span decorations are.
 - bevscode hands each buffer change to the parser as a `ParseInput`; its
   `Arc<RwLock>` buffer snapshot is gone.
 
+### Bundled grammars under `grammars`
+
+- `bevy_tree_sitter` no longer re-exports all of `arborium`. Each enabled
+  `lang-*` feature adds a module under `bevy_tree_sitter::grammars`
+  (`grammars::rust`, `grammars::python`, ...) with `language()` and
+  `HIGHLIGHTS_QUERY`. `bevy_tree_sitter::ts` is unchanged.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -987,3 +994,5 @@ the way span decorations are.
   with inserting `ParseInput(rope.clone())` on each change, reporting edits
   with `SyntaxTree::edit` first. `content_version()` now returns
   `Option<u64>`; compare it with `Some(input_version())`.
+- `bevy_tree_sitter::arborium::lang_rust` becomes
+  `bevy_tree_sitter::grammars::rust` (likewise for each language).
