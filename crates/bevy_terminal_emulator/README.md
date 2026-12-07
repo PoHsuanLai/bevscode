@@ -50,6 +50,10 @@ fn tab_bar(terminals: Query<(&TerminalShellInfo, &TerminalGridSnapshot), With<Te
 }
 ```
 
+The terminal reads no window: it sizes itself from its node, so it works
+in any window, on a render target, or headless. Its pointer is an I-beam
+`EntityCursor`; add Bevy's `CursorIconPlugin` (Feathers does) to show it.
+
 A terminal is three parts: `TerminalScreen` (the VT: grid, scrollback,
 modes, size), `TerminalSession` (the byte transport: output to feed the
 screen, a writer for input) and `TerminalView` (draws the screen). The

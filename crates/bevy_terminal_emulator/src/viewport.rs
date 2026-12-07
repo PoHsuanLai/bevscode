@@ -26,6 +26,35 @@ pub fn cells_from_viewport(
     Some((cols, rows))
 }
 
+/// The VT size for a `cols` × `rows` grid of `char_width` × `line_height`
+/// logical-pixel cells on a node whose `ComputedNode::inverse_scale_factor`
+/// is `inverse_scale`. Pixel sizes are physical (what xterm reports), and
+/// `dpi` is 72 × the scale factor, the basis wezterm's cell-size report
+/// divides by. Read from the node, not a window, so it holds on any render
+/// target (B8: it read `PrimaryWindow` and truncated 1.5 to 1).
+pub(crate) fn terminal_size(
+    cols: u16,
+    rows: u16,
+    char_width: f32,
+    line_height: f32,
+    inverse_scale: f32,
+) -> backend::TerminalSize {
+    let scale = if inverse_scale > 0.0 {
+        1.0 / inverse_scale
+    } else {
+        1.0
+    };
+    let cell_w = (char_width * scale).round().max(1.0) as usize;
+    let cell_h = (line_height * scale).round().max(1.0) as usize;
+    backend::TerminalSize {
+        cols: cols as usize,
+        rows: rows as usize,
+        pixel_width: cols as usize * cell_w,
+        pixel_height: rows as usize * cell_h,
+        dpi: (72.0 * scale).round() as u32,
+    }
+}
+
 #[derive(bevy::ecs::query::QueryData)]
 #[query_data(mutable)]
 pub(crate) struct TerminalSizeRow {
@@ -38,15 +67,9 @@ type TerminalSizeChanged = Or<(Changed<ComputedNode>, Changed<MonoCellWidth>)>;
 
 pub(crate) fn sync_terminal_size(
     mut q: Query<TerminalSizeRow, TerminalSizeChanged>,
-    windows: Query<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
     rem_size: Option<Res<bevy::text::RemSize>>,
 ) {
     let rem = crate::metrics::rem(&rem_size);
-    let scale = windows
-        .single()
-        .map(|w| w.scale_factor() as u32)
-        .unwrap_or(1)
-        .max(1);
 
     for mut row in q.iter_mut() {
         let computed = row.computed;
@@ -59,21 +82,34 @@ pub(crate) fn sync_terminal_size(
         let cols = raw_cols.max(MIN_COLS);
         let rows = raw_rows.max(MIN_ROWS);
 
-        if screen.size.cols as u16 == cols && screen.size.rows as u16 == rows {
+        let new_size = terminal_size(
+            cols,
+            rows,
+            char_width,
+            line_height,
+            computed.inverse_scale_factor(),
+        );
+        if screen.size == new_size {
             continue;
         }
 
-        let cell_w = char_width.round().max(1.0) as u16;
-        let cell_h = line_height.round().max(1.0) as u16;
-        let new_size = backend::TerminalSize {
-            cols: cols as usize,
-            rows: rows as usize,
-            pixel_width: (cols * cell_w) as usize,
-            pixel_height: (rows * cell_h) as usize,
-            dpi: scale,
-        };
-
         screen.vt.lock().resize(new_size);
         screen.size = new_size;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// B8: a 1.5 scale factor was truncated to 1, and pixel sizes were
+    /// logical.
+    #[test]
+    fn a_fractional_scale_factor_sizes_the_grid_in_physical_pixels() {
+        let size = terminal_size(80, 24, 8.0, 16.0, 1.0 / 1.5);
+        assert_eq!(size.dpi, 108);
+        assert_eq!((size.pixel_width, size.pixel_height), (80 * 12, 24 * 24));
+        let size = terminal_size(80, 24, 8.0, 16.0, 1.0);
+        assert_eq!((size.dpi, size.pixel_width), (72, 640));
     }
 }

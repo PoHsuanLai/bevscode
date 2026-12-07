@@ -69,7 +69,6 @@ type PendingFilter = (
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_pending_sessions(
     pending: Query<PendingSessionRow, PendingFilter>,
-    windows: Query<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
     mut commands: Commands,
     mut registry: ResMut<TerminalEventLoopRegistry>,
     mut ready_w: MessageWriter<TerminalReady>,
@@ -77,11 +76,6 @@ pub(crate) fn open_pending_sessions(
     rem_size: Option<Res<bevy::text::RemSize>>,
 ) {
     let rem = crate::metrics::rem(&rem_size);
-    let scale = windows
-        .single()
-        .map(|w| w.scale_factor() as u32)
-        .unwrap_or(1)
-        .max(1);
 
     for row in &pending {
         let (entity, computed, config, scrollback, integration) = (
@@ -98,12 +92,17 @@ pub(crate) fn open_pending_sessions(
         if cols < MIN_COLS || rows < MIN_ROWS {
             continue;
         }
-        let cell_w = char_width.round().max(1.0) as u16;
-        let cell_h = line_height.round().max(1.0) as u16;
+        let size = crate::viewport::terminal_size(
+            cols,
+            rows,
+            char_width,
+            line_height,
+            computed.inverse_scale_factor(),
+        );
         let scrollback_lines = scrollback.cloned().unwrap_or_default().max_lines;
         let cmd = build_command(config);
 
-        match build_session(cols, rows, cell_w, cell_h, scale, scrollback_lines, cmd) {
+        match build_session(size, scrollback_lines, cmd) {
             Ok((screen, session, reader_handle)) => {
                 if let Some(si) = integration {
                     si.0.inject(&session.input);
@@ -154,46 +153,19 @@ pub fn sync_pty_size(
         let Some(handle) = registry.handles.get(&entity) else {
             continue;
         };
-        let s = &screen.size;
-        let pty_size = PtySize {
-            cols: s.cols as u16,
-            rows: s.rows as u16,
-            pixel_width: s.pixel_width as u16,
-            pixel_height: s.pixel_height as u16,
-        };
-        let _ = handle.pty_master.lock().resize(pty_size);
+        let _ = handle.pty_master.lock().resize(pty_size(&screen.size));
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_session(
-    cols: u16,
-    rows: u16,
-    cell_w: u16,
-    cell_h: u16,
-    scale: u32,
+    size: backend::TerminalSize,
     scrollback_lines: usize,
     cmd: CommandBuilder,
 ) -> std::io::Result<(TerminalScreen, TerminalSession, ReaderHandle)> {
     let pty_system = native_pty_system();
-    let pty_pair = pty_system
-        .openpty(PtySize {
-            rows,
-            cols,
-            pixel_width: cols * cell_w,
-            pixel_height: rows * cell_h,
-        })
-        .map_err(io_error)?;
+    let pty_pair = pty_system.openpty(pty_size(&size)).map_err(io_error)?;
 
     let writer = pty_pair.master.take_writer().map_err(io_error)?;
-
-    let size = backend::TerminalSize {
-        rows: rows as usize,
-        cols: cols as usize,
-        pixel_width: (cols * cell_w) as usize,
-        pixel_height: (rows * cell_h) as usize,
-        dpi: scale,
-    };
 
     let config = Arc::new(backend::DefaultConfig {
         scrollback: scrollback_lines,
@@ -245,6 +217,15 @@ fn build_session(
             pty_master: Mutex::new(pty_pair.master),
         },
     ))
+}
+
+fn pty_size(size: &backend::TerminalSize) -> PtySize {
+    PtySize {
+        cols: size.cols as u16,
+        rows: size.rows as u16,
+        pixel_width: size.pixel_width as u16,
+        pixel_height: size.pixel_height as u16,
+    }
 }
 
 fn io_error<E: std::fmt::Display>(e: E) -> std::io::Error {

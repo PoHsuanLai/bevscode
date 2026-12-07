@@ -1138,6 +1138,24 @@ the way span decorations are.
   `TerminalGridSnapshot`, `TerminalBlockState`), and a view always shows
   the screen on its own entity (D18's `target` waits for a second view).
 
+### The terminal reads no window
+
+- The terminal sizes its grid from its own node
+  (`ComputedNode::inverse_scale_factor`), not `PrimaryWindow`, so it works
+  on any render target, in a second window, and headless.
+- **Fixed:** a fractional scale factor (1.5) was truncated to 1. The VT's
+  pixel sizes are now physical, like xterm's, and its `dpi` is 72 × the
+  scale factor, the basis wezterm's cell-size report divides by. A change
+  of scale factor alone now resizes the VT. (B8)
+- `TerminalView` requires an I-beam `EntityCursor`
+  (`bevy::picking::cursor`); the host's `CursorIconPlugin` (or Feathers)
+  shows it on hover. Tab order and the accessibility node come from
+  `bevy_instanced_text`'s `SelectableText`, as before.
+- New embedding harness (`crates/bevy_terminal_emulator/tests/embedding.rs`):
+  `TerminalPlugins` first, prerequisites after, no window; output fed
+  through a host session reaches the view, and a `TerminalScreen` is
+  tested alone.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1359,3 +1377,7 @@ the way span decorations are.
   `alerts` are on the screen. For a custom transport, make the screen
   with `TerminalScreen::new(size, config, writer)` instead of
   `backend::make_terminal`.
+- The terminal no longer reads `PrimaryWindow`. `TerminalSize` pixel sizes
+  are physical and `dpi` is 72 × the scale factor (it was the truncated
+  scale factor). To show the terminal's I-beam, add Bevy's
+  `CursorIconPlugin` (Feathers adds it).
