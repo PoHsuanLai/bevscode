@@ -3,14 +3,14 @@
 //! app binds every other command itself. This is one way to do that, with a
 //! plain Bevy observer. Shared by the examples through `#[path]`.
 
-use bevscode::input::commands::{
-    AddCursorAbove, AddCursorAtNextOccurrence, AddCursorBelow, FoldAll, ToggleFold, ToggleGotoLine,
-    Unfold, UnfoldAll,
-};
-use bevscode::prelude::{CodeEdit, CodeEditQueue, CodeEditor};
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
+use bevy_code_editor::input::commands::{
+    AddCursorAbove, AddCursorAtNextOccurrence, AddCursorBelow, FoldAll, ToggleFold, ToggleGotoLine,
+    Unfold, UnfoldAll,
+};
+use bevy_code_editor::prelude::{CodeEdit, CodeEditQueue, CodeEditor};
 
 /// Held modifiers, with Cmd standing in for Ctrl on macOS.
 pub struct Chord {

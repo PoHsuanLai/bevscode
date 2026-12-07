@@ -56,7 +56,7 @@ pub fn execute_code_action(
                         reply: None,
                     }),
                     Err(err) => {
-                        warn!("bevscode: code action not applied: {err}");
+                        warn!("bevy_code_editor: code action not applied: {err}");
                         return;
                     }
                 }

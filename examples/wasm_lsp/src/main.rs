@@ -1,4 +1,4 @@
-//! Browser-hosted bevscode editor that talks to rust-analyzer through a
+//! Browser-hosted bevy_code_editor editor that talks to rust-analyzer through a
 //! WebSocket-to-stdio bridge. Build and serve with `trunk serve` from this
 //! directory; see `README.md` for the full setup including the bridge
 //! script that proxies the WebSocket to the language server.
@@ -17,9 +17,9 @@ mod editor_lsp_keymap;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    use bevscode::lsp_ui::attach_lsp;
-    use bevscode::prelude::*;
     use bevy::prelude::*;
+    use bevy_code_editor::lsp_ui::attach_lsp;
+    use bevy_code_editor::prelude::*;
     use bevy_lsp::{LspClient, LspOutbound, LspRequest, WebSocketTransport};
 
     console_error_panic_hook::set_once();
@@ -29,7 +29,7 @@ fn main() {
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "bevscode — wasm + LSP".to_string(),
+                        title: "bevy_code_editor — wasm + LSP".to_string(),
                         canvas: Some("#bevy".into()),
                         fit_canvas_to_parent: true,
                         prevent_default_event_handling: false,
@@ -42,7 +42,7 @@ fn main() {
                     ..default()
                 }),
         )
-        // bevscode adds no other crate's plugins: these are what it needs.
+        // bevy_code_editor adds no other crate's plugins: these are what it needs.
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
@@ -56,7 +56,7 @@ fn main() {
         .run();
 
     fn spawn_editor(mut commands: Commands) {
-        bevscode::gutter::spawn_code_editor(
+        bevy_code_editor::gutter::spawn_code_editor(
             &mut commands,
             Node {
                 width: percent(100),
@@ -71,7 +71,9 @@ fn main() {
         commands.spawn((
             Camera2d,
             Camera {
-                clear_color: ClearColorConfig::Custom(bevscode::settings::DEFAULT_BACKGROUND),
+                clear_color: ClearColorConfig::Custom(
+                    bevy_code_editor::settings::DEFAULT_BACKGROUND,
+                ),
                 ..default()
             },
         ));
@@ -123,7 +125,7 @@ fn main() {
             service,
             LspOutbound::Initialize {
                 root_uri,
-                capabilities: Box::new(bevscode::lsp_ui::client_capabilities()),
+                capabilities: Box::new(bevy_code_editor::lsp_ui::client_capabilities()),
             },
         ));
         attach_lsp(

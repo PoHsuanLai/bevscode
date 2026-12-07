@@ -1,11 +1,11 @@
 //! Embedding harness (design D2): a host adds `CodeEditorPlugins` to a
 //! headless app, then every prerequisite *after* it, and builds the app the
-//! way `App::run` does. bevscode must add none of those plugins itself (a
+//! way `App::run` does. bevy_code_editor must add none of those plugins itself (a
 //! second add panics) and must not depend on their order.
 
-use bevscode::prelude::CodeEditorPlugins;
-use bevscode::types::CodeEditor;
 use bevy::prelude::*;
+use bevy_code_editor::prelude::CodeEditorPlugins;
+use bevy_code_editor::types::CodeEditor;
 use bevy_instanced_text::{DisplayLayout, InstancedText};
 use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue, OnEdit, RopeBuffer};
 
@@ -20,7 +20,7 @@ fn host_app() -> App {
     app
 }
 
-/// Everything bevscode leaves to the app: the parts of `DefaultPlugins` a
+/// Everything bevy_code_editor leaves to the app: the parts of `DefaultPlugins` a
 /// headless app needs, the shared text stack, and the sibling crates.
 fn add_prerequisites(app: &mut App) {
     app.add_plugins((
@@ -70,8 +70,10 @@ struct EditedEntities(Vec<Entity>);
 /// and asks to close.
 #[test]
 fn the_editor_and_its_popups_behave_without_rendering() {
-    use bevscode::popup::{Dismiss, ListAccept, ListController, ListMove, ListStep, TextAnchor};
     use bevy::ui_widgets::{Activate, ActiveDescendant, ListBox, ListItem, RequestClose};
+    use bevy_code_editor::popup::{
+        Dismiss, ListAccept, ListController, ListMove, ListStep, TextAnchor,
+    };
 
     #[derive(Resource, Default)]
     struct Seen {

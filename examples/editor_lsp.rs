@@ -1,4 +1,4 @@
-//! LSP integration example using bevscode's built-in `bevy_ui` popups.
+//! LSP integration example using bevy_code_editor's built-in `bevy_ui` popups.
 //!
 //! All popup rendering (completion, hover, signature help, code actions,
 //! rename) plus inline decorations (inlay hints, document highlights)
@@ -11,10 +11,10 @@
 //! Run: `cargo run --example editor_lsp --features lsp`. Requires
 //! `rust-analyzer` on `PATH` (`rustup component add rust-analyzer`).
 
-use bevscode::lsp_ui::{attach_lsp, LspClient, LspRequest};
-use bevscode::prelude::*;
-use bevscode::types::CodeEditor;
 use bevy::prelude::*;
+use bevy_code_editor::lsp_ui::{attach_lsp, LspClient, LspRequest};
+use bevy_code_editor::prelude::*;
+use bevy_code_editor::types::CodeEditor;
 use bevy_lsp::messages::{LspLogReceived, LspShowMessageReceived};
 
 #[path = "support/editor_keymap.rs"]
@@ -44,7 +44,7 @@ fn main() {
             }),
     );
 
-    // bevscode adds no other crate's plugins: these are what it needs.
+    // bevy_code_editor adds no other crate's plugins: these are what it needs.
     app.add_plugins(bevy_instanced_text::InstancedTextPlugins);
     app.add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin);
     app.add_plugins(bevy_tree_sitter::TreeSitterPlugin);
@@ -74,7 +74,7 @@ fn log_lsp_server_messages(
 }
 
 fn spawn_editor(mut commands: Commands) {
-    bevscode::gutter::spawn_code_editor(
+    bevy_code_editor::gutter::spawn_code_editor(
         &mut commands,
         Node {
             width: percent(100),
@@ -89,7 +89,7 @@ fn setup_camera(mut commands: Commands) {
     commands.spawn((
         Camera2d,
         Camera {
-            clear_color: ClearColorConfig::Custom(bevscode::settings::DEFAULT_BACKGROUND),
+            clear_color: ClearColorConfig::Custom(bevy_code_editor::settings::DEFAULT_BACKGROUND),
             ..default()
         },
     ));
@@ -139,7 +139,7 @@ fn setup_editor(
     let root_uri =
         lsp_types::Url::from_directory_path(&project_root).expect("Failed to get project root URI");
 
-    let capabilities = bevscode::lsp_ui::client_capabilities();
+    let capabilities = bevy_code_editor::lsp_ui::client_capabilities();
 
     let service = language_service::spawn_language_service(
         &mut commands,

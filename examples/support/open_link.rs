@@ -1,9 +1,9 @@
-//! Opening a ctrl-clicked link is the app's job: bevscode only triggers
+//! Opening a ctrl-clicked link is the app's job: bevy_code_editor only triggers
 //! `OpenLinkRequested`. The examples hand the URL to the platform's
 //! default handler, never through a shell. Shared through `#[path]`.
 
-use bevscode::plugin::links::OpenLinkRequested;
 use bevy::prelude::*;
+use bevy_code_editor::plugin::links::OpenLinkRequested;
 
 pub fn open_link(trigger: On<OpenLinkRequested>) {
     let url = trigger.event().url.as_str();

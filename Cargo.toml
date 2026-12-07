@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/bevscode",
+    "crates/bevy_code_editor",
     "crates/bevy_lsp",
     "crates/bevy_lsp_macros",
     "crates/bevsterm",
@@ -16,7 +16,7 @@ members = [
 # examples built without their own `lsp` feature (which then lack
 # `LspPlugin`).
 default-members = [
-    "crates/bevscode",
+    "crates/bevy_code_editor",
     "crates/bevy_lsp",
     "crates/bevy_lsp_macros",
     "crates/bevsterm",

@@ -1,7 +1,7 @@
-# bevscode
+# bevy_code_editor
 
-[![crates.io](https://img.shields.io/crates/v/bevscode.svg)](https://crates.io/crates/bevscode)
-[![docs.rs](https://docs.rs/bevscode/badge.svg)](https://docs.rs/bevscode)
+[![crates.io](https://img.shields.io/crates/v/bevy_code_editor.svg)](https://crates.io/crates/bevy_code_editor)
+[![docs.rs](https://docs.rs/bevy_code_editor/badge.svg)](https://docs.rs/bevy_code_editor)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/PoHsuanLai/bevscode/blob/main/LICENSE-MIT)
 [![Bevy](https://img.shields.io/badge/Bevy-0.18-blue)](https://bevyengine.org)
 
@@ -9,18 +9,18 @@ Embeddable code editor for Bevy. Spawn `CodeEditor` into any app and it runs as 
 
 ![Demo](https://raw.githubusercontent.com/PoHsuanLai/bevscode/main/assets/demo.gif)
 
-**Scope:** `bevscode` is a widget, not a standalone IDE. Window management, project trees, debugger UIs, and similar IDE-level concerns are left to the host application.
+**Scope:** `bevy_code_editor` is an unstyled widget (`bevscode` is its styled layer), not a standalone IDE. Window management, project trees, debugger UIs, and similar IDE-level concerns are left to the host application.
 
 ## Quick start
 
 ```rust
 use bevy::prelude::*;
-use bevscode::prelude::*;
+use bevy_code_editor::prelude::*;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
-        // bevscode adds no other crate's plugins; the app adds what it
+        // bevy_code_editor adds no other crate's plugins; the app adds what it
         // needs, and a missing one is named when the app starts.
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
@@ -51,7 +51,7 @@ spawn_code_editor(
 );
 ```
 
-The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `ChangeBars`, `GutterSeparator` in `bevscode::gutter`), each a UI node linked to its editor by `EditorPartOf(editor)`. `spawn_code_editor` places the standard set left of the text; spawn them yourself to reorder, drop or move them. A bare `CodeEditor` has no gutter.
+The gutter is a set of parts (`LineNumbers`, `FoldGutter`, `GlyphMargin`, `ChangeBars`, `GutterSeparator` in `bevy_code_editor::gutter`), each a UI node linked to its editor by `EditorPartOf(editor)`. `spawn_code_editor` places the standard set left of the text; spawn them yourself to reorder, drop or move them. A bare `CodeEditor` has no gutter.
 
 ## Features
 
@@ -78,7 +78,7 @@ The editor maps only the keys it can't work without: typing, motion, copy/paste,
 ```rust
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::FocusedInput;
-use bevscode::prelude::*;
+use bevy_code_editor::prelude::*;
 
 App::new()
     .add_plugins(CodeEditorPlugins)
@@ -124,7 +124,7 @@ commands.spawn((
 
 ## Bevy compatibility
 
-| `bevscode` | Bevy |
+| `bevy_code_editor` | Bevy |
 |---|---|
 | 0.1 | 0.18 |
 

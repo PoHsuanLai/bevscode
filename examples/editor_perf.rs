@@ -3,8 +3,8 @@
 //! This example loads sqlite3.c to test scrolling performance, viewport culling,
 //! and entity pooling with a massive codebase.
 
-use bevscode::prelude::*;
 use bevy::prelude::*;
+use bevy_code_editor::prelude::*;
 
 #[cfg(feature = "profile")]
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -33,7 +33,7 @@ fn main() {
                 ..default()
             }),
     )
-    // bevscode adds no other crate's plugins: these are what it needs.
+    // bevy_code_editor adds no other crate's plugins: these are what it needs.
     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
@@ -53,7 +53,7 @@ fn main() {
 }
 
 fn spawn_editor(mut commands: Commands) {
-    bevscode::gutter::spawn_code_editor(
+    bevy_code_editor::gutter::spawn_code_editor(
         &mut commands,
         Node {
             width: percent(100),
@@ -68,7 +68,7 @@ fn setup_camera(mut commands: Commands) {
     commands.spawn((
         Camera2d,
         Camera {
-            clear_color: ClearColorConfig::Custom(bevscode::settings::DEFAULT_BACKGROUND),
+            clear_color: ClearColorConfig::Custom(bevy_code_editor::settings::DEFAULT_BACKGROUND),
             ..default()
         },
     ));
@@ -162,7 +162,7 @@ fn update_perf_overlay(
     text.0 = format!("fps {fps:>5.1}   frame {frame_ms:>5.2} ms");
 }
 
-/// The examples' `lsp` feature compiles bevscode's LSP layer in, which needs
+/// The examples' `lsp` feature compiles bevy_code_editor's LSP layer in, which needs
 /// these too.
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]

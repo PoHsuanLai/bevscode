@@ -969,6 +969,12 @@ the way span decorations are.
   or variable font picks its faces; a `MarkdownFonts` face handle, when
   set, is used as is.
 
+### The editor crate is `bevy_code_editor`
+
+- The unstyled code editor crate is renamed `bevscode` → `bevy_code_editor`
+  (design D8), freeing `bevscode` for the styled layer on Feathers. Code,
+  features and behaviour are unchanged.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1144,3 +1150,6 @@ the way span decorations are.
   `MarkdownTheme::colors` is a resolved `MarkdownPalette`.
 - `bevy_markdown`: `MarkdownLink` is renamed `LinkTarget`. Observe
   `LinkClicked` on the view instead of polling link spans for clicks.
+- Depend on `bevy_code_editor` instead of `bevscode`, and replace
+  `bevscode::` paths with `bevy_code_editor::` (features keep their names:
+  `bevy_code_editor/lsp`, `lang-*`, ...).

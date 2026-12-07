@@ -9,6 +9,6 @@ pub fn on_lsp_format(trigger: On<LspFormattingResponse>, mut edits: WorkspaceEdi
     let ev = trigger.event();
     trace!("[LSP] Formatting: {} edit(s)", ev.edits.len());
     if let Err(err) = edits.apply_text_edits(ev.entity, &ev.edits) {
-        warn!("bevscode: formatting not applied: {err}");
+        warn!("bevy_code_editor: formatting not applied: {err}");
     }
 }

@@ -4,7 +4,7 @@
 //! to the clipboard alongside the plain-text fallback.
 //!
 //! Runs after the editor applied its queue (a `Copy` there also sends
-//! bevscode's `CopyRequested`), so the editor has already written plain
+//! bevy_code_editor's `CopyRequested`), so the editor has already written plain
 //! text by the time this fires; this system either
 //! leaves that text alone (setting disabled / no provider / empty
 //! selection) or replaces it with `set_html(html, alt_text)`.
