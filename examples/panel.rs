@@ -3,7 +3,9 @@
 //! The widgets size themselves from their nodes, so resizing the window
 //! re-lays them out. F6 / Shift+F6 move focus between the parts, as in
 //! VS Code (Tab is the editor's indent and the shell's completion), with
-//! Bevy's `TabNavigation` over a `TabGroup`.
+//! Bevy's `TabNavigation` over a `TabGroup`. From the terminal, the shell
+//! also receives the F6 (`ESC [17~`): the terminal takes every key while
+//! focused, and has no way yet for an app to reserve one.
 //!
 //! Run: `cargo run --example panel`
 

@@ -12,6 +12,7 @@ use bevy::feathers::theme::{ThemeProps, UiTheme};
 use bevy::feathers::tokens::semantic;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
+use bevy::scene::bsn;
 use bevy_code_editor::prelude::*;
 
 fn main() {
@@ -58,12 +59,14 @@ fn setup(mut commands: Commands) {
             ..default()
         },
     ));
-    commands.spawn_scene(bevscode::code_editor()).insert(Node {
-        width: percent(100),
-        height: percent(100),
-        flex_direction: FlexDirection::Row,
-        align_items: AlignItems::Stretch,
-        ..default()
+    // A patch on the scene's `Node`: inserting a whole `Node` would replace
+    // the scene's row layout, or be replaced by it.
+    commands.spawn_scene(bsn! {
+        @bevscode::code_editor()
+        Node {
+            width: percent(100),
+            height: percent(100),
+        }
     });
 }
 

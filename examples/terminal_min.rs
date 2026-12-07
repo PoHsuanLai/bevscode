@@ -26,7 +26,10 @@ fn setup(mut commands: Commands, mut focus: ResMut<InputFocus>) {
     let shell = if cfg!(windows) {
         "powershell.exe".to_string()
     } else {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+        std::env::var("SHELL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/bin/sh".into())
     };
     let terminal = commands
         .spawn((

@@ -7,6 +7,7 @@
 //!
 //! Run: `cargo run --example render_to_texture`
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::camera::RenderTarget;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
@@ -16,6 +17,11 @@ use bevy_code_editor::text_view::InstancedText;
 use bevy_instanced_text_editor::RopeBuffer;
 
 const SIZE: UVec2 = UVec2::new(640, 400);
+
+/// The editor and its camera draw on this layer; the window's camera and
+/// the sprite showing the image stay on layer 0. Without it the texture
+/// camera would also draw the sprite, sampling the image it renders into.
+const EDITOR_LAYER: usize = 1;
 
 fn main() {
     App::new()
@@ -51,6 +57,7 @@ fn setup(
         .spawn((
             Camera2d,
             RenderTarget::from(image.clone()),
+            RenderLayers::layer(EDITOR_LAYER),
             Camera {
                 order: -1,
                 clear_color: ClearColorConfig::Custom(
@@ -69,9 +76,11 @@ fn setup(
                 ..default()
             },
             UiTargetCamera(texture_camera),
+            RenderLayers::layer(EDITOR_LAYER),
         ),
         (
             CodeEditor,
+            RenderLayers::layer(EDITOR_LAYER),
             examples_common::fira_mono(&asset_server, 16.0),
             InstancedText::<RopeBuffer>::new(RopeBuffer::new(
                 "// Rendered into an image.\n// Type: keys reach the focused editor.\n",
