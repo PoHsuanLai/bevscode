@@ -18,8 +18,8 @@ mod editor_lsp_keymap;
 #[cfg(target_arch = "wasm32")]
 fn main() {
     use bevy::prelude::*;
-    use bevy_code_editor::lsp_ui::attach_lsp;
     use bevy_code_editor::prelude::*;
+    use bevy_code_editor_lsp::lsp_ui::attach_lsp;
     use bevy_lsp::{LspClient, LspOutbound, LspRequest, WebSocketTransport};
 
     console_error_panic_hook::set_once();
@@ -49,6 +49,7 @@ fn main() {
         .add_plugins(bevy::picking::cursor::CursorIconPlugin)
         .add_plugins(bevy_lsp::LspPlugin)
         .add_plugins(CodeEditorPlugins)
+        .add_plugins(bevy_code_editor_lsp::EditorLspPlugin)
         // Draws the gutter's icons and fold chevrons.
         .add_plugins(bevscode::BevscodePlugin)
         .add_observer(editor_keymap::editor_keymap)
@@ -127,7 +128,7 @@ fn main() {
             service,
             LspOutbound::Initialize {
                 root_uri,
-                capabilities: Box::new(bevy_code_editor::lsp_ui::client_capabilities()),
+                capabilities: Box::new(bevy_code_editor_lsp::lsp_ui::client_capabilities()),
             },
         ));
         attach_lsp(

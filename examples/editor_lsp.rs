@@ -1,9 +1,10 @@
-//! LSP integration example using bevy_code_editor's built-in `bevy_ui` popups.
+//! LSP integration example: `bevy_code_editor_lsp` connects the editor to a
+//! language server.
 //!
-//! All popup rendering (completion, hover, signature help, code actions,
-//! rename) plus inline decorations (inlay hints, document highlights)
-//! ship inside `CodeEditorPlugins` under the `lsp` feature — no host UI
-//! code required. The app starts the language server
+//! Diagnostics, inlay hints, document highlights, formatting, rename and
+//! navigation come through the editor's models. The completion, hover,
+//! signature-help and code-action popups are models without views until
+//! bevscode's popup views land. The app starts the language server
 //! (`support/language_service.rs`), attaches the editor to it, opens
 //! ctrl-clicked links with the OS, and binds the LSP commands
 //! (`support/editor_lsp_keymap.rs`).
@@ -12,9 +13,9 @@
 //! `rust-analyzer` on `PATH` (`rustup component add rust-analyzer`).
 
 use bevy::prelude::*;
-use bevy_code_editor::lsp_ui::{attach_lsp, LspClient, LspRequest};
 use bevy_code_editor::prelude::*;
 use bevy_code_editor::types::CodeEditor;
+use bevy_code_editor_lsp::lsp_ui::{attach_lsp, LspClient, LspRequest};
 use bevy_lsp::messages::{LspLogReceived, LspShowMessageReceived};
 
 #[path = "support/editor_keymap.rs"]
@@ -51,6 +52,7 @@ fn main() {
     app.add_plugins(bevy::picking::cursor::CursorIconPlugin);
     app.add_plugins(bevy_lsp::LspPlugin);
     app.add_plugins(CodeEditorPlugins);
+    app.add_plugins(bevy_code_editor_lsp::EditorLspPlugin);
     // Draws the gutter's icons and fold chevrons.
     app.add_plugins(bevscode::BevscodePlugin);
     app.add_observer(editor_keymap::editor_keymap)
@@ -141,7 +143,7 @@ fn setup_editor(
     let root_uri =
         lsp_types::Url::from_directory_path(&project_root).expect("Failed to get project root URI");
 
-    let capabilities = bevy_code_editor::lsp_ui::client_capabilities();
+    let capabilities = bevy_code_editor_lsp::lsp_ui::client_capabilities();
 
     let service = language_service::spawn_language_service(
         &mut commands,

@@ -16,7 +16,8 @@ Embeddable text editing and rendering plugins for Bevy. Drop them into any app a
 | **[`bevy_instanced_text_editor`](crates/bevy_instanced_text_editor)** | Rope-backed editable text: edit history, undo/redo, typed-char insertion, anchors. | [![crates.io](https://img.shields.io/crates/v/bevy_instanced_text_editor.svg)](https://crates.io/crates/bevy_instanced_text_editor) [![docs.rs](https://docs.rs/bevy_instanced_text_editor/badge.svg)](https://docs.rs/bevy_instanced_text_editor) |
 | **[`bevy_tree_sitter`](crates/bevy_tree_sitter)** | Tree-sitter incremental syntax highlighting. | [![crates.io](https://img.shields.io/crates/v/bevy_tree_sitter.svg)](https://crates.io/crates/bevy_tree_sitter) [![docs.rs](https://docs.rs/bevy_tree_sitter/badge.svg)](https://docs.rs/bevy_tree_sitter) |
 | **[`bevy_lsp`](crates/bevy_lsp)** | Async LSP transport. Responses arrive as Bevy messages. | [![crates.io](https://img.shields.io/crates/v/bevy_lsp.svg)](https://crates.io/crates/bevy_lsp) [![docs.rs](https://docs.rs/bevy_lsp/badge.svg)](https://docs.rs/bevy_lsp) |
-| **[`bevy_code_editor`](crates/bevy_code_editor)** | Code editor (unstyled): multi-cursor, folding, brackets, line numbers, LSP UI. | [![crates.io](https://img.shields.io/crates/v/bevy_code_editor.svg)](https://crates.io/crates/bevy_code_editor) [![docs.rs](https://docs.rs/bevy_code_editor/badge.svg)](https://docs.rs/bevy_code_editor) |
+| **[`bevy_code_editor`](crates/bevy_code_editor)** | Code editor (unstyled): multi-cursor, folding, brackets, line numbers. | [![crates.io](https://img.shields.io/crates/v/bevy_code_editor.svg)](https://crates.io/crates/bevy_code_editor) [![docs.rs](https://docs.rs/bevy_code_editor/badge.svg)](https://docs.rs/bevy_code_editor) |
+| **[`bevy_code_editor_lsp`](crates/bevy_code_editor_lsp)** | Language-server adapter: `bevy_lsp` responses become the editor's diagnostics, completion, hover, inlay hints and edits. | [![crates.io](https://img.shields.io/crates/v/bevy_code_editor_lsp.svg)](https://crates.io/crates/bevy_code_editor_lsp) [![docs.rs](https://docs.rs/bevy_code_editor_lsp/badge.svg)](https://docs.rs/bevy_code_editor_lsp) |
 | **[`bevscode`](crates/bevscode)** | Styled layer on Feathers: theme tokens, a dark-theme extension and scene functions for the editor and markdown views. | [![crates.io](https://img.shields.io/crates/v/bevscode.svg)](https://crates.io/crates/bevscode) [![docs.rs](https://docs.rs/bevscode/badge.svg)](https://docs.rs/bevscode) |
 | **[`bevsterm`](crates/bevsterm)** | PTY-backed terminal widget. | *(not published — wezterm deps not on crates.io)* |
 
@@ -40,7 +41,8 @@ fn main() {
         .add_plugins(bevy_instanced_text::InstancedTextPlugins)
         .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
         .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-        // With the `lsp` feature, also `bevy_lsp::LspPlugin`.
+        // For a language server: `bevy_lsp::LspPlugin` and
+        // `bevy_code_editor_lsp::EditorLspPlugin`.
         .add_plugins(CodeEditorPlugins)
         // The styled layer: draws the gutter's icons and fold chevrons.
         .add_plugins(bevscode::BevscodePlugin)
@@ -83,9 +85,12 @@ Pick the plugin set that matches your use case:
 // Plus an editable, rope-backed text view
 .add_plugins((InstancedTextPlugins, InstancedTextEditPlugin))
 
-// Full code editor (cursor, edits, syntax, folding, LSP UI): the above,
+// Full code editor (cursor, edits, syntax, folding): the above,
 // its prerequisites (see Quick start), then
 .add_plugins(CodeEditorPlugins)
+
+// Language server: the adapter, next to bevy_lsp's transport
+.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
 ```
 
 State is plain ECS — query it from any system:

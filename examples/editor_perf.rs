@@ -164,10 +164,10 @@ fn update_perf_overlay(
     text.0 = format!("fps {fps:>5.1}   frame {frame_ms:>5.2} ms");
 }
 
-/// The examples' `lsp` feature compiles bevy_code_editor's LSP layer in, which needs
-/// these too.
+/// With the examples' `lsp` feature: the language-server adapter and its
+/// keys (inert until an editor is attached to a server).
 fn lsp_prerequisites(_app: &mut App) {
     #[cfg(feature = "lsp")]
-    _app.add_plugins(bevy_lsp::LspPlugin)
+    _app.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
         .add_observer(editor_lsp_keymap::editor_lsp_keymap);
 }

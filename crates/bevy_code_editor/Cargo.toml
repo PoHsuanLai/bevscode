@@ -16,7 +16,6 @@ arboard = { version = "3.6", optional = true }
 bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 bevy_instanced_text_editor = { path = "../bevy_instanced_text_editor", version = "0.2.0", default-features = false }
 bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0" }
-bevy_lsp = { path = "../bevy_lsp", version = "0.3.0", optional = true }
 
 bevy = { workspace = true, features = [
     "bevy_render",
@@ -35,16 +34,10 @@ bevy = { workspace = true, features = [
 
 ropey = { workspace = true }
 serde = { workspace = true }
-lsp-types = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
-fuzzy-matcher = { version = "0.3", optional = true }
 
 [dev-dependencies]
 bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11", "bevy_scene"] }
 bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0", features = ["lang-rust"] }
-bevy_lsp = { path = "../bevy_lsp", version = "0.3.0", features = ["test-support"] }
-lsp-types = { workspace = true }
-serde_json = { workspace = true }
 bytemuck = "1"
 
 [features]
@@ -55,10 +48,6 @@ default = ["clipboard"]
 # holds text and images only).
 clipboard = ["bevy_instanced_text_editor/arboard", "dep:arboard"]
 clipboard-wasm = ["bevy_instanced_text_editor/clipboard-wasm"]
-lsp = ["dep:bevy_lsp", "lsp-types", "serde_json"]
-# `completion::FuzzyMatcher`: rank completions by fuzzy score instead of
-# keeping the server's order.
-fuzzy = ["lsp", "dep:fuzzy-matcher"]
 # Dynamic linking for fast dev iteration (not for release builds)
 dynamic_linking = ["bevy/dynamic_linking"]
 # Tracy-based performance profiling

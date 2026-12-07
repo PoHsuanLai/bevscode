@@ -11,16 +11,11 @@ pub mod folding;
 pub mod gutter_decorations;
 pub mod line_numbers;
 pub mod links;
-#[cfg(feature = "lsp")]
-pub mod lsp;
 pub mod scroll_animator;
 pub mod syntax_highlighting;
 pub mod ui_elements;
 
 mod geometry_tests;
-
-#[cfg(feature = "lsp")]
-pub use self::lsp::EditorLspPlugin;
 
 pub use self::brackets::BracketPlugin;
 pub use self::cursor::CursorPlugin;
@@ -98,7 +93,8 @@ impl Plugin for CodeEditorPlugin {
             PostUpdate,
             (
                 crate::plugin::editor_ui::sync_editing_policy,
-                crate::input::queue_filter::filter_focused_queue,
+                crate::input::queue_filter::filter_focused_queue
+                    .in_set(crate::input::queue_filter::FocusedQueueFilter),
             )
                 .chain()
                 .in_set(crate::input::queue_filter::QueueFilterSet),
@@ -183,7 +179,8 @@ impl Plugin for CodeEditorPlugin {
 ///     .add_plugins(bevy_instanced_text::InstancedTextPlugins)
 ///     .add_plugins(bevy_instanced_text_editor::InstancedTextEditPlugin)
 ///     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
-///     // With the `lsp` feature: `bevy_lsp::LspPlugin` too.
+///     // For a language server: `bevy_lsp::LspPlugin` and
+///     // `bevy_code_editor_lsp::EditorLspPlugin`.
 ///     .add_plugins(CodeEditorPlugins)
 ///     // The styled layer, which draws the gutter's icons and chevrons:
 ///     // .add_plugins(bevscode::BevscodePlugin)
@@ -193,7 +190,7 @@ pub struct CodeEditorPlugins;
 
 impl PluginGroup for CodeEditorPlugins {
     fn build(self) -> PluginGroupBuilder {
-        let group = PluginGroupBuilder::start::<Self>()
+        PluginGroupBuilder::start::<Self>()
             .add(CodeEditorPlugin)
             .add(CursorPlugin)
             .add(syntax_highlighting::SyntaxPlugin)
@@ -206,10 +203,7 @@ impl PluginGroup for CodeEditorPlugins {
             .add(crate::popup::PopupBehavioursPlugin)
             .add(crate::diagnostics::DiagnosticsPlugin)
             .add(crate::annotations::InlineAnnotationsPlugin)
-            .add(crate::highlights::RangeHighlightsPlugin);
-        #[cfg(feature = "lsp")]
-        let group = group.add(EditorLspPlugin);
-        group
+            .add(crate::highlights::RangeHighlightsPlugin)
     }
 }
 
@@ -254,7 +248,7 @@ fn register_editor_types(app: &mut App) {
 /// Panic from a plugin's `finish` when `P`, which it needs, isn't in the
 /// app. bevy_code_editor adds no other crate's plugins (D2), so the message names
 /// what the app should add.
-pub(crate) fn require_plugin<P: Plugin>(app: &App, needed_by: &str, add: &str) {
+pub fn require_plugin<P: Plugin>(app: &App, needed_by: &str, add: &str) {
     assert!(
         app.is_plugin_added::<P>(),
         "{needed_by} needs `{}`: add {add} to the app. bevy_code_editor adds no other crate's plugins.",

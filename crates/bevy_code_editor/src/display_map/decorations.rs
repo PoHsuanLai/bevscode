@@ -2,7 +2,7 @@
 //! virtual text spliced between its bytes, composed with the syntax styles
 //! into the one `LineStyles` the text view draws.
 //!
-//! Producers (links, bracket match, and with the `lsp` feature diagnostics
+//! Producers (links, bracket match, and with `bevy_code_editor_lsp` diagnostics
 //! and inlay hints) each own a [`DecorationLayer`] of an editor's
 //! [`LineDecorations`] and replace it when what they show changes
 //! ([`set_layer_spans`], [`set_layer_virtual_text`]). They run in

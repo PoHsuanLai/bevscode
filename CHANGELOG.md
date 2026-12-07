@@ -1023,6 +1023,19 @@ the way span decorations are.
   layer to add.
 - `bevy_code_editor` no longer needs Bevy's `png` feature.
 
+### The LSP layer is `bevy_code_editor_lsp`
+
+- `bevy_code_editor`'s `lsp` and `fuzzy` features are gone (design D14).
+  Everything they compiled in is now the `bevy_code_editor_lsp` crate:
+  `lsp_ui`, `completion`, the LSP commands (now `commands`), `LspConfig`
+  and `Suggest` (now `settings`), and `EditorLspPlugin`. `bevy_code_editor`
+  no longer depends on `bevy_lsp`, `lsp-types` or `serde_json`.
+- `CodeEditorPlugins` no longer adds `EditorLspPlugin`; the app adds it
+  next to `bevy_lsp::LspPlugin`.
+- New `input::queue_filter::FocusedQueueFilter` set, so parts outside the
+  crate can order against the focused editor's queue filter.
+  `input::mouse::hit_to_local_px` and `plugin::require_plugin` are public.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1206,3 +1219,14 @@ the way span decorations are.
   Use `bevscode::gutter::IconAtlas` instead of
   `bevy_code_editor::plugin::IconAtlas`, and `atlas.handle_for(GutterIconKind::Glyph(kind))`.
   With `bevscode` and `bevy_winit`, enable Bevy's `custom_cursor` feature.
+- Replace `bevy_code_editor`'s `lsp` feature with a dependency on
+  `bevy_code_editor_lsp` (and its `fuzzy` feature for `fuzzy`), and add
+  `bevy_code_editor_lsp::EditorLspPlugin` after `CodeEditorPlugins`.
+  Paths: `bevy_code_editor::lsp_ui` → `bevy_code_editor_lsp::lsp_ui`,
+  `bevy_code_editor::completion` → `bevy_code_editor_lsp::completion`,
+  `bevy_code_editor::input::commands::{RequestCompletion, RequestHover,
+  GotoDefinition, ...}` → `bevy_code_editor_lsp::commands::...`,
+  `bevy_code_editor::settings::{LspConfig, Suggest, ...}` →
+  `bevy_code_editor_lsp::settings::...`,
+  `bevy_code_editor::plugin::EditorLspPlugin` →
+  `bevy_code_editor_lsp::EditorLspPlugin`.

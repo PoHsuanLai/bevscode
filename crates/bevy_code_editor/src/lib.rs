@@ -170,13 +170,6 @@ pub mod syntax;
 pub mod text_view;
 pub mod types;
 
-// The completion model has no LSP in it, but no other provider fills it
-// yet; it leaves the feature with the adapter crate (PR 21).
-#[cfg(feature = "lsp")]
-pub mod completion;
-#[cfg(feature = "lsp")]
-pub mod lsp_ui;
-
 #[cfg(test)]
 mod scroll_flicker_tests;
 #[cfg(test)]
@@ -222,8 +215,6 @@ pub mod prelude {
     pub use crate::annotations::{
         AnnotationKind, InlineAnnotation, InlineAnnotationStyle, InlineAnnotations,
     };
-    #[cfg(feature = "lsp")]
-    pub use crate::completion::{CompletionFilter, CompletionMenu, WordCompletion};
     pub use crate::diagnostics::{Diagnostic, DiagnosticColors, Diagnostics, Severity};
     pub use crate::highlights::{
         HighlightKind, RangeHighlight, RangeHighlightColors, RangeHighlights,
@@ -232,7 +223,5 @@ pub mod prelude {
         AutoEdit, BracketConfig, CursorLine, Folding, Guides, Indentation, Misc, RenderSettings,
         Rulers, ScrollConfig, SelectionConfig, SyntaxColors,
     };
-    #[cfg(feature = "lsp")]
-    pub use crate::settings::{LspConfig, Suggest};
     pub use bevy_tree_sitter::{HighlightRange, HighlightSpans};
 }

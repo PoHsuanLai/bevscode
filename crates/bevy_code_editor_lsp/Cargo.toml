@@ -1,0 +1,43 @@
+[package]
+name = "bevy_code_editor_lsp"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.97.1"
+authors = ["PoHsuanLai"]
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+description = "Language-server adapter for bevy_code_editor: bevy_lsp responses become the editor's diagnostics, completion, hover, inlay hints and edits."
+repository = "https://github.com/PoHsuanLai/bevscode"
+keywords = ["bevy", "editor", "lsp", "language-server", "code-editor"]
+categories = ["game-development", "text-editors"]
+
+[dependencies]
+bevy_code_editor = { path = "../bevy_code_editor", version = "0.2.0", default-features = false }
+bevy_lsp = { path = "../bevy_lsp", version = "0.3.0" }
+bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
+bevy_instanced_text_editor = { path = "../bevy_instanced_text_editor", version = "0.2.0", default-features = false }
+bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0" }
+bevy = { workspace = true, features = [
+    "bevy_asset",
+    "bevy_color",
+    "bevy_input_focus",
+    "bevy_picking",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_widgets",
+] }
+lsp-types = { workspace = true }
+ropey = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+fuzzy-matcher = { version = "0.3", optional = true }
+
+[dev-dependencies]
+bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "x11"] }
+bevy_lsp = { path = "../bevy_lsp", version = "0.3.0", features = ["test-support"] }
+bevy_tree_sitter = { path = "../bevy_tree_sitter", version = "0.2.0", features = ["lang-rust"] }
+
+[features]
+# `completion::FuzzyMatcher`: rank completions by fuzzy score instead of
+# keeping the server's order.
+fuzzy = ["dep:fuzzy-matcher"]

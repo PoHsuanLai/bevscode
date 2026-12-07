@@ -5,7 +5,7 @@
 //! Escape) are queued straight onto its `TextEditQueue` / `CodeEditQueue` by
 //! `bevy_instanced_text`'s and `bevy_instanced_text_editor`'s keyboard
 //! observers. The go-to-line state and modal parts take back the keys they
-//! own here; popups (with the `lsp` feature, `lsp_ui::interceptors`) take
+//! own here; popups (`bevy_code_editor_lsp::lsp_ui::interceptors`) take
 //! theirs in this set just before.
 
 use bevy::input_focus::InputFocus;
@@ -67,6 +67,12 @@ pub fn note_escape(
 /// ([`EditorSystems::Apply`](bevy_instanced_text_editor::EditorSystems)).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QueueFilterSet;
+
+/// The focused editor's queue filter, inside [`QueueFilterSet`]: a part
+/// that claims keys first (a popup) runs before it, one that acts on what
+/// it lets through runs after it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FocusedQueueFilter;
 
 /// Runs in `PostUpdate`, after the editor applied its queue: the text and
 /// selections are this frame's.

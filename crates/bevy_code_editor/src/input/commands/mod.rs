@@ -24,11 +24,6 @@
 
 use bevy::prelude::*;
 
-#[cfg(feature = "lsp")]
-mod lsp;
-#[cfg(feature = "lsp")]
-pub use lsp::*;
-
 /// Fold the region at the primary caret, or unfold it if folded.
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Clone, Debug, PartialEq)]
@@ -121,6 +116,4 @@ pub(crate) fn register(app: &mut App) {
         .register_type::<AddCursorBelow>()
         .register_type::<ClearSecondaryCursors>()
         .register_type::<ToggleGotoLine>();
-    #[cfg(feature = "lsp")]
-    lsp::register(app);
 }
