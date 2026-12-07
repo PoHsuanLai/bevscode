@@ -20,7 +20,9 @@ fn main() {
             "bevy_terminal_emulator — editor + terminal",
             [1280u32, 720u32],
         ))
-        .add_plugins(examples_common::ExamplePlugins)
+        .add_plugins(examples_common::ExamplePlugins {
+            lsp: cfg!(feature = "lsp"),
+        })
         // The terminal's read-only selection on its `String` grid.
         .add_plugins(bevy_instanced_text::widgets::InstancedTextWidgetsPlugin::<
             String,

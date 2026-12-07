@@ -12,6 +12,8 @@ bevy = { workspace = true, features = [
     "bevy_input_focus",
     "bevy_picking",
     "bevy_text",
+    # The perf overlay's text.
+    "default_font",
     "bevy_ui",
     "bevy_window",
 ] }
@@ -26,7 +28,9 @@ lsp-types = { workspace = true, optional = true }
 bevy_terminal_emulator = { path = "../../crates/bevy_terminal_emulator", optional = true }
 
 [features]
-default = []
+# `terminal` by default, so `cargo test -p examples_common` runs the
+# terminal-colour tests; `wasm_lsp` turns it off.
+default = ["terminal"]
 # The language-server adapter, its keys, and starting a server.
 lsp = ["dep:bevy_code_editor_lsp", "dep:bevy_lsp", "dep:lsp-types", "bevscode/lsp"]
 # The terminal's shell and colours (not on the web).

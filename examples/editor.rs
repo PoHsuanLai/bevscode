@@ -22,7 +22,9 @@ fn main() {
             "Bevy Code Editor",
             (1400, 900),
         ))
-        .add_plugins(examples_common::ExamplePlugins)
+        .add_plugins(examples_common::ExamplePlugins {
+            lsp: cfg!(feature = "lsp"),
+        })
         .add_systems(
             Startup,
             (examples_common::spawn_camera, examples_common::spawn_editor),

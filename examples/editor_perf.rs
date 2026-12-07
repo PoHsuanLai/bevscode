@@ -20,11 +20,20 @@ struct Capture {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let capture = (args.next().as_deref() == Some("--screenshot")).then(|| Capture {
-        path: args
-            .next()
-            .unwrap_or_else(|| "target/editor_perf_screenshot.png".into()),
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let capture = match args.as_slice() {
+        [] => None,
+        [flag] if flag == "--screenshot" => Some("target/editor_perf_screenshot.png".to_string()),
+        [flag, path] if flag == "--screenshot" => Some(path.clone()),
+        _ => {
+            // A script expecting a screenshot shouldn't get a window that
+            // never exits.
+            eprintln!("usage: editor_perf [--screenshot [PATH]]");
+            std::process::exit(2);
+        }
+    }
+    .map(|path| Capture {
+        path,
         at_frame: 180,
         exit_frame: 300,
     });
@@ -34,7 +43,9 @@ fn main() {
         "Bevy Code Editor - Performance Test (sqlite3.c - 150k lines)",
         (1400, 900),
     ))
-    .add_plugins(examples_common::ExamplePlugins)
+    .add_plugins(examples_common::ExamplePlugins {
+        lsp: cfg!(feature = "lsp"),
+    })
     .add_systems(
         Startup,
         (examples_common::spawn_camera, examples_common::spawn_editor),

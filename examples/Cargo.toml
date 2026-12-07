@@ -33,7 +33,7 @@ bevy_camera = { workspace = true }
 
 bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 bevscode = { path = "../crates/bevscode" }
-examples_common = { path = "common", features = ["terminal"] }
+examples_common = { path = "common" }
 bevy_code_editor = { path = "../crates/bevy_code_editor" }
 bevy_code_editor_lsp = { path = "../crates/bevy_code_editor_lsp", optional = true }
 bevy_instanced_text_editor = { path = "../crates/bevy_instanced_text_editor" }

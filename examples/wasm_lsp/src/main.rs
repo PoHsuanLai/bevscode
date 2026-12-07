@@ -36,7 +36,7 @@ fn main() {
                 }),
         )
         // The editor, the language-server adapter and the examples' keys.
-        .add_plugins(examples_common::ExamplePlugins)
+        .add_plugins(examples_common::ExamplePlugins { lsp: true })
         .add_systems(
             Startup,
             (examples_common::spawn_camera, examples_common::spawn_editor),

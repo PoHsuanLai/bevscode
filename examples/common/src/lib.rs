@@ -2,8 +2,7 @@
 //!
 //! - [`ExamplePlugins`]: the editor and what it needs beyond
 //!   `DefaultPlugins`, bevscode's gutter visuals, and the examples' keymap;
-//!   with the `lsp` feature also the language-server adapter and its keys.
-//!   `editor_min` spells the list out.
+//!   with `lsp: true` also the language-server adapter and its keys.
 //! - [`default_plugins`]: `DefaultPlugins` with the examples' window and
 //!   asset folder.
 //! - [`spawn_camera`], [`spawn_editor`]: the usual one-editor window.
@@ -26,7 +25,15 @@ pub mod terminal;
 
 /// The editor, its prerequisites, bevscode's gutter visuals and the
 /// examples' keys. Add after `DefaultPlugins`.
-pub struct ExamplePlugins;
+pub struct ExamplePlugins {
+    /// Also the language-server adapter (`LspPlugin`, `EditorLspPlugin`)
+    /// and its keys, inert until an editor is attached to a server. Set it
+    /// from the example's own feature (`cfg!(feature = "lsp")`): this
+    /// crate's `lsp` feature is shared by everything in one build, so it
+    /// can't say which example asked for it. Needs this crate's `lsp`
+    /// feature.
+    pub lsp: bool,
+}
 
 impl Plugin for ExamplePlugins {
     fn build(&self, app: &mut App) {
@@ -43,11 +50,16 @@ impl Plugin for ExamplePlugins {
         .add_observer(keymap::editor_keymap);
         #[cfg(not(target_arch = "wasm32"))]
         app.add_observer(open_link::open_link);
-        // The adapter and its keys, inert until an editor is attached to a
-        // server.
         #[cfg(feature = "lsp")]
-        app.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
-            .add_observer(lsp_keymap::editor_lsp_keymap);
+        if self.lsp {
+            app.add_plugins((bevy_lsp::LspPlugin, bevy_code_editor_lsp::EditorLspPlugin))
+                .add_observer(lsp_keymap::editor_lsp_keymap);
+        }
+        #[cfg(not(feature = "lsp"))]
+        assert!(
+            !self.lsp,
+            "ExamplePlugins {{ lsp: true }} needs examples_common's `lsp` feature"
+        );
     }
 }
 

@@ -20,13 +20,13 @@ use bevy_lsp::messages::{LspLogReceived, LspShowMessageReceived};
 
 fn main() {
     let mut app = App::new();
-    // With the `lsp` feature, `ExamplePlugins` includes the adapter
-    // (`bevy_lsp::LspPlugin`, `EditorLspPlugin`) and its keys.
+    // `lsp: true` adds the adapter (`bevy_lsp::LspPlugin`,
+    // `EditorLspPlugin`) and its keys.
     app.add_plugins(examples_common::default_plugins(
         "LSP Integration Example",
         (1200, 800),
     ))
-    .add_plugins(examples_common::ExamplePlugins);
+    .add_plugins(examples_common::ExamplePlugins { lsp: true });
 
     app.add_systems(
         Startup,

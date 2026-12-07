@@ -12,7 +12,9 @@ fn main() {
             "Tree-sitter Syntax Highlighting Example",
             (1200, 800),
         ))
-        .add_plugins(examples_common::ExamplePlugins)
+        .add_plugins(examples_common::ExamplePlugins {
+            lsp: cfg!(feature = "lsp"),
+        })
         .add_systems(Startup, (examples_common::spawn_camera, spawn_editor))
         .add_systems(PostStartup, setup_editor_with_treesitter)
         .run();
@@ -105,7 +107,7 @@ fn setup_editor_with_treesitter(
 
     commands
         .entity(entity)
-        .insert((examples_common::fira_mono(&asset_server, 14.0),));
+        .insert(examples_common::fira_mono(&asset_server, 14.0));
 
     let text = r#"// Rust syntax highlighting with tree-sitter
 // See docs at https://bevyengine.org/learn/ for more.

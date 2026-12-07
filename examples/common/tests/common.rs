@@ -28,7 +28,7 @@ fn the_example_plugins_start_with_an_editor() {
             })
             .disable::<WinitPlugin>(),
     )
-    .add_plugins(examples_common::ExamplePlugins)
+    .add_plugins(examples_common::ExamplePlugins { lsp: false })
     .add_systems(
         Startup,
         (examples_common::spawn_camera, examples_common::spawn_editor),
@@ -38,6 +38,11 @@ fn the_example_plugins_start_with_an_editor() {
     for _ in 0..3 {
         app.update();
     }
+    // Review of #68: this crate's `lsp` feature is shared by the whole
+    // build, so it alone must not add the adapter to an example that
+    // didn't ask for it.
+    #[cfg(feature = "lsp")]
+    assert!(!app.is_plugin_added::<bevy_lsp::LspPlugin>());
     let world = app.world_mut();
     let editors = world
         .query_filtered::<(), With<CodeEditor>>()

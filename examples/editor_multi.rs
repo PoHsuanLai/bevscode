@@ -28,7 +28,9 @@ fn main() {
             "bevy_code_editor — multi-editor",
             [WINDOW_WIDTH as u32, WINDOW_HEIGHT as u32],
         ))
-        .add_plugins(examples_common::ExamplePlugins)
+        .add_plugins(examples_common::ExamplePlugins {
+            lsp: cfg!(feature = "lsp"),
+        })
         .add_systems(Startup, spawn_two_editors)
         .run();
 }
