@@ -1293,6 +1293,32 @@ to Feathers controls; the app adds the prerequisites Feathers doesn't) and
 `light_host` (a light theme without bevscode's tokens, showing the derived
 fallback colours).
 
+### Visual pass
+
+- Examples take headless screenshots: with `BEVSCODE_SCREENSHOT=out.png`
+  (and `BEVY_ASSET_ROOT=examples` when running the binary directly),
+  `examples_common::default_plugins` runs without winit, renders the
+  primary window's cameras into an image, captures it with Bevy's
+  `Screenshot::image` after `BEVSCODE_SCREENSHOT_FRAMES` frames (default
+  120), saves it and exits. Retargeted cameras are marked
+  `IsDefaultUiCamera`, since Bevy UI falls back only to window cameras.
+- Fixed: `spawn_code_editor` left the editor without its background.
+  `Node` requires a transparent `BackgroundColor`, and it was spawned
+  before `CodeEditor`, whose required dark background then never applied;
+  the editor showed whatever was behind it.
+- Gutter parts take their editor's background (separators keep the
+  separator colour), so the gutter reads as part of the editor over any
+  host background.
+- `editor_multi` and `terminal_editor` are one camera and a flex row. Their
+  camera-per-pane layouts put every pane on the highest-order camera's
+  viewport (UI nodes ignore `RenderLayers`), overlapping.
+- `light_host` assigns the editor's background and text tokens to its
+  light pane surface and text; with none of bevscode's tokens the editor
+  kept its own dark colours. It now shows Rust in the light syntax preset.
+- `text_input` sizes and focuses its field and starts with text (it laid
+  out empty); it uses `default_plugins`.
+- `host_input` keeps its status label in the right half, beside the editor.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1536,3 +1562,8 @@ fallback colours).
   `TerminalColorPalette` → `TerminalPalette`. A spawn that listed
   `TerminalBlockState` explicitly keeps working once renamed.
 - `cargo run --example editor_perf_screenshot -- PATH` is now `cargo run --example editor_perf -- --screenshot PATH`.
+- An editor spawned by `spawn_code_editor` now draws its background
+  (`DEFAULT_BACKGROUND`, or the `BackgroundColor` in the editor bundle)
+  instead of being transparent, and its gutter parts take that colour. A
+  host that relied on seeing its own background through the editor
+  inserts `BackgroundColor(Color::NONE)` in the editor bundle.

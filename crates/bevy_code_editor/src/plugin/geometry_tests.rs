@@ -655,6 +655,63 @@ fn spawn_code_editor_puts_the_parts_before_the_editor() {
     assert_eq!(editor_node.flex_grow, 1.0);
 }
 
+/// `Node` requires a (transparent) `BackgroundColor`, so spawning the
+/// editor's `Node` before `CodeEditor` used to leave the editor without its
+/// required background: it showed whatever was behind it.
+#[test]
+fn spawn_code_editor_keeps_the_editor_background() {
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    let mut app = app();
+    let (plain, styled) = app
+        .world_mut()
+        .run_system_once(move |mut commands: Commands| {
+            let plain = crate::gutter::spawn_code_editor(&mut commands, (), CodeEditor).editor;
+            let styled = crate::gutter::spawn_code_editor(
+                &mut commands,
+                (),
+                (CodeEditor, BackgroundColor(red)),
+            )
+            .editor;
+            (plain, styled)
+        })
+        .unwrap();
+    let world = app.world();
+    assert_eq!(
+        world.get::<BackgroundColor>(plain).unwrap().0,
+        crate::settings::DEFAULT_BACKGROUND
+    );
+    assert_eq!(world.get::<BackgroundColor>(styled).unwrap().0, red);
+}
+
+/// The gutter reads as part of the editor: its parts take the editor's
+/// background, not whatever is behind the row.
+#[test]
+fn gutter_parts_take_the_editor_background() {
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    let mut app = app();
+    let spawned = app
+        .world_mut()
+        .run_system_once(move |mut commands: Commands| {
+            crate::gutter::spawn_code_editor(&mut commands, (), (CodeEditor, BackgroundColor(red)))
+        })
+        .unwrap();
+    app.world_mut()
+        .run_system_once(crate::gutter::sync_part_colors)
+        .unwrap();
+    let world = app.world();
+    let parts = world
+        .get::<crate::gutter::EditorParts>(spawned.editor)
+        .unwrap();
+    for &part in parts.parts() {
+        let color = world.get::<BackgroundColor>(part).unwrap().0;
+        if world.get::<crate::gutter::GutterSeparator>(part).is_some() {
+            assert_ne!(color, red);
+        } else {
+            assert_eq!(color, red);
+        }
+    }
+}
+
 #[test]
 fn a_press_on_a_line_number_puts_the_caret_on_that_line() {
     let mut app = app();

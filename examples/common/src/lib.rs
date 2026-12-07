@@ -21,6 +21,8 @@ pub mod language_service;
 pub mod lsp_keymap;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open_link;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod screenshot;
 #[cfg(feature = "terminal")]
 pub mod terminal;
 
@@ -65,12 +67,14 @@ impl Plugin for ExamplePlugins {
 }
 
 /// `DefaultPlugins` with a `title`d window of `size` logical pixels, and
-/// assets from the examples' `assets` folder.
+/// assets from the examples' `assets` folder. With `BEVSCODE_SCREENSHOT`
+/// set, the example runs headless and saves a frame instead
+/// ([`screenshot`]).
 pub fn default_plugins(
     title: &str,
     size: impl Into<bevy::window::WindowResolution>,
 ) -> PluginGroupBuilder {
-    DefaultPlugins
+    let plugins = DefaultPlugins
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: title.to_string(),
@@ -82,7 +86,14 @@ pub fn default_plugins(
         .set(AssetPlugin {
             file_path: "assets".into(),
             ..default()
-        })
+        });
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(screenshot) = screenshot::HeadlessScreenshotPlugin::from_env() {
+        return plugins
+            .disable::<bevy::winit::WinitPlugin>()
+            .add(screenshot);
+    }
+    plugins
 }
 
 /// A 2D camera clearing to the editor's background.

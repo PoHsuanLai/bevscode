@@ -143,11 +143,13 @@ Save and open are your app's: read the buffer (`InstancedText<RopeBuffer>`) when
 | `render_to_texture` | An editor drawn into an image shown on a sprite |
 | `host_input` | The host's own keys next to an editor, gated on `InputFocus` |
 | `feathers_host` | bevscode's scene next to Feathers controls under one `UiTheme` |
-| `light_host` | A light theme without bevscode's tokens: the derived fallback colours |
+| `light_host` | A light Feathers theme that gives the editor only its background and text; the rest is derived |
 | `editor`, `editor_syntax`, `editor_multi`, `editor_perf`, `editor_lsp` | Editor features, several editors, a 150k-line file, a language server |
 | `terminal`, `terminal_editor` | Terminal events and command blocks; editor and terminal side by side |
 
 `examples/common` is what they share.
+
+Screenshots without a display: `BEVSCODE_SCREENSHOT=out.png BEVY_ASSET_ROOT=examples target/debug/examples/NAME` renders the example headlessly, saves the frame after `BEVSCODE_SCREENSHOT_FRAMES` frames (default 120) and exits.
 
 ## The app
 

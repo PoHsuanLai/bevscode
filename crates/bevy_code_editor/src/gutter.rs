@@ -184,6 +184,9 @@ pub fn spawn_code_editor(
                 },
                 ..default()
             },
+            // `Node` requires a transparent `BackgroundColor`, which would
+            // win over `CodeEditor`'s required one; `editor` may override.
+            BackgroundColor(crate::settings::DEFAULT_BACKGROUND),
             Name::new("CodeEditor"),
         ))
         .insert(editor)
@@ -317,23 +320,33 @@ pub(crate) fn sync_part_render_layers(
     }
 }
 
-type Separators<'w, 's> = Query<
+type PartColors<'w, 's> = Query<
     'w,
     's,
-    (&'static EditorPartOf, &'static mut BackgroundColor),
-    (With<GutterSeparator>, Without<CodeEditor>),
+    (
+        &'static EditorPartOf,
+        Has<GutterSeparator>,
+        &'static mut BackgroundColor,
+    ),
+    Without<CodeEditor>,
 >;
 
-/// Separators take their editor's separator colour.
-pub(crate) fn sync_separator_colors(
+/// Gutter parts take their editor's background, so the gutter reads as part
+/// of the editor whatever is behind the row; separators take its separator
+/// colour.
+pub(crate) fn sync_part_colors(
     editors: Query<crate::settings::EditorColors, With<CodeEditor>>,
-    mut separators: Separators,
+    mut parts: PartColors,
 ) {
-    for (part_of, mut color) in &mut separators {
+    for (part_of, separator, mut color) in &mut parts {
         let Ok(colors) = editors.get(part_of.0) else {
             continue;
         };
-        let want = colors.palette().separator;
+        let want = if separator {
+            colors.palette().separator
+        } else {
+            colors.background.0
+        };
         if color.0 != want {
             color.0 = want;
         }
@@ -680,11 +693,7 @@ impl Plugin for GutterPlugin {
             .init_resource::<crate::plugin::gutter_decorations::GutterTokens>();
         app.add_systems(
             PostUpdate,
-            (
-                size_gutter_parts,
-                sync_part_render_layers,
-                sync_separator_colors,
-            )
+            (size_gutter_parts, sync_part_render_layers, sync_part_colors)
                 .before(bevy::ui::UiSystems::Layout),
         );
         app.add_systems(

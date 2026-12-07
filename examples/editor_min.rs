@@ -13,7 +13,10 @@ use bevy_instanced_text_editor::RopeBuffer;
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins)
+        .add_plugins(examples_common::default_plugins(
+            "bevscode — editor_min",
+            (900, 600),
+        ))
         // bevy_code_editor adds no other crate's plugins: these are what it
         // needs. Each must be added once, by the app.
         .add_plugins((

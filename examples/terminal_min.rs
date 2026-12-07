@@ -10,7 +10,10 @@ use bevy_terminal_emulator::prelude::*;
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins)
+        .add_plugins(examples_common::default_plugins(
+            "bevscode — terminal_min",
+            (900, 600),
+        ))
         // The terminal adds no other crate's plugins: these are what it needs.
         .add_plugins((
             bevy_instanced_text::InstancedTextPlugins,
