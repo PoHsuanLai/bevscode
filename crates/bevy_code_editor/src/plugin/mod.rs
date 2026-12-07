@@ -185,8 +185,9 @@ impl Plugin for CodeEditorPlugin {
 ///     // For a language server: `bevy_lsp::LspPlugin` and
 ///     // `bevy_code_editor_lsp::EditorLspPlugin`.
 ///     .add_plugins(CodeEditorPlugins)
-///     // The styled layer, which draws the gutter's icons and chevrons:
-///     // .add_plugins(bevscode::BevscodePlugin)
+///     // The styled layer, which draws the gutter's icons and chevrons
+///     // (it needs bevy_markdown's plugin too, for its markdown views):
+///     // .add_plugins((bevy_markdown::BevyMarkdownPlugin, bevscode::BevscodePlugin))
 ///     .run();
 /// ```
 pub struct CodeEditorPlugins;

@@ -75,6 +75,7 @@ pub fn request_inlay_hints(
     mut query: RequestInlayHintsQuery,
     mut lsp_requests: MessageWriter<LspRequest>,
     lsp_ready: crate::lsp_ui::session::LspReady,
+    time: Res<Time>,
 ) {
     for (
         entity,
@@ -105,6 +106,12 @@ pub fn request_inlay_hints(
             }
         }
 
+        if let Some(retry) = hint_state.retry.as_mut() {
+            if retry.tick(time.delta()).is_finished() {
+                hint_state.retry = None;
+                hint_state.needs_refresh = true;
+            }
+        }
         if !hint_state.needs_refresh
             && !buffer.is_changed()
             && !scroll.is_changed()
@@ -184,5 +191,7 @@ mod tests {
         hints.fail_request(id);
         assert!(!hints.needs_refresh);
         assert!(hints.hints().is_empty());
+        // Asked again later, when nothing changed meanwhile.
+        assert!(hints.retry.is_some());
     }
 }

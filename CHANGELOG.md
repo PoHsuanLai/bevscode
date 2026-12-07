@@ -1437,7 +1437,8 @@ Found by driving an editor against rust-analyzer headlessly, step by step
 - Inlay hints were asked for every frame: the range ended one line past
   the text, the server refused it, and a refused request asked again on
   the next frame. The range ends where the text does, and a refused
-  request waits for the next change.
+  request waits for the next change, or two seconds
+  (`INLAY_HINT_RETRY`).
 - Code actions: the client didn't declare `codeActionLiteralSupport`, and
   rust-analyzer answers such clients with nothing.
 - Hover cards were empty boxes: no app added `BevyMarkdownPlugin`.
@@ -1728,3 +1729,5 @@ Found by driving an editor against rust-analyzer headlessly, step by step
   whose parent is the `TextAnchor`.
 - A `Markdown` view spawned without a `Node` lays out as a column; one
   with a `Node` of the host's keeps it.
+- `HoverContentView` has a `diagnostics` field (the diagnostics under the
+  pointer); a struct literal adds `diagnostics: Vec::new()`.

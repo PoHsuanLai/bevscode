@@ -166,11 +166,18 @@ pub enum InlayHintsCache {
     },
 }
 
+/// How long a refused inlay hints request waits before it's asked again,
+/// when nothing changed meanwhile.
+pub const INLAY_HINT_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Per-editor inlay hints state.
 #[derive(Component, Debug)]
 pub struct LspInlayHints {
     pub state: InlayHintsCache,
     pub needs_refresh: bool,
+    /// After a refused request: when to ask again if nothing changes first
+    /// (a server still loading refuses, then answers).
+    pub retry: Option<Timer>,
 }
 
 impl Default for LspInlayHints {
@@ -178,6 +185,7 @@ impl Default for LspInlayHints {
         Self {
             state: InlayHintsCache::Empty,
             needs_refresh: true,
+            retry: None,
         }
     }
 }
@@ -216,6 +224,7 @@ impl LspInlayHints {
             hints: retained,
         };
         self.needs_refresh = false;
+        self.retry = None;
     }
 
     /// Accept a response if it matches the currently in-flight request ID.
@@ -236,9 +245,9 @@ impl LspInlayHints {
     }
 
     /// Drop the in-flight state if `id` matches. The hints are asked for
-    /// again when the text, the scroll or the layout next changes, not on
-    /// the next frame: a request the server refuses would be sent every
-    /// frame.
+    /// again when the text, the scroll or the layout next changes, or after
+    /// [`INLAY_HINT_RETRY`], not on the next frame: a request the server
+    /// refuses would be sent every frame.
     pub fn fail_request(&mut self, id: LspRequestId) {
         if matches!(
             &self.state,
@@ -246,6 +255,7 @@ impl LspInlayHints {
         ) {
             self.state = InlayHintsCache::Empty;
             self.needs_refresh = false;
+            self.retry = Some(Timer::new(INLAY_HINT_RETRY, TimerMode::Once));
         }
     }
 

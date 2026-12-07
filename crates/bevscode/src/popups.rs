@@ -341,8 +341,6 @@ fn selected_row() -> ThemedBackground {
     }
 }
 
-/// Move a list's selection without rebuilding its rows, when only the
-/// selection changed.
 /// The cards under `anchor` (each in its frame).
 fn cards_under(world: &World, anchor: Entity) -> Vec<Entity> {
     let children = |e: Entity| -> Vec<Entity> {
@@ -354,6 +352,8 @@ fn cards_under(world: &World, anchor: Entity) -> Vec<Entity> {
     children(anchor).into_iter().flat_map(children).collect()
 }
 
+/// Move a list's selection without rebuilding its rows, when only the
+/// selection changed.
 fn reselect_list(
     old: &ListContent,
     new: &ListContent,
