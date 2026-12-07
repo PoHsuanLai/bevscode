@@ -36,6 +36,7 @@ bevy = { workspace = true, features = [
 bevy_instanced_text = { workspace = true, features = ["render", "widgets"] }
 bevscode = { path = "../../crates/bevscode", features = ["lsp"] }
 bevy_code_editor = { path = "../../crates/bevy_code_editor" }
+bevy_markdown = { path = "../../crates/bevy_markdown" }
 bevy_code_editor_lsp = { path = "../../crates/bevy_code_editor_lsp" }
 bevy_instanced_text_editor = { path = "../../crates/bevy_instanced_text_editor" }
 bevy_lsp = { path = "../../crates/bevy_lsp" }

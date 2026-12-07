@@ -116,7 +116,7 @@ impl<S: Into<String>> From<S> for MarkdownSource {
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug, Clone)]
 #[require(
-    Node,
+    Node = Markdown::node(),
     MarkdownDocument,
     TextFont,
     TextColor,
@@ -126,6 +126,18 @@ impl<S: Into<String>> From<S> for MarkdownSource {
     MarkdownHighlighter
 )]
 pub struct Markdown;
+
+impl Markdown {
+    /// The view's own `Node` when it has none: its blocks stacked in a
+    /// column. A `Node` of the host's replaces it whole, so one that sets
+    /// padding or a width sets `flex_direction: FlexDirection::Column` too.
+    pub fn node() -> Node {
+        Node {
+            flex_direction: FlexDirection::Column,
+            ..default()
+        }
+    }
+}
 
 /// The view's children are out of date: inserted when the view or its
 /// document is, cleared by [`MarkdownSystems::Rebuild`].

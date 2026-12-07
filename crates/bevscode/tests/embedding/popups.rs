@@ -47,8 +47,10 @@ fn cards(app: &mut App, editor: Entity) -> Vec<(Entity, Entity)> {
     anchors
         .into_iter()
         .map(|anchor| {
-            let children = world.get::<Children>(anchor).expect("a card");
-            let card = children
+            let frame = world.get::<Children>(anchor).expect("a frame")[0];
+            let card = world
+                .get::<Children>(frame)
+                .expect("a card")
                 .iter()
                 .find(|c| world.get::<PopupCard>(*c).is_some())
                 .expect("a card");
@@ -166,7 +168,8 @@ fn code_actions_show_at_their_anchor_and_close() {
     app.update();
     let (anchor, card) = the_card(&mut app, editor);
     assert_eq!(app.world().get::<TextAnchor>(anchor).unwrap().offset, 3);
-    assert!(app.world().get::<Popover>(card).is_some());
+    let frame = app.world().get::<ChildOf>(card).unwrap().parent();
+    assert!(app.world().get::<Popover>(frame).is_some());
     let rows = rows(&app, card);
     assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), [0, 1]);
     assert!(!is_selected(&app, rows[0].0));
@@ -271,6 +274,7 @@ fn hover(content: &str, kind: MarkupKind) -> HoverContentView {
         content: content.into(),
         kind,
         range: None,
+        diagnostics: Vec::new(),
     }
 }
 
@@ -313,6 +317,70 @@ fn a_hover_card_is_markdown_and_rebuilt_only_for_new_content() {
     assert_ne!(new_card, card);
     assert!(app.world().get_entity(card).is_err(), "old card despawned");
     assert_eq!(texts(&app, new_card), ["f() -> i32"]);
+}
+
+/// A hover with nothing to show opens no card; one with only the
+/// diagnostics under the pointer shows them, and with an answer too, the
+/// diagnostics come first.
+#[test]
+fn a_hover_card_shows_the_diagnostics_under_the_pointer() {
+    use bevy_code_editor::diagnostics::{Diagnostic, Severity};
+    let mut app = app();
+    let editor = editor(&mut app);
+    let mut popup = LspHoverPopup::default();
+    popup.show(hover("", MarkupKind::PlainText));
+    app.world_mut()
+        .entity_mut(editor)
+        .insert((popup, HoverLifecycle::default()));
+    app.update();
+    assert!(cards(&mut app, editor).is_empty(), "nothing to show");
+
+    let mut shown = hover("", MarkupKind::PlainText);
+    shown.diagnostics = vec![Diagnostic {
+        range: 0..3,
+        severity: Severity::Error,
+        message: "mismatched types".into(),
+        source: Some("rustc".into()),
+        code: Some("E0308".into()),
+    }];
+    app.world_mut()
+        .get_mut::<LspHoverPopup>(editor)
+        .unwrap()
+        .show(shown.clone());
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    assert_eq!(texts(&app, card), ["mismatched types rustc(E0308)"]);
+
+    shown.content = "fn f()".into();
+    app.world_mut()
+        .get_mut::<LspHoverPopup>(editor)
+        .unwrap()
+        .show(shown);
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    assert_eq!(
+        texts(&app, card),
+        ["mismatched types rustc(E0308)", "fn f()"]
+    );
+}
+
+/// The markdown view builds its text under the card, so the card isn't an
+/// empty box (the app once lacked the markdown plugin).
+#[test]
+fn a_markdown_hover_builds_its_text() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    let mut popup = LspHoverPopup::default();
+    popup.show(hover("**fn** f()", MarkupKind::Markdown));
+    app.world_mut()
+        .entity_mut(editor)
+        .insert((popup, HoverLifecycle::default()));
+    for _ in 0..3 {
+        app.update();
+    }
+    let (_, card) = the_card(&mut app, editor);
+    let all = texts(&app, card).concat();
+    assert!(all.contains("fn") && all.contains("f()"), "{all:?}");
 }
 
 #[test]
@@ -500,10 +568,8 @@ fn removing_the_popup_state_takes_its_card() {
     assert!(app.world().get_entity(anchor).is_err());
 }
 
-/// With the editor, the adapter and Bevy's UI, the popup set orders
-/// without a cycle, and a popup shown in the real pipeline gets its card.
-#[test]
-fn the_popup_set_fits_the_editor_and_ui_schedules() {
+/// The editor, the adapter and Bevy's UI and picking, without a window.
+fn pipeline_app() -> App {
     use bevy::time::TimePlugin;
     let mut app = App::new();
     app.add_plugins(MinimalPlugins.build().disable::<TimePlugin>());
@@ -526,7 +592,7 @@ fn the_popup_set_fits_the_editor_and_ui_schedules() {
             bevy_code_editor::completion::CompletionPlugin,
         ))
         .add_plugins(bevy_code_editor_lsp::EditorLspPlugin)
-        .add_plugins(bevscode::BevscodePlugin)
+        .add_plugins((bevy_markdown::BevyMarkdownPlugin, bevscode::BevscodePlugin))
         .add_plugins(bevy::ui_widgets::popover::PopoverPlugin)
         .add_plugins((
             bevy::input_focus::InputDispatchPlugin,
@@ -536,6 +602,14 @@ fn the_popup_set_fits_the_editor_and_ui_schedules() {
         ));
     app.finish();
     app.cleanup();
+    app
+}
+
+/// With the editor, the adapter and Bevy's UI, the popup set orders
+/// without a cycle, and a popup shown in the real pipeline gets its card.
+#[test]
+fn the_popup_set_fits_the_editor_and_ui_schedules() {
+    let mut app = pipeline_app();
     let editor = editor(&mut app);
     app.world_mut()
         .entity_mut(editor)
@@ -545,11 +619,83 @@ fn the_popup_set_fits_the_editor_and_ui_schedules() {
     the_card(&mut app, editor);
 }
 
+/// Laid out by Bevy, a card is as tall as its rows, and as wide as its
+/// widest row: its text isn't wrapped to the anchor's width while the
+/// card's height is worked out (it was, leaving blank space below).
+#[test]
+fn a_card_is_laid_out_to_fit_its_rows() {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+    use bevy::ui::ComputedNode;
+    let mut app = pipeline_app();
+    let size = UVec2::new(1200, 800);
+    app.world_mut().spawn((
+        Camera2d,
+        Camera {
+            computed: ComputedCameraValues {
+                target_info: Some(RenderTargetInfo {
+                    physical_size: size,
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            viewport: Some(Viewport {
+                physical_size: size,
+                ..default()
+            }),
+            ..default()
+        },
+    ));
+    let editor = app
+        .world_mut()
+        .spawn((
+            CodeEditor,
+            Node {
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+            code_actions(
+                &["Insert explicit type `i32`", "Promote local to constant"],
+                0,
+            ),
+        ))
+        .id();
+    for _ in 0..4 {
+        app.update();
+    }
+    let (_, card) = the_card(&mut app, editor);
+    let size_of = |e: Entity| {
+        let c = app.world().get::<ComputedNode>(e).unwrap();
+        c.size() * c.inverse_scale_factor()
+    };
+    let rows = rows(&app, card);
+    let row_heights: f32 = rows.iter().map(|r| size_of(r.0).y).sum();
+    let widest = rows.iter().map(|r| size_of(r.0).x).fold(0.0, f32::max);
+    assert!(row_heights > 0.0 && widest > 100.0, "laid out: {rows:?}");
+    // The card's padding and border, 4 + 1 a side.
+    let card_size = size_of(card);
+    assert_eq!(
+        card_size,
+        Vec2::new(widest, row_heights) + Vec2::splat(10.0)
+    );
+}
+
 #[test]
 #[should_panic(expected = "PopoverPlugin")]
 fn the_popup_views_name_the_popover_plugin_when_missing() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .add_plugins(bevscode::BevscodePlugin);
+        .add_plugins((bevy_markdown::BevyMarkdownPlugin, bevscode::BevscodePlugin));
+    app.finish();
+}
+
+#[test]
+#[should_panic(expected = "BevyMarkdownPlugin")]
+fn the_popup_views_name_the_markdown_plugin_when_missing() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_plugins((
+        bevy::ui_widgets::popover::PopoverPlugin,
+        bevscode::BevscodePlugin,
+    ));
     app.finish();
 }

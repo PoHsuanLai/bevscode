@@ -102,8 +102,7 @@ pub fn on_pointer_move_for_hover(
     // inheritance). If the pointer is currently inside the popup
     // chrome, the editor's hit-test would compute a nonsense char
     // position from pixels *behind* the popup, then re-arm a request
-    // and clear `visible` — which causes `sync_hover_popup` to
-    // despawn the popup mid-interaction. Skip the trigger pipeline
+    // and clear `visible` — which despawns the card mid-interaction. Skip the trigger pipeline
     // when the popup owns the pointer; the popup's own observers run
     // the lifecycle bookkeeping.
     if hover_lifecycle.pointer_in_popup {

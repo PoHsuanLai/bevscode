@@ -37,9 +37,13 @@ impl TabstopSession {
 /// Visible hover payload cached on [`LspHoverPopup`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoverContentView {
+    /// The server's answer; empty when it had none.
     pub content: String,
     pub kind: MarkupKind,
     pub range: Option<Range>,
+    /// The editor's diagnostics under the pointer, shown above the
+    /// server's answer as Monaco does.
+    pub diagnostics: Vec<bevy_code_editor::diagnostics::Diagnostic>,
 }
 
 impl From<HoverContent> for HoverContentView {
@@ -48,6 +52,7 @@ impl From<HoverContent> for HoverContentView {
             content: h.content,
             kind: h.kind,
             range: h.range,
+            diagnostics: Vec::new(),
         }
     }
 }
@@ -230,13 +235,17 @@ impl LspInlayHints {
         }
     }
 
-    /// Drop stale in-flight state if `id` matches, marking hints needing refresh.
+    /// Drop the in-flight state if `id` matches. The hints are asked for
+    /// again when the text, the scroll or the layout next changes, not on
+    /// the next frame: a request the server refuses would be sent every
+    /// frame.
     pub fn fail_request(&mut self, id: LspRequestId) {
         if matches!(
             &self.state,
             InlayHintsCache::InFlight { request_id, .. } if *request_id == id
         ) {
-            self.invalidate();
+            self.state = InlayHintsCache::Empty;
+            self.needs_refresh = false;
         }
     }
 
@@ -319,15 +328,23 @@ impl LspDidChangeBatcher {
         }
     }
 
-    /// Hand any changes still waiting out the debounce to `document`, so a
-    /// request sent now follows them. Does nothing when clean.
+    /// Send any changes still waiting out the debounce as the document's
+    /// `didChange` now, so a request written next follows them. Writing it
+    /// now matters: a request written after bevy_lsp's flush in `Update`
+    /// (in `PostUpdate`, or an observer) would otherwise reach the server
+    /// before the edits, which go out with the next frame's flush. Does
+    /// nothing when clean.
     pub fn flush_before_request(
         &mut self,
+        entity: Entity,
         document: &mut bevy_lsp::LspDocument,
+        document_of: Option<&bevy_lsp::LspDocumentOf>,
         rope: &ropey::Rope,
+        requests: &mut MessageWriter<bevy_lsp::LspRequest>,
     ) {
         if !self.is_clean() {
             self.flush_into(document, || rope.to_string());
+            document.send_changes(entity, document_of, requests);
         }
     }
 

@@ -21,7 +21,8 @@
 //!
 //! App::new()
 //!     .add_plugins((DefaultPlugins, FeathersPlugins))
-//!     // ... and the widgets' own plugins (`CodeEditorPlugins`, `BevyMarkdownPlugin`).
+//!     // ... and the widgets' own plugins (`CodeEditorPlugins`, and
+//!     // `bevy_markdown::BevyMarkdownPlugin`, which this checks for).
 //!     .add_plugins(bevscode::BevscodePlugin)
 //!     .insert_resource(UiTheme(bevscode::dark_theme()))
 //!     .add_systems(Startup, |mut commands: Commands| {
@@ -142,8 +143,15 @@ impl Plugin for BevscodePlugin {
         }
     }
 
-    #[cfg(feature = "lsp")]
     fn finish(&self, app: &mut App) {
+        // Without it markdown views (the `markdown` scene, hover cards)
+        // stay empty, with no error.
+        assert!(
+            app.is_plugin_added::<bevy_markdown::BevyMarkdownPlugin>(),
+            "BevscodePlugin's markdown views need `bevy_markdown::BevyMarkdownPlugin`: \
+             add it to the app. bevscode adds no other crate's plugins."
+        );
+        #[cfg(feature = "lsp")]
         assert!(
             app.is_plugin_added::<bevy::ui_widgets::popover::PopoverPlugin>(),
             "BevscodePlugin's popup views (the `lsp` feature) need \

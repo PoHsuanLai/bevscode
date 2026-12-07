@@ -39,6 +39,8 @@ bevy = { workspace = true, features = [
     "bevy_log",
 ] }
 bevscode = { path = "../../crates/bevscode" }
+# BevscodePlugin needs its plugin; no syntect, for the bundle's size.
+bevy_markdown = { path = "../../crates/bevy_markdown", default-features = false }
 bevy_code_editor = { path = "../../crates/bevy_code_editor", default-features = false, features = [
     "clipboard-wasm",
 ] }

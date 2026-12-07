@@ -25,6 +25,7 @@ use bevy::prelude::*;
 use bevy::ui::OverrideClip;
 use bevy::ui_widgets::popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide};
 use bevy_code_editor::completion::CompletionMenu;
+use bevy_code_editor::diagnostics::{Diagnostic, DiagnosticColors, Severity};
 use bevy_code_editor::input::commands::ApplyCompletion;
 use bevy_code_editor::popup::TextAnchor;
 use bevy_code_editor::prelude::{CodeEditor, CursorState};
@@ -37,8 +38,10 @@ use bevy_markdown::MarkdownSource;
 use lsp_types::{MarkupKind, ParameterLabel, SignatureInformation};
 
 use crate::sync::{ThemedBackground, ThemedBorder, ThemedMarkdown, ThemedText};
+use crate::tokens::{DIAGNOSTIC_ERROR, DIAGNOSTIC_HINT, DIAGNOSTIC_INFO, DIAGNOSTIC_WARNING};
 
-/// The root node of a drawn popup (its card). Its parent is the popup's
+/// The root node of a drawn popup (its card). Its parent is a frame that
+/// places it (Bevy's `Popover`), whose parent is the popup's
 /// [`TextAnchor`], a child of the editor.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug, Clone)]
@@ -173,15 +176,43 @@ fn spawn_card<M: PopupView>(
     editor: Entity,
     content: &M::Content,
 ) {
+    // `Popover` places a node against its parent, the text anchor, which
+    // is as wide as a caret. A card right under it would be laid out
+    // against that width: its text wrapped as narrow as it goes while the
+    // card's height is worked out, and the card left taller than what it
+    // shows. So the popover is a frame as wide as a card may get, and the
+    // card inside takes the width its content needs, up to that (CSS's
+    // fit-content). Every placement starts at the anchor's left edge, so
+    // the frame's width doesn't move the card.
+    let frame = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(MAX_WIDTH),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexStart,
+                ..default()
+            },
+            // The frame past the card's edge isn't there for the pointer.
+            Pickable::IGNORE,
+            Popover {
+                positions: M::placements(),
+                window_margin: 8.0,
+            },
+            // Not clipped to the editor, and over everything else.
+            OverrideClip,
+            GlobalZIndex(POPUP_Z),
+            ChildOf(anchor),
+        ))
+        .id();
     let mut card = commands.spawn((
         PopupCard,
         Node {
-            position_type: PositionType::Absolute,
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(px(4)),
             border: UiRect::all(px(1)),
             border_radius: BorderRadius::all(px(4)),
-            max_width: px(480),
+            max_width: percent(100),
             max_height: px(320),
             // Long hovers scroll; the wheel over a card is the card's.
             overflow: Overflow::scroll_y(),
@@ -203,14 +234,7 @@ fn spawn_card<M: PopupView>(
             px(1),
             px(4),
         ),
-        Popover {
-            positions: M::placements(),
-            window_margin: 8.0,
-        },
-        // Not clipped to the editor, and over everything else.
-        OverrideClip,
-        GlobalZIndex(POPUP_Z),
-        ChildOf(anchor),
+        ChildOf(frame),
     ));
     // Presses, moves and scrolls on the card are not the editor's (they
     // would move the caret, ask for a hover behind the card, or scroll it).
@@ -220,6 +244,9 @@ fn spawn_card<M: PopupView>(
     M::observe_card(&mut card, editor);
     card.with_children(|card| M::spawn(content, editor, card));
 }
+
+/// The widest a card gets, in logical pixels.
+const MAX_WIDTH: f32 = 480.0;
 
 /// Pixels per wheel line, as Bevy's scroll examples use.
 const LINE_HEIGHT: f32 = 21.0;
@@ -267,6 +294,29 @@ fn main_text() -> ThemedText {
     }
 }
 
+/// A diagnostic's message, then who reported it, as Monaco writes it:
+/// `mismatched types rustc(E0308)`.
+fn diagnostic_line(diagnostic: &Diagnostic) -> String {
+    let by = match (&diagnostic.source, &diagnostic.code) {
+        (Some(source), Some(code)) => format!(" {source}({code})"),
+        (Some(source), None) => format!(" {source}"),
+        (None, Some(code)) => format!(" ({code})"),
+        (None, None) => String::new(),
+    };
+    format!("{}{by}", diagnostic.message)
+}
+
+fn diagnostic_text(severity: Severity) -> ThemedText {
+    let defaults = DiagnosticColors::default();
+    let (token, fallback) = match severity {
+        Severity::Error => (DIAGNOSTIC_ERROR, defaults.error),
+        Severity::Warning => (DIAGNOSTIC_WARNING, defaults.warning),
+        Severity::Information => (DIAGNOSTIC_INFO, defaults.info),
+        Severity::Hint => (DIAGNOSTIC_HINT, defaults.hint),
+    };
+    ThemedText { token, fallback }
+}
+
 fn dim_text() -> ThemedText {
     ThemedText {
         token: TEXT_DIM,
@@ -293,6 +343,17 @@ fn selected_row() -> ThemedBackground {
 
 /// Move a list's selection without rebuilding its rows, when only the
 /// selection changed.
+/// The cards under `anchor` (each in its frame).
+fn cards_under(world: &World, anchor: Entity) -> Vec<Entity> {
+    let children = |e: Entity| -> Vec<Entity> {
+        world
+            .get::<Children>(e)
+            .map(|c| c.iter().collect())
+            .unwrap_or_default()
+    };
+    children(anchor).into_iter().flat_map(children).collect()
+}
+
 fn reselect_list(
     old: &ListContent,
     new: &ListContent,
@@ -305,10 +366,7 @@ fn reselect_list(
     let active = new.active.map(|a| new.first + a);
     commands.queue(move |world: &mut World| {
         let mut rows = world.query::<(Entity, &PopupRow, &ChildOf)>();
-        let cards: Vec<Entity> = world
-            .get::<Children>(anchor)
-            .map(|c| c.iter().collect())
-            .unwrap_or_default();
+        let cards = cards_under(world, anchor);
         let rows: Vec<(Entity, bool)> = rows
             .iter(world)
             .filter(|(_, _, child_of)| cards.contains(&child_of.parent()))
@@ -465,31 +523,67 @@ impl PopupView for LspCodeActionsPopup {
     }
 }
 
+/// What a hover card shows: the diagnostics under the pointer, each with
+/// its severity, then the server's answer (markdown or not), either of
+/// which may be missing.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HoverContent {
+    diagnostics: Vec<(Severity, String)>,
+    answer: Option<(String, bool)>,
+}
+
 impl PopupView for LspHoverPopup {
-    type Content = (String, bool);
+    type Content = HoverContent;
 
     fn placements() -> Vec<PopoverPlacement> {
         placements([PopoverSide::Top, PopoverSide::Bottom])
     }
 
-    fn content(&self, _cx: &PopupCx) -> Option<(usize, (String, bool))> {
+    fn content(&self, _cx: &PopupCx) -> Option<(usize, HoverContent)> {
         let display = self.display.as_ref()?;
-        let markdown = display.kind == MarkupKind::Markdown;
-        Some((
-            self.trigger_char_index.0,
-            (display.content.clone(), markdown),
-        ))
+        let content = HoverContent {
+            diagnostics: display
+                .diagnostics
+                .iter()
+                .map(|d| (d.severity, diagnostic_line(d)))
+                .collect(),
+            answer: (!display.content.trim().is_empty()).then(|| {
+                (
+                    display.content.clone(),
+                    display.kind == MarkupKind::Markdown,
+                )
+            }),
+        };
+        if content.diagnostics.is_empty() && content.answer.is_none() {
+            return None;
+        }
+        Some((self.trigger_char_index.0, content))
     }
 
-    fn spawn(
-        (content, markdown): &(String, bool),
-        _editor: Entity,
-        card: &mut ChildSpawnerCommands,
-    ) {
+    fn spawn(content: &HoverContent, _editor: Entity, card: &mut ChildSpawnerCommands) {
+        for (severity, line) in &content.diagnostics {
+            card.spawn((Text::new(line.clone()), font(), diagnostic_text(*severity)));
+        }
+        let Some((answer, markdown)) = &content.answer else {
+            return;
+        };
+        if !content.diagnostics.is_empty() {
+            card.spawn((
+                Node {
+                    height: px(1),
+                    margin: UiRect::vertical(px(4)),
+                    ..default()
+                },
+                ThemedBackground {
+                    token: MENU_BORDER,
+                    fallback: palette::WARM_GRAY_1,
+                },
+            ));
+        }
         if *markdown {
-            card.spawn((MarkdownSource(content.clone()), ThemedMarkdown));
+            card.spawn((MarkdownSource(answer.clone()), ThemedMarkdown));
         } else {
-            card.spawn((Text::new(content.clone()), font(), main_text()));
+            card.spawn((Text::new(answer.clone()), font(), main_text()));
         }
     }
 

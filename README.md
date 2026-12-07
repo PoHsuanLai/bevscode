@@ -45,7 +45,9 @@ fn main() {
         // For a language server: `bevy_lsp::LspPlugin` and
         // `bevy_code_editor_lsp::EditorLspPlugin`.
         .add_plugins(CodeEditorPlugins)
-        // The styled layer: draws the gutter's icons and fold chevrons.
+        // The styled layer: draws the gutter's icons and fold chevrons. It
+        // draws markdown too (hover cards), with bevy_markdown's view.
+        .add_plugins(bevy_markdown::BevyMarkdownPlugin)
         .add_plugins(bevscode::BevscodePlugin)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);

@@ -616,7 +616,8 @@ fn lsp_request_failed_clears_inflight_popup_and_highlight_state() {
     ));
     let hints = entity.get::<LspInlayHints>().unwrap();
     assert!(matches!(hints.state, InlayHintsCache::Empty));
-    assert!(hints.needs_refresh);
+    // Asked again on the next change, not every frame.
+    assert!(!hints.needs_refresh);
 }
 
 #[test]
@@ -1902,14 +1903,18 @@ fn format_document_follows_pending_edits_and_respects_read_only() {
         .unwrap()
         .has_pending_changes());
     app.world_mut().trigger(FormatDocument { entity: editor });
+    let outbound = sent(&app);
+    let change = outbound
+        .iter()
+        .position(|p| matches!(p, LspOutbound::DidChange { .. }));
+    let format = outbound
+        .iter()
+        .position(|p| matches!(p, LspOutbound::Formatting { .. }));
     assert!(
-        app.world()
-            .get::<LspDocument>(editor)
-            .unwrap()
-            .has_pending_changes(),
-        "the typed edit goes to the document before the request"
+        change.is_some() && change < format,
+        "the typed edit goes out before the request: {outbound:?}"
     );
-    let options = sent(&app).into_iter().find_map(|p| match p {
+    let options = outbound.into_iter().find_map(|p| match p {
         LspOutbound::Formatting { options, .. } => Some(options),
         _ => None,
     });
@@ -2408,4 +2413,151 @@ fn popup_keys_hand_off_to_the_editor_filter() {
         .dismiss();
     app.update();
     assert!(app.world().get::<ModalOpen>(editor).is_none());
+}
+
+/// What bevy_lsp sends, in the order it sends it.
+#[derive(Resource, Default)]
+struct Sent(Vec<String>);
+
+fn record_sent(mut requests: MessageReader<LspRequest>, mut sent: ResMut<Sent>) {
+    for request in requests.read() {
+        sent.0.push(match &request.payload {
+            LspOutbound::DidChange { changes, .. } => changes
+                .iter()
+                .map(|c| match c.range {
+                    Some(_) => format!("insert {:?}", c.text),
+                    None => format!("whole {:?}", c.text),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            LspOutbound::SignatureHelp { .. } => "signatureHelp".into(),
+            _ => continue,
+        });
+    }
+}
+
+/// Typing `(` asks for signature help after the edits it's about: the
+/// server has the `(` when it answers. (The request went out first, and the
+/// server, without the `(`, had nothing to show.) Opening a file into the
+/// editor as it attaches doesn't put its text in twice either.
+#[test]
+fn typing_a_trigger_character_sends_the_edit_before_signature_help() {
+    use bevy_code_editor_lsp::lsp_ui::attach_lsp;
+    use bevy_lsp::LspServerCapabilities as BevyLspCaps;
+    use lsp_types::{SignatureHelpOptions, SignatureHelpParams};
+
+    let mut app = make_editor_lsp_app();
+    app.init_resource::<Sent>().add_systems(
+        Update,
+        record_sent
+            .after(bevy_lsp::LspSystems::FlushDocumentChanges)
+            .before(bevy_lsp::LspSystems::DispatchRequests),
+    );
+    let caps = ServerCapabilities {
+        signature_help_provider: Some(SignatureHelpOptions {
+            trigger_characters: Some(vec!["(".into()]),
+            ..Default::default()
+        }),
+        text_document_sync: Some(lsp_types::TextDocumentSyncCapability::Kind(
+            lsp_types::TextDocumentSyncKind::INCREMENTAL,
+        )),
+        ..Default::default()
+    };
+    let (transport, fake) = FakeLanguageServer::new(caps);
+    fake.set_request_handler::<lsp_types::request::SignatureHelpRequest, _, _>(
+        |_: SignatureHelpParams| async move { Ok(None) },
+    );
+    let mut client = LspClient::new();
+    client.start_with(transport);
+    let service = app.world_mut().spawn(client).id();
+    // Opened as a host opens a file: its text queued, and the document
+    // attached with that text, in one frame.
+    let editor = spawn_focused_code_editor(&mut app, "");
+    let text = "fn main() { f }";
+    app.world_mut()
+        .entity_mut(editor)
+        .get_mut::<bevy_code_editor::prelude::CodeEditQueue>()
+        .unwrap()
+        .push(bevy_code_editor::prelude::CodeEdit::SetText(text.into()));
+    app.world_mut().write_message(LspRequest::direct(
+        service,
+        LspOutbound::Initialize {
+            root_uri: Url::parse("file:///tmp/lsp_integration").unwrap(),
+            capabilities: Box::new(ClientCapabilities::default()),
+        },
+    ));
+    {
+        let mut state =
+            bevy::ecs::system::SystemState::<(Commands, MessageWriter<LspRequest>)>::new(
+                app.world_mut(),
+            );
+        let (mut commands, mut requests) = state.get_mut(app.world_mut()).unwrap();
+        let uri = Url::parse("file:///tmp/lsp_integration/sig.rs").unwrap();
+        attach_lsp(
+            &mut commands,
+            &mut requests,
+            editor,
+            service,
+            uri,
+            "rust",
+            text.into(),
+        );
+        state.apply(app.world_mut());
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && !app
+            .world()
+            .get::<BevyLspCaps>(editor)
+            .is_some_and(|c| c.supports_signature_help())
+    {
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Edits go out on the next frame, so nothing's waiting when `(` is
+    // typed: the opened text went out long before, as in a real session.
+    app.world_mut()
+        .get_mut::<bevy_code_editor_lsp::settings::LspConfig>(editor)
+        .unwrap()
+        .did_change_delay_ms = 0;
+    for _ in 0..30 {
+        app.update();
+    }
+    // The caret after `f`, then `(`.
+    {
+        let mut selection = app
+            .world_mut()
+            .get_mut::<bevy_code_editor::types::SelectionState>(editor)
+            .unwrap();
+        selection.selections.set_cursor(13);
+    }
+    app.update();
+    send_key(
+        &mut app,
+        editor,
+        KeyCode::Digit9,
+        bevy::input::keyboard::Key::Character("(".into()),
+    );
+    for _ in 0..10 {
+        app.update();
+    }
+    let sent = &app.world().resource::<Sent>().0;
+    let signature = sent
+        .iter()
+        .position(|s| s == "signatureHelp")
+        .unwrap_or_else(|| panic!("no signature help asked for: {sent:?}"));
+    assert!(
+        sent[..signature].iter().any(|s| s.contains('(')),
+        "the `(` goes out before signature help: {sent:?}"
+    );
+    // And only then: asked for before the edit was emitted, the request
+    // went out with a whole-document flush that already had the `(`, and
+    // the edit followed as an insertion, putting it in twice.
+    assert_eq!(signature, sent.len() - 1, "nothing after: {sent:?}");
+    // The `didOpen` had the text: the queued edit that put it in the
+    // editor goes out as the whole document, not as an insertion of it.
+    assert!(
+        !sent.iter().any(|s| s.contains("insert \"fn main")),
+        "the text inserted again: {sent:?}"
+    );
 }

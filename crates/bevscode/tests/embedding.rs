@@ -34,7 +34,7 @@ fn app(theme: ThemeProps) -> App {
         bevy::scene::ScenePlugin,
     ))
     .insert_resource(UiTheme(theme))
-    .add_plugins(BevscodePlugin);
+    .add_plugins((bevy_markdown::BevyMarkdownPlugin, BevscodePlugin));
     #[cfg(feature = "lsp")]
     app.add_plugins(bevy::ui_widgets::popover::PopoverPlugin);
     app.finish();
@@ -290,7 +290,11 @@ fn the_markdown_scene_is_a_themed_view() {
 #[test]
 fn a_theme_inserted_after_startup_applies() {
     let mut app = App::new();
-    app.add_plugins((MinimalPlugins, BevscodePlugin));
+    app.add_plugins((
+        MinimalPlugins,
+        bevy_markdown::BevyMarkdownPlugin,
+        BevscodePlugin,
+    ));
     #[cfg(feature = "lsp")]
     app.add_plugins(bevy::ui_widgets::popover::PopoverPlugin);
     app.finish();

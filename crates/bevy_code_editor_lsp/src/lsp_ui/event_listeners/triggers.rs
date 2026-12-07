@@ -122,7 +122,13 @@ pub fn on_request_signature_help(
         signature_state.anchor = Some(ev.char_index);
     }
     if let Some(mut batcher) = batcher {
-        batcher.flush_before_request(&mut lsp_document, buffer.rope());
+        batcher.flush_before_request(
+            entity,
+            &mut lsp_document,
+            doc_of,
+            buffer.rope(),
+            &mut lsp_requests,
+        );
     }
     signature_state.requested_at = Some(buffer.revision());
     let id = signature_lifecycle.new_request();
@@ -159,7 +165,13 @@ pub fn tick_lsp_debounce_timers(
             if debounced.timer.is_finished() {
                 let req = debounce.hover.take().expect("just ticked").request;
                 if let Some((mut document, mut batcher)) = sync {
-                    batcher.flush_before_request(&mut document, buffer.rope());
+                    batcher.flush_before_request(
+                        entity,
+                        &mut document,
+                        doc_of,
+                        buffer.rope(),
+                        &mut lsp_requests,
+                    );
                 }
                 let id = hover_lifecycle.new_request();
                 lsp_requests.write(LspRequest::routed(
@@ -211,5 +223,64 @@ pub fn follow_signature_help(mut editors: FollowSignatureQuery, mut commands: Co
                 char_index: caret,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lsp_types::TextDocumentContentChangeEvent;
+
+    /// Signature help is asked for after typing, in `PostUpdate`, past
+    /// bevy_lsp's flush of the document's changes: the edits waiting in the
+    /// debounce go out first, or the server answers for the text without
+    /// them (it did, with nothing, after `distance(`).
+    #[test]
+    fn signature_help_follows_the_edits_waiting_to_go_out() {
+        let mut app = App::new();
+        app.add_message::<LspRequest>()
+            .add_observer(on_request_signature_help);
+        let mut caps = LspServerCapabilities::new();
+        caps.set(lsp_types::ServerCapabilities {
+            signature_help_provider: Some(Default::default()),
+            ..default()
+        });
+        let mut batcher = LspDidChangeBatcher::default();
+        batcher.queue_incremental(
+            1000,
+            TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: "f(".into(),
+            },
+        );
+        let uri = lsp_types::Url::parse("file:///a.rs").unwrap();
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("f(")),
+                LspDocument::new(uri, "rust"),
+                caps,
+                LspSignatureHelpPopup::default(),
+                SignatureLifecycle::default(),
+                batcher,
+            ))
+            .id();
+        app.world_mut().trigger(RequestSignatureHelp {
+            entity: editor,
+            char_index: 2,
+        });
+        let sent: Vec<&'static str> = app
+            .world_mut()
+            .resource_mut::<Messages<LspRequest>>()
+            .drain()
+            .map(|r| match r.payload {
+                LspOutbound::DidChange { .. } => "didChange",
+                LspOutbound::SignatureHelp { .. } => "signatureHelp",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(sent, ["didChange", "signatureHelp"]);
     }
 }
