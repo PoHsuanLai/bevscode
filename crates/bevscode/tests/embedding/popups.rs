@@ -1,0 +1,480 @@
+//! The popup views (`lsp` feature): each adapter popup state draws a card
+//! under a text anchor on its editor, rebuilt only when what it shows
+//! changes, and clicks on rows become the adapter's commands.
+
+use bevscode::popups::{PopupCard, PopupRow};
+use bevscode::{ThemedBackground, ThemedMarkdown, ThemedText};
+use bevy::feathers::tokens::{LISTROW_BG_SELECTED, TEXT_DIM, TEXT_MAIN};
+use bevy::picking::backend::HitData;
+use bevy::picking::events::{Pointer, PointerClick, PointerOut, PointerOver, PointerPress};
+use bevy::picking::pointer::{Location, PointerButton, PointerId};
+use bevy::prelude::*;
+use bevy::ui_widgets::popover::Popover;
+use bevy_code_editor::popup::TextAnchor;
+use bevy_code_editor::prelude::{CodeEditor, CursorState};
+use bevy_code_editor_lsp::commands::{ApplyCodeAction, ApplyCompletion};
+use bevy_code_editor_lsp::completion::{CompletionEntry, CompletionMenu, CompletionSource};
+use bevy_code_editor_lsp::lsp_ui::state::HoverContentView;
+use bevy_code_editor_lsp::lsp_ui::{
+    CodeActionOrCommand, HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspPopupsPresented,
+    LspRenamePopup, LspSignatureHelpPopup,
+};
+use bevy_code_editor_lsp::settings::LspConfig;
+use bevy_instanced_text_editor::RopeBuffer;
+use bevy_markdown::MarkdownSource;
+use lsp_types::{Command, MarkupKind, ParameterInformation, ParameterLabel, SignatureInformation};
+
+fn app() -> App {
+    super::app(bevscode::dark_theme())
+}
+
+fn editor(app: &mut App) -> Entity {
+    app.world_mut().spawn(CodeEditor).id()
+}
+
+/// The text anchors under `editor`, and the card under each.
+fn cards(app: &mut App, editor: Entity) -> Vec<(Entity, Entity)> {
+    let world = app.world_mut();
+    let mut anchors = world.query::<(Entity, &TextAnchor, &ChildOf)>();
+    let anchors: Vec<Entity> = anchors
+        .iter(world)
+        .filter(|(_, _, child_of)| child_of.parent() == editor)
+        .map(|(e, ..)| e)
+        .collect();
+    anchors
+        .into_iter()
+        .map(|anchor| {
+            let children = world.get::<Children>(anchor).expect("a card");
+            let card = children
+                .iter()
+                .find(|c| world.get::<PopupCard>(*c).is_some())
+                .expect("a card");
+            (anchor, card)
+        })
+        .collect()
+}
+
+fn the_card(app: &mut App, editor: Entity) -> (Entity, Entity) {
+    let cards = cards(app, editor);
+    assert_eq!(cards.len(), 1, "one popup shown");
+    cards[0]
+}
+
+/// The rows under `card`, in order.
+fn rows(app: &App, card: Entity) -> Vec<(Entity, usize)> {
+    let world = app.world();
+    world
+        .get::<Children>(card)
+        .map(|c| c.iter().collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| world.get::<PopupRow>(row).map(|r| (row, r.index)))
+        .collect()
+}
+
+/// The text of every `Text` and `TextSpan` under `root`.
+fn texts(app: &App, root: Entity) -> Vec<String> {
+    let world = app.world();
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        if let Some(text) = world.get::<Text>(entity) {
+            if !text.0.is_empty() {
+                out.push(text.0.clone());
+            }
+        }
+        if let Some(span) = world.get::<TextSpan>(entity) {
+            out.push(span.0.clone());
+        }
+        if let Some(children) = world.get::<Children>(entity) {
+            stack.extend(children.iter().rev());
+        }
+    }
+    out
+}
+
+fn is_selected(app: &App, row: Entity) -> bool {
+    app.world()
+        .get::<ThemedBackground>(row)
+        .is_some_and(|b| b.token == LISTROW_BG_SELECTED)
+}
+
+fn pointer() -> Pointer {
+    // Any target: the views read only the button.
+    let target = bevy::window::WindowRef::Primary
+        .normalize(Some(Entity::PLACEHOLDER))
+        .unwrap();
+    Pointer::new(
+        PointerId::Mouse,
+        Location {
+            target: bevy::camera::NormalizedRenderTarget::Window(target),
+            position: Vec2::ZERO,
+        },
+    )
+}
+
+fn hit() -> HitData {
+    HitData::new(Entity::PLACEHOLDER, 0.0, None, None)
+}
+
+fn click(app: &mut App, entity: Entity) {
+    app.world_mut().trigger(PointerClick {
+        entity,
+        pointer: pointer(),
+        button: PointerButton::Primary,
+        hit: hit(),
+        duration: std::time::Duration::ZERO,
+        count: 1,
+    });
+    app.world_mut().flush();
+}
+
+fn code_actions(titles: &[&str], selected_index: usize) -> LspCodeActionsPopup {
+    LspCodeActionsPopup {
+        actions: titles
+            .iter()
+            .map(|title| {
+                CodeActionOrCommand::Command(Command {
+                    title: (*title).into(),
+                    command: "noop".into(),
+                    arguments: None,
+                })
+            })
+            .collect(),
+        selected_index,
+        anchor: Some(3),
+        ..default()
+    }
+}
+
+#[test]
+fn the_views_take_the_popup_keys() {
+    let app = app();
+    assert!(app.world().contains_resource::<LspPopupsPresented>());
+}
+
+#[test]
+fn code_actions_show_at_their_anchor_and_close() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(code_actions(&["Import", "Inline"], 1));
+    app.update();
+    let (anchor, card) = the_card(&mut app, editor);
+    assert_eq!(app.world().get::<TextAnchor>(anchor).unwrap().offset, 3);
+    assert!(app.world().get::<Popover>(card).is_some());
+    let rows = rows(&app, card);
+    assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), [0, 1]);
+    assert!(!is_selected(&app, rows[0].0));
+    assert!(is_selected(&app, rows[1].0), "the selected action");
+    assert_eq!(texts(&app, card), ["Import", "Inline"]);
+
+    app.world_mut()
+        .get_mut::<LspCodeActionsPopup>(editor)
+        .unwrap()
+        .dismiss();
+    app.update();
+    assert!(cards(&mut app, editor).is_empty());
+    assert!(app.world().get_entity(anchor).is_err(), "anchor despawned");
+}
+
+#[test]
+fn clicking_a_row_applies_it_and_a_press_stays_off_the_editor() {
+    #[derive(Resource, Default)]
+    struct Seen {
+        applied: Vec<usize>,
+        editor_presses: usize,
+    }
+    let mut app = app();
+    app.init_resource::<Seen>()
+        .add_observer(|a: On<ApplyCodeAction>, mut seen: ResMut<Seen>| seen.applied.push(a.index));
+    let editor = editor(&mut app);
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(code_actions(&["A", "B", "C"], 0))
+        .observe(|_: On<PointerPress>, mut seen: ResMut<Seen>| seen.editor_presses += 1);
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    let row = rows(&app, card)[2].0;
+    click(&mut app, row);
+    assert_eq!(app.world().resource::<Seen>().applied, [2]);
+
+    app.world_mut().trigger(PointerPress {
+        entity: row,
+        pointer: pointer(),
+        button: PointerButton::Primary,
+        hit: hit(),
+        count: 1,
+    });
+    app.world_mut().flush();
+    assert_eq!(app.world().resource::<Seen>().editor_presses, 0);
+}
+
+fn entry(label: &str) -> CompletionEntry {
+    CompletionEntry {
+        label: label.into(),
+        detail: Some(format!("{label}: i32")),
+        ..default()
+    }
+}
+
+#[test]
+fn completion_shows_a_screenful_from_its_scroll_and_applies_by_position() {
+    #[derive(Resource, Default)]
+    struct Applied(Vec<usize>);
+    let mut app = app();
+    app.init_resource::<Applied>().add_observer(
+        |a: On<ApplyCompletion>, mut seen: ResMut<Applied>| seen.0.push(a.item_index),
+    );
+    let editor = editor(&mut app);
+    let mut config = LspConfig::default();
+    config.completion.max_items = 3;
+    let mut menu = CompletionMenu::default();
+    let buffer = RopeBuffer::new("let a = b");
+    menu.open(&buffer, 8, 9);
+    menu.set_entries(
+        CompletionSource::Words,
+        ["b1", "b2", "b3", "b4", "b5"].map(entry).to_vec(),
+        false,
+        None,
+    );
+    // Select the fifth: the list scrolls so it's on screen.
+    menu.select(4, 3);
+    app.world_mut().entity_mut(editor).insert((config, menu));
+    app.update();
+
+    let (anchor, card) = the_card(&mut app, editor);
+    assert_eq!(app.world().get::<TextAnchor>(anchor).unwrap().offset, 8);
+    let rows = rows(&app, card);
+    assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), [2, 3, 4]);
+    assert!(is_selected(&app, rows[2].0));
+    assert_eq!(
+        texts(&app, card),
+        ["b3", "b3: i32", "b4", "b4: i32", "b5", "b5: i32"]
+    );
+    let detail = app.world().get::<Children>(rows[0].0).unwrap()[1];
+    assert_eq!(
+        app.world().get::<ThemedText>(detail).unwrap().token,
+        TEXT_DIM
+    );
+
+    click(&mut app, rows[1].0);
+    assert_eq!(app.world().resource::<Applied>().0, [3]);
+}
+
+fn hover(content: &str, kind: MarkupKind) -> HoverContentView {
+    HoverContentView {
+        content: content.into(),
+        kind,
+        range: None,
+    }
+}
+
+#[test]
+fn a_hover_card_is_markdown_and_rebuilt_only_for_new_content() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    let mut popup = LspHoverPopup::default();
+    popup.show(hover("**fn** f()", MarkupKind::Markdown));
+    popup.trigger_char_index.0 = 5;
+    app.world_mut()
+        .entity_mut(editor)
+        .insert((popup, HoverLifecycle::default()));
+    app.update();
+    let (anchor, card) = the_card(&mut app, editor);
+    assert_eq!(app.world().get::<TextAnchor>(anchor).unwrap().offset, 5);
+    let view = app.world().get::<Children>(card).unwrap()[0];
+    assert_eq!(
+        app.world().get::<MarkdownSource>(view).unwrap().0,
+        "**fn** f()"
+    );
+    assert!(app.world().get::<ThemedMarkdown>(view).is_some());
+
+    // The pointer moving changes the state but not what it shows.
+    app.world_mut()
+        .get_mut::<LspHoverPopup>(editor)
+        .unwrap()
+        .last_pointer_pos = Some(Vec2::new(40.0, 2.0));
+    app.update();
+    assert_eq!(the_card(&mut app, editor).1, card, "the same card");
+
+    // New content: a new card, plain text this time.
+    app.world_mut()
+        .get_mut::<LspHoverPopup>(editor)
+        .unwrap()
+        .show(hover("f() -> i32", MarkupKind::PlainText));
+    app.update();
+    let (same_anchor, new_card) = the_card(&mut app, editor);
+    assert_eq!(same_anchor, anchor);
+    assert_ne!(new_card, card);
+    assert!(app.world().get_entity(card).is_err(), "old card despawned");
+    assert_eq!(texts(&app, new_card), ["f() -> i32"]);
+}
+
+#[test]
+fn the_pointer_on_a_hover_card_keeps_it_open() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    let mut popup = LspHoverPopup::default();
+    popup.show(hover("doc", MarkupKind::PlainText));
+    app.world_mut()
+        .entity_mut(editor)
+        .insert((popup, HoverLifecycle::default()));
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    let in_popup = |app: &App| {
+        app.world()
+            .get::<HoverLifecycle>(editor)
+            .unwrap()
+            .pointer_in_popup
+    };
+    app.world_mut().trigger(PointerOver {
+        entity: card,
+        pointer: pointer(),
+        hit: hit(),
+    });
+    app.world_mut().flush();
+    assert!(in_popup(&app));
+    app.world_mut().trigger(PointerOut {
+        entity: card,
+        pointer: pointer(),
+        hit: hit(),
+    });
+    app.world_mut().flush();
+    assert!(!in_popup(&app));
+}
+
+#[test]
+fn signature_help_emphasises_the_active_parameter() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    let signature = SignatureInformation {
+        label: "fn f(a: i32, b: u8)".into(),
+        documentation: None,
+        parameters: Some(vec![
+            ParameterInformation {
+                label: ParameterLabel::Simple("a: i32".into()),
+                documentation: None,
+            },
+            ParameterInformation {
+                label: ParameterLabel::Simple("b: u8".into()),
+                documentation: None,
+            },
+        ]),
+        active_parameter: None,
+    };
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(LspSignatureHelpPopup {
+            signatures: vec![signature],
+            active_parameter: 1,
+            anchor: Some(4),
+            ..default()
+        });
+    app.update();
+    let (_, card) = the_card(&mut app, editor);
+    assert_eq!(texts(&app, card), ["fn f(a: i32, ", "b: u8", ")"]);
+    let text = app.world().get::<Children>(card).unwrap()[0];
+    let spans: Vec<Entity> = app.world().get::<Children>(text).unwrap().iter().collect();
+    let token = |e: Entity| app.world().get::<ThemedText>(e).unwrap().token.clone();
+    assert_eq!(token(spans[0]), TEXT_DIM);
+    assert_eq!(token(spans[1]), TEXT_MAIN);
+    assert_eq!(token(spans[2]), TEXT_DIM);
+}
+
+#[test]
+fn the_rename_field_shows_the_new_name_at_the_caret() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    app.world_mut().entity_mut(editor).insert((
+        CursorState {
+            position: bevy_lsp_char(7),
+        },
+        LspRenamePopup::Editing {
+            position: Default::default(),
+            range: Default::default(),
+            original_text: "old".into(),
+            new_name: "new_na".into(),
+        },
+    ));
+    app.update();
+    let (anchor, card) = the_card(&mut app, editor);
+    assert_eq!(app.world().get::<TextAnchor>(anchor).unwrap().offset, 7);
+    assert_eq!(texts(&app, card), ["new_na"]);
+
+    *app.world_mut().get_mut::<LspRenamePopup>(editor).unwrap() = LspRenamePopup::Idle;
+    app.update();
+    assert!(cards(&mut app, editor).is_empty());
+}
+
+fn bevy_lsp_char(offset: usize) -> bevy_instanced_text_editor::CharOffset {
+    bevy_instanced_text_editor::CharOffset(offset)
+}
+
+#[test]
+fn removing_the_popup_state_takes_its_card() {
+    let mut app = app();
+    let editor = editor(&mut app);
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(code_actions(&["A"], 0));
+    app.update();
+    let (anchor, _) = the_card(&mut app, editor);
+    app.world_mut()
+        .entity_mut(editor)
+        .remove::<LspCodeActionsPopup>();
+    app.update();
+    assert!(app.world().get_entity(anchor).is_err());
+}
+
+/// With the editor, the adapter and Bevy's UI, the popup set orders
+/// without a cycle, and a popup shown in the real pipeline gets its card.
+#[test]
+fn the_popup_set_fits_the_editor_and_ui_schedules() {
+    use bevy::time::TimePlugin;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins.build().disable::<TimePlugin>());
+    app.add_plugins((
+        TimePlugin,
+        bevy::input::InputPlugin,
+        bevy::input_focus::InputFocusPlugin,
+        bevy::asset::AssetPlugin::default(),
+        bevy::image::ImagePlugin::default(),
+        bevy::scene::ScenePlugin,
+        bevy::text::TextPlugin,
+        bevy::picking::DefaultPickingPlugins,
+        bevy::ui::UiPlugin,
+        bevy_instanced_text::GlyphAtlasPlugin,
+    ));
+    app.add_message::<bevy::window::WindowEvent>()
+        .init_asset::<bevy::image::TextureAtlasLayout>()
+        .add_plugins(bevy_code_editor::plugin::CodeEditorPlugin)
+        .add_plugins(bevy_code_editor_lsp::EditorLspPlugin)
+        .add_plugins(bevscode::BevscodePlugin)
+        .add_plugins(bevy::ui_widgets::popover::PopoverPlugin)
+        .add_plugins((
+            bevy::input_focus::InputDispatchPlugin,
+            bevy_instanced_text::InstancedTextPlugin,
+            bevy_instanced_text_editor::InstancedTextEditPlugin,
+            bevy_lsp::LspPlugin,
+        ));
+    app.finish();
+    app.cleanup();
+    let editor = editor(&mut app);
+    app.world_mut()
+        .entity_mut(editor)
+        .insert(code_actions(&["A"], 0));
+    app.update();
+    app.update();
+    the_card(&mut app, editor);
+}
+
+#[test]
+#[should_panic(expected = "PopoverPlugin")]
+fn the_popup_views_name_the_popover_plugin_when_missing() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins(bevscode::BevscodePlugin);
+    app.finish();
+}
