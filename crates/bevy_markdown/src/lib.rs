@@ -34,14 +34,15 @@
 //! # Features
 //!
 //! - `tree-sitter`: highlights fenced code blocks with
-//!   [`tree_sitter::TreeSitterHighlighter`].
+//!   `tree_sitter::TreeSitterHighlighter`.
 //! - `lang-*` (`lang-rust`, `lang-python`, ...): one bundled grammar each;
 //!   each turns `tree-sitter` on. All are on by default. Use
 //!   `default-features = false` and pick the languages you need, or none.
 //!
 //! The crate enables only the Bevy features it uses (`bevy_ui`,
-//! `bevy_text`, `bevy_color`, `bevy_asset`) and no font: add Bevy's
-//! `default_font` feature, or set [`MarkdownFonts`], to see text.
+//! `bevy_text`, `bevy_color`, `bevy_asset`): no renderer and no font. The
+//! app needs Bevy's UI rendering (`bevy_ui_render`) and a font (Bevy's
+//! `default_font` feature, or [`MarkdownFonts`]).
 
 pub mod highlight;
 pub mod parse;

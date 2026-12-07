@@ -41,13 +41,13 @@ fn main() {
 ## What it renders
 
 - Headings, H1 to H6
-- Paragraphs, with **bold**, *italic*, ~~strikethrough~~, `inline code` and links
+- Paragraphs, with **bold**, *italic*, `inline code` and links
 - Fenced code blocks, optionally syntax-highlighted
 - Ordered and unordered lists, including nested ones
 - Blockquotes
 - Horizontal rules
 
-Tables, images and task lists are not rendered yet.
+Strikethrough, tables, images and task lists are not rendered yet.
 
 ## Theming
 
@@ -109,7 +109,7 @@ To trim the build, use `default-features = false` and turn on only the languages
 bevy_markdown = { version = "0.2", default-features = false, features = ["lang-rust", "lang-toml"] }
 ```
 
-The crate enables only the Bevy features it uses (`bevy_ui`, `bevy_text`, `bevy_color` and `bevy_asset`), and no font. Turn on Bevy's `default_font` feature or set `MarkdownFonts` to see text.
+The crate enables only the Bevy features it uses (`bevy_ui`, `bevy_text`, `bevy_color` and `bevy_asset`): no renderer and no font. To see anything, your app needs Bevy's UI rendering (`bevy_ui_render`, part of the `ui` feature and of the defaults) and a font (Bevy's `default_font` feature, or `MarkdownFonts`).
 
 ## Parsing without rendering
 

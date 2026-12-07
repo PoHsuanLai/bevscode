@@ -866,7 +866,8 @@ the way span decorations are.
   its grammars.
 - bevy_markdown enables only `bevy_ui`, `bevy_text`, `bevy_color` and
   `bevy_asset`. It no longer enables `bevy_render`, `bevy_core_pipeline`,
-  `bevy_sprite_render` or `default_font`.
+  `bevy_sprite`, `bevy_sprite_render` or `default_font`, so it pulls in no
+  renderer and no font.
 
 ### Migration
 
@@ -1009,5 +1010,7 @@ the way span decorations are.
   `Option<u64>`; compare it with `Some(input_version())`.
 - `bevy_tree_sitter::arborium::lang_rust` becomes
   `bevy_tree_sitter::grammars::rust` (likewise for each language).
-- `bevy_markdown`: enable Bevy's `default_font` yourself (or set
-  `MarkdownFonts`) if you relied on bevy_markdown turning it on.
+- `bevy_markdown`: if your Bevy features are narrow, enable Bevy's UI
+  rendering (`bevy_ui_render`, in the `ui` feature) and a font
+  (`default_font`, or set `MarkdownFonts`); bevy_markdown no longer turns
+  either on.
