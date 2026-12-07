@@ -47,7 +47,7 @@ Paragraphs flow normally with `inline code`, [links](https://bevyengine.org),
 
 ```rust
 fn render(commands: &mut Commands) {
-    commands.spawn(Markdown { source: "# hi".into() });
+    commands.spawn(MarkdownSource::from("# hi"));
 }
 ```
 
@@ -67,9 +67,7 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     )));
     commands.spawn(Camera2d);
     commands.spawn((
-        Markdown {
-            source: SAMPLE.into(),
-        },
+        MarkdownSource::from(SAMPLE),
         MarkdownFonts {
             body: assets.load("fonts/Inter-Regular.ttf"),
             mono: assets.load("fonts/FiraMono-Regular.ttf"),
