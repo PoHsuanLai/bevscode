@@ -36,7 +36,9 @@ it needs no server. It renders in software, WebGL2 and WebGPU both on
 SwiftShader's Vulkan: with ANGLE's own SwiftShader, headless Chrome
 destroys every WebGPU device after its first frame, and Bevy (which logs
 its errors with `console.log`) quits its loop. The test counts those log
-lines as page errors.
+lines as page errors. The flags are Chrome's on Linux, whose builds ship
+SwiftShader's Vulkan; elsewhere both builds fail to find an adapter, which
+the test reports as a page error.
 
 ## How it works
 

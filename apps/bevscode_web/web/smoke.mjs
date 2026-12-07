@@ -7,9 +7,9 @@
 // It opens index.html and checks through the DevTools protocol that the
 // editor mounts and fills its element, that text set from JS reads back,
 // that typing reaches it and calls onChange, that a second editor mounts
-// and takes typing (the `webgpu` build) or is refused cleanly (WebGL2), that destroy and
-// remount work, and that switching language raises no error. Set CHROME to
-// the browser binary if it isn't `google-chrome`.
+// and takes typing (the `webgpu` build) or is refused cleanly (WebGL2),
+// that destroy and remount work, and that switching language raises no
+// error. Set CHROME to the browser binary if it isn't `google-chrome`.
 
 import { spawn } from "node:child_process";
 import { writeFile, mkdtemp } from "node:fs/promises";
@@ -77,7 +77,7 @@ try {
       const text = msg.params.args.map((a) => a.value ?? a.description).join(" ");
       // Bevy logs its errors (a lost GPU device, say) with console.log and
       // a styled "ERROR" prefix.
-      if (msg.params.type === "error" || text.startsWith("%cERROR")) errors.push(text);
+      if (msg.params.type === "error" || /^(%c)?\s*ERROR\b/.test(text)) errors.push(text);
     }
   });
   const send = (method, params = {}, sessionId) =>

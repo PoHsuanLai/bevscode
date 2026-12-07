@@ -674,21 +674,27 @@ pub(crate) fn focus_editor_from_part(
 }
 
 /// A press on the editor's row, outside every part and the editor, focuses
-/// the editor: the request reaches an entity with exactly one `CodeEditor`
-/// among its children. Parts' hit tests leave out their shared edges, so
-/// the pixel column where two parts meet is the row's (a click at x = 80
-/// between a part ending and one starting there cleared focus).
+/// the editor: the request reaches an entity holding that `CodeEditor` and
+/// a part linked to it (the gutter's row). Parts' hit tests leave out their
+/// shared edges, so the pixel column where two parts meet is the row's (a
+/// click at x = 80, where one part ends and the next starts, cleared
+/// focus). Any other container is left alone: a press on its blank space
+/// clears focus as usual.
 pub(crate) fn focus_editor_from_row(
     mut acquire: On<bevy::input_focus::AcquireFocus>,
     children: Query<&Children>,
     editors: Query<(), With<CodeEditor>>,
+    parts: Query<&EditorPartOf>,
     focus: Option<ResMut<bevy::input_focus::InputFocus>>,
 ) {
     let Ok(children) = children.get(acquire.event_target()) else {
         return;
     };
-    let mut held = children.iter().filter(|child| editors.contains(*child));
-    let (Some(editor), None) = (held.next(), held.next()) else {
+    let Some(editor) = children
+        .iter()
+        .filter_map(|child| parts.get(child).ok().map(|part_of| part_of.0))
+        .find(|editor| editors.contains(*editor) && children.contains(editor))
+    else {
         return;
     };
     acquire.propagate(false);

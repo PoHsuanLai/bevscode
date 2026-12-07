@@ -772,6 +772,34 @@ fn a_focus_request_from_a_gutter_part_focuses_its_editor() {
     }
 }
 
+/// A press on blank space in any other container holding an editor still
+/// clears focus: only the gutter's row stands in for its editor.
+#[test]
+fn a_focus_request_from_a_plain_container_leaves_the_editor_alone() {
+    let mut app = app();
+    app.add_observer(crate::gutter::focus_editor_from_row)
+        .add_observer(bevy::input_focus::on_window_acquire_focus_clear);
+    let window = app.world_mut().spawn(Window::default()).id();
+    let panel = app
+        .world_mut()
+        .spawn((Node::default(), ChildOf(window)))
+        .id();
+    let editor = app.world_mut().spawn((CodeEditor, ChildOf(panel))).id();
+    app.world_mut()
+        .resource_mut::<bevy::input_focus::InputFocus>()
+        .set(editor, bevy::input_focus::FocusCause::Pressed);
+    app.world_mut().trigger(bevy::input_focus::AcquireFocus {
+        focused_entity: panel,
+        window,
+    });
+    assert_eq!(
+        app.world()
+            .resource::<bevy::input_focus::InputFocus>()
+            .get(),
+        None
+    );
+}
+
 #[test]
 fn a_press_on_a_line_number_puts_the_caret_on_that_line() {
     let mut app = app();

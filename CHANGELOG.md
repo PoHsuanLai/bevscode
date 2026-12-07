@@ -1402,8 +1402,10 @@ Compared with VS Code, Zed and CodeMirror 6 in headless screenshots.
 
 ### Web editor input, and a click between gutter parts
 
-- A press on the editor's row outside every part and the editor focuses
-  the editor (`focus_editor_from_row`, in `GutterPlugin`). The parts' hit
+- A press on the gutter's row (the entity holding an editor and a part
+  linked to it) outside every part and the editor focuses the editor
+  (`focus_editor_from_row`, in `GutterPlugin`); other containers are left
+  alone. The parts' hit
   tests leave out their shared edges, so the pixel column where two parts
   meet belonged to the row, and a click there cleared focus. The web smoke
   test's click at x = 80 hit exactly that column (the fold gutter ends and
