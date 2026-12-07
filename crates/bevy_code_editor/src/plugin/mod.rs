@@ -169,6 +169,11 @@ impl Plugin for CodeEditorPlugin {
 /// The editor's own plugins, and only those (D2): the app adds what they
 /// need, and each plugin's `finish` names anything missing.
 ///
+/// **Unstyled:** the gutter's fold toggles and glyph-margin icons are
+/// placed, clickable nodes with no image (design D21). Add
+/// `bevscode::BevscodePlugin` to draw them, or draw your own from
+/// `GutterFoldChevron` / `GutterIcon`'s kind and colour.
+///
 /// ```rust,no_run
 /// use bevy::prelude::*;
 /// use bevy_code_editor::prelude::*;
@@ -180,6 +185,8 @@ impl Plugin for CodeEditorPlugin {
 ///     .add_plugins(bevy_tree_sitter::TreeSitterPlugin)
 ///     // With the `lsp` feature: `bevy_lsp::LspPlugin` too.
 ///     .add_plugins(CodeEditorPlugins)
+///     // The styled layer, which draws the gutter's icons and chevrons:
+///     // .add_plugins(bevscode::BevscodePlugin)
 ///     .run();
 /// ```
 pub struct CodeEditorPlugins;

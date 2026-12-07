@@ -88,18 +88,21 @@ impl Plugin for BevscodePlugin {
                 BevscodeSystems::Gutter.before(bevy::ui::UiSystems::Prepare),
             )
             .add_systems(
-                PreStartup,
-                gutter::setup_icon_atlas.run_if(resource_exists::<Assets<Image>>),
-            )
-            .add_systems(
                 PostUpdate,
                 (
-                    gutter::draw_gutter_icons,
-                    gutter::draw_fold_chevrons,
-                    gutter::turn_fold_chevrons,
+                    // Whenever image assets appear, even after startup.
+                    gutter::setup_icon_atlas
+                        .run_if(resource_exists::<Assets<Image>>)
+                        .run_if(not(resource_exists::<gutter::IconAtlas>)),
+                    (
+                        gutter::draw_gutter_icons,
+                        gutter::draw_fold_chevrons,
+                        gutter::turn_fold_chevrons,
+                    )
+                        .chain()
+                        .run_if(resource_exists::<gutter::IconAtlas>),
                 )
                     .chain()
-                    .run_if(resource_exists::<gutter::IconAtlas>)
                     .in_set(BevscodeSystems::Gutter),
             );
     }

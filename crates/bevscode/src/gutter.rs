@@ -24,8 +24,8 @@ const PNG_LIGHT_BULB: &[u8] = include_bytes!("../assets/icons/light-bulb.png");
 const PNG_DIFF_REMOVED: &[u8] = include_bytes!("../assets/icons/diff-removed.png");
 const PNG_CHEVRON_DOWN: &[u8] = include_bytes!("../assets/icons/chevron-down.png");
 
-/// The gutter's icon images, decoded at `PreStartup` (when the app has
-/// image assets). Public so a host can draw its own gutter nodes with them.
+/// The gutter's icon images, decoded the first frame the app has image
+/// assets. Public so a host can draw its own gutter nodes with them.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct IconAtlas {
     pub breakpoint: Handle<Image>,
@@ -117,23 +117,34 @@ pub const CHEVRON_TURN: Duration = Duration::from_millis(120);
 
 /// A chevron's turn: 0 points down (expanded), −π/2 right (folded). Eases
 /// from `start` to `target`; a new target mid-turn starts from where the
-/// chevron is.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+/// chevron is. A toggle moved to another line (the gutter reuses toggles
+/// as it scrolls) snaps to that line's state instead of turning.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Component, Default, Debug, PartialEq)]
 pub struct ChevronTurn {
     start: f32,
     current: f32,
     target: f32,
     elapsed: f32,
+    /// The line the toggle showed when the turn last settled or started.
+    line: usize,
+}
+
+/// Settled, pointing down.
+impl Default for ChevronTurn {
+    fn default() -> Self {
+        Self::at(0.0, 0)
+    }
 }
 
 impl ChevronTurn {
-    fn at(angle: f32) -> Self {
+    fn at(angle: f32, line: usize) -> Self {
         Self {
             start: angle,
             current: angle,
             target: angle,
             elapsed: CHEVRON_TURN.as_secs_f32(),
+            line,
         }
     }
 
@@ -155,6 +166,7 @@ type ToggleItem = (
     Entity,
     Ref<'static, GutterFoldChevron>,
     Has<Checked>,
+    Has<ChevronTurn>,
     Option<&'static mut ImageNode>,
 );
 
@@ -165,7 +177,7 @@ pub(crate) fn draw_fold_chevrons(
     mut toggles: Query<ToggleItem>,
     mut commands: Commands,
 ) {
-    for (entity, toggle, expanded, image) in &mut toggles {
+    for (entity, toggle, expanded, turning, image) in &mut toggles {
         if !(toggle.is_changed() || atlas.is_changed()) {
             continue;
         }
@@ -179,26 +191,43 @@ pub(crate) fn draw_fold_chevrons(
                 }
             }
             None => {
-                let angle = angle_for(expanded);
-                commands.entity(entity).insert((
-                    ImageNode::new(atlas.chevron_down.clone()).with_color(toggle.color),
-                    ChevronTurn::at(angle),
-                    UiTransform::from_rotation(Rot2::radians(angle)),
-                ));
+                commands
+                    .entity(entity)
+                    .insert(ImageNode::new(atlas.chevron_down.clone()).with_color(toggle.color));
             }
+        }
+        // Keyed on the turn, not the image: a toggle that came with its own
+        // `ImageNode` still turns.
+        if !turning {
+            let angle = angle_for(expanded);
+            commands.entity(entity).insert((
+                ChevronTurn::at(angle, toggle.line),
+                UiTransform::from_rotation(Rot2::radians(angle)),
+            ));
         }
     }
 }
 
 /// Turns each chevron toward its toggle's state (`Checked` = expanded,
-/// pointing down) along a cubic ease-out over [`CHEVRON_TURN`].
+/// pointing down) along a cubic ease-out over [`CHEVRON_TURN`]; snaps when
+/// the toggle now shows another line.
 pub(crate) fn turn_fold_chevrons(
     time: Res<Time>,
-    mut chevrons: Query<(&mut ChevronTurn, &mut UiTransform, Has<Checked>)>,
+    mut chevrons: Query<(
+        &GutterFoldChevron,
+        &mut ChevronTurn,
+        &mut UiTransform,
+        Has<Checked>,
+    )>,
 ) {
     let duration = CHEVRON_TURN.as_secs_f32();
-    for (mut turn, mut transform, expanded) in &mut chevrons {
+    for (toggle, mut turn, mut transform, expanded) in &mut chevrons {
         let target = angle_for(expanded);
+        if turn.line != toggle.line {
+            *turn = ChevronTurn::at(target, toggle.line);
+            transform.rotation = Rot2::radians(target);
+            continue;
+        }
         if (turn.target - target).abs() > f32::EPSILON {
             turn.start = turn.current;
             turn.target = target;

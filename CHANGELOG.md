@@ -1015,7 +1015,7 @@ the way span decorations are.
   PNGs, which moved from `bevy_code_editor/assets/icons` to
   `bevscode/assets/icons`. The chevron turns with `Checked` over
   `gutter::CHEVRON_TURN` (120 ms, cubic ease-out, retargeting from its
-  current angle).
+  current angle; a toggle reused for another line snaps to it).
 - `IconAtlas` moved to `bevscode::gutter::IconAtlas`; `handle_for` takes a
   `GutterIconKind`.
 - Change bars stay in `bevy_code_editor`. They are rectangles in a colour
