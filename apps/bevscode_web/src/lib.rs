@@ -125,9 +125,10 @@ pub struct Embed {
     pub row: Entity,
     /// The text revision last copied to the bridge.
     seen: Option<TextRevision>,
-    /// Set by `SetText`, so the change it causes isn't reported as the
-    /// user's.
-    quiet: bool,
+    /// The text the host last set (by mounting or `SetText`) and the
+    /// editor hasn't shown yet. Reaching exactly this text isn't the user's
+    /// change; anything else is, even in the same frame.
+    host_text: Option<String>,
 }
 
 /// The language ids [`EmbedCommand::Mount`] and `SetLanguage` accept.
@@ -209,6 +210,10 @@ fn apply_commands(
     // typically) waits for the next frame, in order.
     let mut mounted: Vec<EmbedId> = Vec::new();
     let mut later: Vec<EmbedCommand> = Vec::new();
+    // Editors unmounted in this batch: despawned only when the commands
+    // apply, but their windows are free for a mount later in the batch
+    // (`destroy()` then a new editor in one tick).
+    let mut unmounted: Vec<Entity> = Vec::new();
     for command in pending {
         let id = command.id();
         if mounted.contains(&id) {
@@ -231,17 +236,19 @@ fn apply_commands(
                     .iter()
                     .find(|(window, w)| {
                         w.canvas.as_deref() == Some(canvas.as_str())
-                            && !embeds.iter().any(|(_, e)| e.window == *window)
+                            && !embeds.iter().any(|(editor, e)| {
+                                e.window == *window && !unmounted.contains(&editor)
+                            })
                     })
                     .map(|(window, _)| window);
                 mount(&mut commands, id, canvas, text, language.as_deref(), adopt);
             }
             (EmbedCommand::SetText { text, .. }, Some(editor)) => {
+                if let Ok((_, mut embed)) = embeds.get_mut(editor) {
+                    embed.host_text = Some(text.clone());
+                }
                 if let Ok(mut queue) = queues.get_mut(editor) {
                     queue.push(CodeEdit::SetText(text));
-                }
-                if let Ok((_, mut embed)) = embeds.get_mut(editor) {
-                    embed.quiet = true;
                 }
             }
             (EmbedCommand::SetLanguage { language, .. }, Some(editor)) => {
@@ -257,6 +264,7 @@ fn apply_commands(
                 let Ok((_, embed)) = embeds.get(editor) else {
                     continue;
                 };
+                unmounted.push(editor);
                 if focus.get() == Some(editor) {
                     focus.clear();
                 }
@@ -344,7 +352,7 @@ fn mount(
         camera,
         row: editor.row,
         seen: None,
-        quiet: true,
+        host_text: Some(text),
     });
     if let Some(grammar) = language.and_then(grammar) {
         entity.insert(grammar);
@@ -367,9 +375,11 @@ pub(crate) fn report_changes(
             continue;
         }
         embed.seen = Some(revision);
+        let now = text.rope().to_string();
+        let host = embed.host_text.take().is_some_and(|host| host == now);
         let mut shared = bridge.lock();
-        shared.texts.insert(embed.id, text.rope().to_string());
-        if std::mem::take(&mut embed.quiet) {
+        shared.texts.insert(embed.id, now);
+        if host {
             continue;
         }
         if !shared.changed.contains(&embed.id) {

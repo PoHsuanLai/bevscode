@@ -18,8 +18,12 @@ thread_local! {
     static LISTENERS: RefCell<HashMap<EmbedId, Vec<js_sys::Function>>> = RefCell::new(HashMap::new());
     /// Editors mounted and not destroyed.
     static LIVE: Cell<u32> = const { Cell::new(0) };
-    /// The canvas of a destroyed editor, kept for the next one: under
-    /// WebGL2 the renderer can only ever draw into its first canvas.
+    /// The id of the first editor's canvas, the app's primary window, which
+    /// the app keeps for the page's lifetime.
+    static PRIMARY_CANVAS: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The primary canvas while no editor has it, kept for the next editor:
+    /// under WebGL2 the renderer can only ever draw into it, and with WebGPU
+    /// reusing it keeps its window from idling.
     static SPARE: RefCell<Option<web_sys::HtmlCanvasElement>> = const { RefCell::new(None) };
 }
 
@@ -35,6 +39,7 @@ fn bridge(first_canvas: &str) -> EmbedBridge {
         cell.borrow_mut()
             .get_or_insert_with(|| {
                 console_error_panic_hook::set_once();
+                PRIMARY_CANVAS.set(Some(first_canvas.to_string()));
                 start_app(first_canvas)
             })
             .clone()
@@ -66,16 +71,20 @@ fn call_listeners(bridge: Res<EmbedBridge>) {
     if changed.is_empty() {
         return;
     }
-    LISTENERS.with(|listeners| {
+    // Copied out first: a listener may call `onChange` or `destroy`, which
+    // change the table.
+    let called: Vec<js_sys::Function> = LISTENERS.with(|listeners| {
         let listeners = listeners.borrow();
-        for id in changed {
-            for listener in listeners.get(&id).into_iter().flatten() {
-                if let Err(err) = listener.call0(&JsValue::NULL) {
-                    error!("bevscode: an onChange listener threw {err:?}");
-                }
-            }
-        }
+        changed
+            .iter()
+            .flat_map(|id| listeners.get(id).into_iter().flatten().cloned())
+            .collect()
     });
+    for listener in called {
+        if let Err(err) = listener.call0(&JsValue::NULL) {
+            error!("bevscode: an onChange listener threw {err:?}");
+        }
+    }
 }
 
 fn new_canvas(
@@ -227,7 +236,8 @@ impl BevscodeEditor {
         self.bridge.send(EmbedCommand::Unmount { id: self.id });
         self.canvas.remove();
         LIVE.set(LIVE.get().saturating_sub(1));
-        if !MANY_EDITORS {
+        let selector = format!("#{}", self.canvas.id());
+        if PRIMARY_CANVAS.with_borrow(|primary| primary.as_deref() == Some(selector.as_str())) {
             // The app keeps this canvas's window; the next editor takes both.
             SPARE.set(Some(self.canvas));
         }

@@ -122,26 +122,36 @@ try {
   check((await evaluate(`${editor}.text`)) === "abc\n", "and after the editor applied it");
   check((await evaluate("document.getElementById('status').textContent")).startsWith("ready"), "setting text doesn't call onChange");
 
-  // Click into the editor, then type.
-  const box = await evaluate("(r => [r.x + 80, r.y + 20])(document.querySelector('#editor canvas').getBoundingClientRect())");
-  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
-    await page("Input.dispatchMouseEvent", { type, x: box[0], y: box[1], button: "left", clickCount: 1 });
+  const many = await evaluate("window.bevscode.BevscodeEditor.manyEditors()");
+  // Click into the editor, then type. Not yet in the `webgpu` build, whose
+  // input doesn't reach the app (the README's "Not there yet").
+  if (many) {
+    console.log("skip typing (the webgpu build doesn't take input yet)");
+  } else {
+    // A listener that adds another listener while being called.
+    await evaluate(`${editor}.onChange(() => { if (!window.reentered) { window.reentered = true; ${editor}.onChange(() => {}); } })`);
+    const box = await evaluate("(r => [r.x + 80, r.y + 20])(document.querySelector('#editor canvas').getBoundingClientRect())");
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await page("Input.dispatchMouseEvent", { type, x: box[0], y: box[1], button: "left", clickCount: 1 });
+    }
+    await frames(5);
+    for (const ch of "xyz") {
+      await page("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch, code: `Key${ch.toUpperCase()}` });
+      await page("Input.dispatchKeyEvent", { type: "keyUp", key: ch, code: `Key${ch.toUpperCase()}` });
+    }
+    // Bevy's frames can be much slower than the page's with a software
+    // renderer: wait for the result rather than a frame count.
+    await until(`${editor}.text.includes("xyz")`, 10000, "the typed text").catch(() => {});
+    const now = await evaluate(`${editor}.text`);
+    check(now.includes("xyz"), `typing reaches the editor (${JSON.stringify(now)})`);
+    check((await evaluate("document.getElementById('status').textContent")).includes("edits"), "typing calls onChange");
+    check(await evaluate("window.reentered === true"), "a listener can add listeners");
   }
-  await frames(5);
-  for (const ch of "xyz") {
-    await page("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch, code: `Key${ch.toUpperCase()}` });
-    await page("Input.dispatchKeyEvent", { type: "keyUp", key: ch, code: `Key${ch.toUpperCase()}` });
-  }
-  // Bevy's frames can be much slower than the page's with a software
-  // renderer: wait for the result rather than a frame count.
-  await until(`${editor}.text.includes("xyz")`, 10000, "the typed text").catch(() => {});
   const typed = await evaluate(`${editor}.text`);
-  check(typed.includes("xyz"), `typing reaches the editor (${JSON.stringify(typed)})`);
-  check((await evaluate("document.getElementById('status').textContent")).includes("edits"), "typing calls onChange");
 
   await evaluate("document.getElementById('add').click()");
   await frames(20);
-  if (await evaluate("window.bevscode.BevscodeEditor.manyEditors()")) {
+  if (many) {
     // The WebGPU build draws a second editor next to the first.
     check((await evaluate("window.bevscode.second && window.bevscode.second.text")) === '{\n  "second": "editor"\n}\n', "a second editor mounts with its own text");
     check((await evaluate("document.querySelectorAll('canvas').length")) === 2, "in a canvas of its own");

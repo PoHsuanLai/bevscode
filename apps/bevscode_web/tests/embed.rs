@@ -245,3 +245,57 @@ fn two_editors_are_independent_and_unmount_cleans_up() {
     assert!(world.get_entity(second).is_ok());
     assert!(!bridge.lock().texts.contains_key(&1));
 }
+
+/// `destroy()` then a new editor in one tick: the new editor takes the
+/// window the old one leaves, instead of a second window on its canvas.
+#[test]
+fn a_mount_in_the_same_batch_as_an_unmount_takes_its_window() {
+    let (mut app, bridge) = app();
+    let primary = app
+        .world_mut()
+        .spawn((
+            bevscode_web::embed_window("#c1".into()),
+            bevy::window::PrimaryWindow,
+        ))
+        .id();
+    mount(&bridge, 1, "a\n", None);
+    update(&mut app, 2);
+    bridge.send(EmbedCommand::Unmount { id: 1 });
+    bridge.send(EmbedCommand::Mount {
+        id: 2,
+        canvas: "#c1".into(),
+        text: "b\n".into(),
+        language: None,
+    });
+    update(&mut app, 2);
+    let second = editor(&mut app, 2).unwrap();
+    assert_eq!(app.world().get::<Embed>(second).unwrap().window, primary);
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Window>().iter(world).count(), 1);
+}
+
+/// A user's edit applied in the same frame as the host's `SetText` is still
+/// the user's: only reaching exactly the host's text is quiet.
+#[test]
+fn a_user_edit_in_the_frame_of_a_set_text_is_reported() {
+    let (mut app, bridge) = app();
+    mount(&bridge, 1, "one\n", None);
+    update(&mut app, 2);
+    let editor = editor(&mut app, 1).unwrap();
+    bridge.send(EmbedCommand::SetText {
+        id: 1,
+        text: "alpha\nbeta\n".into(),
+    });
+    // The command reaches the editor's queue; the user's edit follows it
+    // there before the frame applies both.
+    app.world_mut().run_schedule(First);
+    app.world_mut()
+        .get_mut::<CodeEditQueue>(editor)
+        .unwrap()
+        .push(CodeEdit::DeleteLine);
+    update(&mut app, 2);
+    let now = text(&app, editor);
+    assert_ne!(now, "alpha\nbeta\n");
+    assert_eq!(bridge.lock().texts[&1], now);
+    assert_eq!(bridge.lock().changed, vec![1]);
+}
