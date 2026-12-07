@@ -223,8 +223,9 @@ fn pty_size(size: &backend::TerminalSize) -> PtySize {
     PtySize {
         cols: size.cols as u16,
         rows: size.rows as u16,
-        pixel_width: size.pixel_width as u16,
-        pixel_height: size.pixel_height as u16,
+        // Physical pixels can pass u16 on a large grid at a high scale.
+        pixel_width: size.pixel_width.min(u16::MAX as usize) as u16,
+        pixel_height: size.pixel_height.min(u16::MAX as usize) as u16,
     }
 }
 
@@ -426,6 +427,21 @@ mod tests {
             .resource::<TerminalEventLoopRegistry>()
             .handles
             .is_empty());
+    }
+
+    /// Review of #62: physical pixel sizes past u16 wrapped to a small
+    /// number in the PTY's window size.
+    #[test]
+    fn a_pixel_size_past_u16_is_clamped_for_the_pty() {
+        let size = backend::TerminalSize {
+            cols: 600,
+            rows: 200,
+            pixel_width: 600 * 48 * 3,
+            pixel_height: 200 * 48,
+            dpi: 216,
+        };
+        let pty = pty_size(&size);
+        assert_eq!((pty.pixel_width, pty.pixel_height), (u16::MAX, 9600));
     }
 
     /// B5: `TerminalExited` was never written.

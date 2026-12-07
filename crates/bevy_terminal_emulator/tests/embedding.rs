@@ -109,11 +109,57 @@ fn a_view_has_a_text_cursor() {
 /// Tab order (and with it the accessibility node) comes from upstream's
 /// `SelectableText`, not from the terminal.
 #[test]
-fn a_view_is_in_tab_order() {
+fn a_view_is_in_tab_order_with_an_accessibility_node() {
     let mut app = host_app();
     let (entity, _tx) = spawn_terminal(&mut app);
     assert!(app
         .world()
         .get::<bevy::input_focus::tab_navigation::TabIndex>(entity)
         .is_some());
+    app.update();
+    assert!(app
+        .world()
+        .get::<bevy::a11y::AccessibilityNode>(entity)
+        .is_some());
+}
+
+/// B8 end to end: a view laid out at a 1.5 scale factor sizes its VT in
+/// physical pixels with a matching dpi.
+#[test]
+fn a_view_at_a_fractional_scale_sizes_its_screen() {
+    let mut app = host_app();
+    let (entity, _tx) = spawn_terminal(&mut app);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(bevy::ui::ComputedNode {
+            size: Vec2::new(1200.0, 900.0),
+            inverse_scale_factor: 1.0 / 1.5,
+            ..default()
+        });
+    app.update();
+    let size = app.world().get::<TerminalScreen>(entity).unwrap().size;
+    assert_eq!(size.dpi, 108);
+    assert!(size.cols > 20, "resized to the node: {size:?}");
+    assert_eq!(size.pixel_width % size.cols, 0);
+}
+
+/// Review of #62: `TerminalResize` multiplied in u16, which overflows with
+/// physical cell sizes.
+#[test]
+fn a_wide_resize_does_not_overflow() {
+    let mut app = host_app();
+    let (entity, _tx) = spawn_terminal(&mut app);
+    {
+        let mut screen = app.world_mut().get_mut::<TerminalScreen>(entity).unwrap();
+        screen.size.pixel_width = 20 * 16;
+        screen.size.pixel_height = 4 * 32;
+    }
+    app.world_mut().write_message(TerminalResize {
+        entity,
+        cols: 4096,
+        rows: 4,
+    });
+    app.update();
+    let size = app.world().get::<TerminalScreen>(entity).unwrap().size;
+    assert_eq!((size.cols, size.pixel_width), (4096, 4096 * 16));
 }

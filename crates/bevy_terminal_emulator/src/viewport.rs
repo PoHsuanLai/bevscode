@@ -55,6 +55,21 @@ pub(crate) fn terminal_size(
     }
 }
 
+/// Give `screen` the size `new`. The VT is resized only when the grid
+/// changes: wezterm's resize also resets the scroll margins, so a pixel- or
+/// dpi-only change (a new scale factor or font size) would break a running
+/// tmux or vim. That change still reaches `screen.size`, and from there the
+/// PTY (whose `SIGWINCH` lets the app redraw).
+pub(crate) fn resize_screen(screen: &mut TerminalScreen, new: backend::TerminalSize) {
+    if screen.size == new {
+        return;
+    }
+    if (screen.size.cols, screen.size.rows) != (new.cols, new.rows) {
+        screen.vt.lock().resize(new);
+    }
+    screen.size = new;
+}
+
 #[derive(bevy::ecs::query::QueryData)]
 #[query_data(mutable)]
 pub(crate) struct TerminalSizeRow {
@@ -89,12 +104,9 @@ pub(crate) fn sync_terminal_size(
             line_height,
             computed.inverse_scale_factor(),
         );
-        if screen.size == new_size {
-            continue;
+        if screen.size != new_size {
+            resize_screen(screen, new_size);
         }
-
-        screen.vt.lock().resize(new_size);
-        screen.size = new_size;
     }
 }
 
@@ -111,5 +123,31 @@ mod tests {
         assert_eq!((size.pixel_width, size.pixel_height), (80 * 12, 24 * 24));
         let size = terminal_size(80, 24, 8.0, 16.0, 1.0);
         assert_eq!((size.dpi, size.pixel_width), (72, 640));
+    }
+
+    /// Review of #62: a pixel-only resize (new scale factor, same grid)
+    /// reset the VT's scroll margins under a running full-screen app.
+    #[test]
+    fn a_pixel_only_resize_keeps_the_scroll_region() {
+        use std::sync::Arc;
+        let size = terminal_size(10, 4, 8.0, 16.0, 1.0);
+        let config = Arc::new(backend::DefaultConfig::default());
+        let (mut screen, _input) = TerminalScreen::new(size, config, Box::new(std::io::sink()));
+        // Rows a..d, then a scroll region over rows 2-3, cursor on row 3.
+        screen
+            .vt
+            .lock()
+            .advance_bytes(b"a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[3;1H");
+        resize_screen(&mut screen, terminal_size(10, 4, 8.0, 16.0, 0.5));
+        assert_eq!(screen.size.dpi, 144, "the new size is kept");
+        // A line feed at the region's bottom scrolls only the region.
+        screen.vt.lock().advance_bytes(b"\n");
+        let mut lines = Vec::new();
+        screen
+            .vt
+            .lock()
+            .screen()
+            .for_each_phys_line(|_, line| lines.push(line.as_str().trim_end().to_string()));
+        assert_eq!(lines, ["a", "c", "", "d"]);
     }
 }

@@ -1146,7 +1146,9 @@ the way span decorations are.
 - **Fixed:** a fractional scale factor (1.5) was truncated to 1. The VT's
   pixel sizes are now physical, like xterm's, and its `dpi` is 72 × the
   scale factor, the basis wezterm's cell-size report divides by. A change
-  of scale factor alone now resizes the VT. (B8)
+  of scale factor alone updates the size and the PTY's window size; the VT
+  grid is resized only when its columns or rows change, so a running
+  tmux or vim keeps its scroll region. (B8)
 - `TerminalView` requires an I-beam `EntityCursor`
   (`bevy::picking::cursor`); the host's `CursorIconPlugin` (or Feathers)
   shows it on hover. Tab order and the accessibility node come from
