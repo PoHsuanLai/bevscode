@@ -50,11 +50,11 @@ fn tree_sitter_provides(folding: &crate::settings::Folding) -> bool {
 /// step ([`apply_fold_detect_tasks`]) writes the result back on the
 /// main thread, preserving prior `is_folded` flags.
 ///
-/// Single-flight per editor: while a task is in flight for `entity`,
-/// `Changed<SyntaxTree>` cycles on that entity are ignored until the
-/// in-flight task lands. The check we then run in `apply` (`tree_version`
-/// equality) catches the case where another tree version arrived during
-/// the walk and re-spawns naturally on the next tick.
+/// Single-flight per editor: while a task is in flight for `entity`, no
+/// other is spawned. Every editor is checked each frame against the tree
+/// version its ranges came from, so a tree that arrived during a walk, or
+/// a walk discarded because the text moved on, is detected again once the
+/// task lands.
 type FoldDetectQuery<'w, 's> = Query<
     'w,
     's,
@@ -66,13 +66,7 @@ type FoldDetectQuery<'w, 's> = Query<
         &'static bevy_tree_sitter::ParseSourceComp,
         &'static crate::settings::Folding,
     ),
-    (
-        With<CodeEditor>,
-        Or<(
-            Changed<bevy_tree_sitter::SyntaxTree>,
-            Changed<crate::settings::Folding>,
-        )>,
-    ),
+    With<CodeEditor>,
 >;
 
 pub(crate) fn spawn_fold_detect_tasks(
@@ -84,6 +78,11 @@ pub(crate) fn spawn_fold_detect_tasks(
 
     for (entity, version, buffer, syntax_tree, parse_source, folding) in editor_query.iter() {
         if !tree_sitter_provides(folding) {
+            // Another provider owns the ranges now: detect afresh if this
+            // editor comes back to tree-sitter.
+            if version.is_some_and(|v| v.0.is_some()) {
+                commands.entity(entity).insert(TreeFoldsVersion(None));
+            }
             continue;
         }
         if busy.contains(&entity) {
@@ -164,8 +163,10 @@ pub(crate) fn apply_fold_detect_tasks(
 /// [`FoldRanges`] whenever its text or settings change.
 #[allow(clippy::type_complexity)]
 pub(crate) fn find_indentation_folds(
+    mut trees_removed: RemovedComponents<bevy_tree_sitter::SyntaxTree>,
     mut editors: Query<
         (
+            Entity,
             Ref<InstancedText<RopeBuffer>>,
             Ref<crate::settings::Folding>,
             Ref<crate::settings::Indentation>,
@@ -176,8 +177,14 @@ pub(crate) fn find_indentation_folds(
     >,
 ) {
     use crate::settings::FoldingStrategy;
-    for (buffer, folding, indentation, has_tree, mut ranges) in &mut editors {
-        if !buffer.is_changed() && !folding.is_changed() && !indentation.is_changed() {
+    // An editor that lost its grammar falls back to indentation now.
+    let lost_tree: bevy::platform::collections::HashSet<Entity> = trees_removed.read().collect();
+    for (entity, buffer, folding, indentation, has_tree, mut ranges) in &mut editors {
+        if !buffer.is_changed()
+            && !folding.is_changed()
+            && !indentation.is_changed()
+            && !lost_tree.contains(&entity)
+        {
             continue;
         }
         let provides = folding.enabled
@@ -257,7 +264,14 @@ pub(crate) fn apply_fold_ranges(
             &crate::settings::Indentation,
             &InstancedText<RopeBuffer>,
         ),
-        (With<CodeEditor>, Changed<FoldRanges>),
+        (
+            With<CodeEditor>,
+            Or<(
+                Changed<FoldRanges>,
+                Changed<crate::settings::Folding>,
+                Changed<crate::settings::Indentation>,
+            )>,
+        ),
     >,
 ) {
     for (ranges, mut fold_state, folding, indentation, buffer) in &mut editors {
@@ -270,14 +284,16 @@ pub(crate) fn apply_fold_ranges(
         let rope = buffer.rope();
         let tab_size = indentation.tab_size.max(1) as usize;
         let limit = folding.max_regions as usize;
+        let last_line = rope.len_lines().saturating_sub(1);
         let mut regions: Vec<FoldRegion> = ranges
             .iter()
-            .filter(|r| r.end_line > r.start_line && r.start_line < rope.len_lines())
-            .map(|r| FoldRegion {
+            .map(|r| (r, r.end_line.min(last_line)))
+            .filter(|&(r, end_line)| end_line > r.start_line)
+            .map(|(r, end_line)| FoldRegion {
                 start_line: r.start_line,
-                end_line: r.end_line.min(rope.len_lines().saturating_sub(1)),
+                end_line,
                 is_folded: prior
-                    .get(&(r.start_line, r.end_line))
+                    .get(&(r.start_line, end_line))
                     .copied()
                     .unwrap_or(first && folding.imports_by_default && r.kind == FoldKind::Imports),
                 kind: r.kind,
@@ -292,7 +308,9 @@ pub(crate) fn apply_fold_ranges(
         if fold_state.regions != regions {
             fold_state.regions = regions;
         }
-        if first {
+        // The first list with something in it counts as the first fill: an
+        // editor's ranges start empty until a provider has run.
+        if first && !ranges.is_empty() {
             fold_state.bypass_change_detection().filled = true;
         }
     }
@@ -650,6 +668,113 @@ mod tests {
             .insert(FoldRanges(vec![imports(0), imports(3)]));
         app.update();
         assert_eq!(regions(&app, editor), [(0, 1, true), (3, 4, false)]);
+    }
+
+    #[test]
+    fn imports_fold_by_default_when_ranges_arrive_after_an_empty_start() {
+        let mut app = App::new();
+        app.add_systems(Update, apply_fold_ranges);
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("use a;\nuse b;\n")),
+                Folding {
+                    imports_by_default: true,
+                    strategy: FoldingStrategy::Provided,
+                    ..default()
+                },
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(editor)
+            .insert(FoldRanges(vec![FoldRange {
+                start_line: 0,
+                end_line: 1,
+                kind: FoldKind::Imports,
+            }]));
+        app.update();
+        assert_eq!(regions(&app, editor), [(0, 1, true)]);
+    }
+
+    #[test]
+    fn a_range_clamped_to_one_line_is_dropped() {
+        let mut app = App::new();
+        app.add_systems(Update, apply_fold_ranges);
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("a\nb\nc\nd")),
+                FoldRanges(vec![FoldRange {
+                    start_line: 3,
+                    end_line: 10,
+                    kind: FoldKind::Block,
+                }]),
+            ))
+            .id();
+        app.update();
+        assert!(regions(&app, editor).is_empty());
+    }
+
+    #[test]
+    fn lowering_max_regions_re_merges() {
+        let (mut app, editor) = app_with("a:\n    b\nc:\n    d\n");
+        assert_eq!(regions(&app, editor).len(), 2);
+        app.world_mut()
+            .get_mut::<Folding>(editor)
+            .unwrap()
+            .max_regions = 1;
+        app.update();
+        assert_eq!(regions(&app, editor), [(0, 1, false)]);
+    }
+
+    #[test]
+    fn an_editor_that_loses_its_grammar_folds_by_indentation() {
+        let mut app = App::new();
+        app.add_systems(Update, (find_indentation_folds, apply_fold_ranges).chain());
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("a:\n    b\n")),
+                bevy_tree_sitter::SyntaxTree::default(),
+            ))
+            .id();
+        app.update();
+        assert!(regions(&app, editor).is_empty());
+        app.world_mut()
+            .entity_mut(editor)
+            .remove::<bevy_tree_sitter::SyntaxTree>();
+        app.update();
+        assert_eq!(regions(&app, editor), [(0, 1, false)]);
+    }
+
+    #[test]
+    fn leaving_tree_sitter_forgets_the_tree_version() {
+        let mut app = App::new();
+        app.add_systems(Update, spawn_fold_detect_tasks);
+        let editor = app
+            .world_mut()
+            .spawn((
+                CodeEditor,
+                InstancedText::<RopeBuffer>::new(RopeBuffer::new("a\n")),
+                bevy_tree_sitter::SyntaxTree::default(),
+                bevy_tree_sitter::ParseSourceComp::new(
+                    crate::plugin::syntax_highlighting::EditorParseSource {
+                        buf: Default::default(),
+                    },
+                ),
+                TreeFoldsVersion(Some(5)),
+                Folding {
+                    strategy: FoldingStrategy::Indentation,
+                    ..default()
+                },
+            ))
+            .id();
+        app.update();
+        assert_eq!(app.world().get::<TreeFoldsVersion>(editor).unwrap().0, None);
     }
 
     #[test]
