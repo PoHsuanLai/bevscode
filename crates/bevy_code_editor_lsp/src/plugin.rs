@@ -319,14 +319,16 @@ fn supports(
     move |In(editor), servers| servers.get(editor).is_ok_and(feature)
 }
 
+type EditableDocuments<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Caps, &'static bevy_code_editor::settings::Misc),
+    With<bevy_lsp::LspDocument>,
+>;
+
 /// [`supports`], for a feature that changes the text: not in a read-only
 /// editor.
-fn supports_edit(
-    feature: fn(&Caps) -> bool,
-) -> impl Fn(
-    In<Entity>,
-    Query<(&Caps, &bevy_code_editor::settings::Misc), With<bevy_lsp::LspDocument>>,
-) -> bool {
+fn supports_edit(feature: fn(&Caps) -> bool) -> impl Fn(In<Entity>, EditableDocuments) -> bool {
     move |In(editor), servers| {
         servers
             .get(editor)
