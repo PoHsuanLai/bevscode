@@ -44,7 +44,7 @@ fn editor(app: &mut App) -> Entity {
 }
 
 /// The text anchors under `editor`, and the card under each.
-fn cards(app: &mut App, editor: Entity) -> Vec<(Entity, Entity)> {
+pub(super) fn cards(app: &mut App, editor: Entity) -> Vec<(Entity, Entity)> {
     let world = app.world_mut();
     let mut anchors = world.query::<(Entity, &TextAnchor, &ChildOf)>();
     let anchors: Vec<Entity> = anchors
@@ -67,7 +67,7 @@ fn cards(app: &mut App, editor: Entity) -> Vec<(Entity, Entity)> {
         .collect()
 }
 
-fn the_card(app: &mut App, editor: Entity) -> (Entity, Entity) {
+pub(super) fn the_card(app: &mut App, editor: Entity) -> (Entity, Entity) {
     let cards = cards(app, editor);
     assert_eq!(cards.len(), 1, "one popup shown");
     cards[0]
@@ -401,7 +401,7 @@ fn the_wheel_scrolls_a_long_completion_list() {
     assert_eq!(first_row(&mut app).1, 2);
 }
 
-fn hover(content: &str, kind: MarkupKind) -> HoverContentView {
+pub(super) fn hover(content: &str, kind: MarkupKind) -> HoverContentView {
     HoverContentView {
         content: content.into(),
         kind,
@@ -755,6 +755,11 @@ fn removing_the_popup_state_takes_its_card() {
 
 /// The editor, the adapter and Bevy's UI and picking, without a window.
 fn pipeline_app() -> App {
+    pipeline_app_with(|_| {})
+}
+
+/// [`pipeline_app`] with what `add` adds before the plugins finish.
+pub(super) fn pipeline_app_with(add: impl FnOnce(&mut App)) -> App {
     use bevy::time::TimePlugin;
     let mut app = App::new();
     app.add_plugins(MinimalPlugins.build().disable::<TimePlugin>());
@@ -788,6 +793,7 @@ fn pipeline_app() -> App {
             bevy_instanced_text_editor::InstancedTextEditPlugin,
             bevy_lsp::LspPlugin,
         ));
+    add(&mut app);
     app.finish();
     app.cleanup();
     app

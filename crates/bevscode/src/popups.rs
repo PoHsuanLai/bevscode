@@ -15,6 +15,7 @@ use bevy::ecs::entity::EntityHashMap;
 use bevy::feathers::palette;
 use bevy::feathers::tokens::{LISTROW_BG_SELECTED, MENU_BG, MENU_BORDER, TEXT_DIM, TEXT_MAIN};
 use bevy::input::mouse::MouseScrollUnit;
+use bevy::input_focus::AcquireFocus;
 use bevy::picking::events::{
     PointerClick, PointerEnter, PointerLeave, PointerMove, PointerPress, PointerScroll,
 };
@@ -29,13 +30,14 @@ use bevy_code_editor::popup::TextAnchor;
 use bevy_code_editor::prelude::{CodeEditor, CursorState};
 use bevy_code_editor_lsp::commands::ApplyCodeAction;
 use bevy_code_editor_lsp::lsp_ui::{
-    CodeActionGroup, HoverLifecycle, LspCodeActionsPopup, LspHoverPopup, LspRenamePopup,
+    CodeActionGroup, HoverLifecycle, HoverText, LspCodeActionsPopup, LspHoverPopup, LspRenamePopup,
     LspSignatureHelpPopup, RenameField,
 };
 use bevy_code_editor_lsp::settings::LspConfig;
 use bevy_markdown::{MarkdownFonts, MarkdownSource};
 use lsp_types::{MarkupKind, ParameterLabel, SignatureInformation};
 
+use crate::fields::selectable_text;
 use crate::sync::{PlainCodeBlocks, ThemedBackground, ThemedBorder, ThemedMarkdown, ThemedText};
 use crate::tokens::{DIAGNOSTIC_ERROR, DIAGNOSTIC_HINT, DIAGNOSTIC_INFO, DIAGNOSTIC_WARNING};
 
@@ -275,6 +277,8 @@ fn spawn_card<M: PopupView>(
     // would move the caret, ask for a hover behind the card, or scroll it).
     card.observe(|mut press: On<PointerPress>| press.propagate(false))
         .observe(|mut moved: On<PointerMove>| moved.propagate(false))
+        // Nor is focus: a press beside a card's text field leaves it there.
+        .observe(|mut acquire: On<AcquireFocus>| acquire.propagate(false))
         .observe(scroll_card);
     M::observe_card(&mut card, editor);
     card.with_children(|card| M::spawn(content, cx, card));
@@ -717,11 +721,7 @@ impl PopupView for LspHoverPopup {
 
     fn spawn(content: &HoverContent, cx: &CardCx, card: &mut ChildSpawnerCommands) {
         for (severity, line) in &content.diagnostics {
-            card.spawn((
-                Text::new(line.clone()),
-                cx.font(),
-                diagnostic_text(*severity),
-            ));
+            hover_text(card, line, cx, diagnostic_text(*severity));
         }
         let Some((answer, markdown)) = &content.answer else {
             return;
@@ -753,7 +753,7 @@ impl PopupView for LspHoverPopup {
                 PlainCodeBlocks,
             ));
         } else {
-            card.spawn((Text::new(answer.clone()), cx.font(), main_text()));
+            hover_text(card, answer, cx, main_text());
         }
     }
 
@@ -777,6 +777,15 @@ impl PopupView for LspHoverPopup {
             },
         );
     }
+}
+
+/// Text of a hover that can be selected and copied. (Markdown can't yet:
+/// Bevy's `Text`, which it is made of, has no selection.)
+fn hover_text(card: &mut ChildSpawnerCommands, text: &str, cx: &CardCx, color: ThemedText) {
+    let input = selectable_text(card, text, cx.font(), color);
+    card.commands()
+        .entity(input)
+        .insert(HoverText { editor: cx.editor });
 }
 
 /// A signature's label and the bytes of its active parameter.

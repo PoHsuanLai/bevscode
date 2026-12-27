@@ -4,6 +4,7 @@ pub mod capabilities;
 pub mod commands;
 pub mod completion;
 pub mod event_listeners;
+pub mod hover_text;
 pub mod interceptors;
 pub mod keyboard;
 pub mod lifecycle;
@@ -31,7 +32,7 @@ pub mod prelude {
     };
 
     pub use super::state::{
-        group_code_actions, CodeActionGroup, LspCodeActionsPopup, LspDebounceTimers,
+        group_code_actions, CodeActionGroup, HoverText, LspCodeActionsPopup, LspDebounceTimers,
         LspDidChangeBatcher, LspDocumentHighlights, LspHoverPopup, LspInlayHints, LspRenamePopup,
         LspSignatureHelpPopup, PendingLspRequest, RenameField,
     };
@@ -62,7 +63,7 @@ pub use lifecycle::{
 pub use server_requests::LspWorkspaceSettings;
 pub use session::{attach_lsp, DocumentSaved, LspReady};
 pub use state::{
-    group_code_actions, CodeActionGroup, LspCodeActionsPopup, LspDebounceTimers,
+    group_code_actions, CodeActionGroup, HoverText, LspCodeActionsPopup, LspDebounceTimers,
     LspDidChangeBatcher, LspDocumentHighlights, LspHoverPopup, LspInlayHints, LspRenamePopup,
     LspSignatureHelpPopup, PendingLspRequest, RenameField,
 };

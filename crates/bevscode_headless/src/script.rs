@@ -14,6 +14,7 @@
 //! move 400 300             # the pointer, in the window's logical pixels
 //! click 400 300            # move, press and release the primary button
 //! rclick 400 300           # the same with the secondary button
+//! drag 400 300 500 300     # press at the first point, release at the second
 //! wheel -3                 # lines, at the pointer (negative scrolls down)
 //! shot completion.png      # save a frame
 //! ```
@@ -50,6 +51,7 @@ pub(crate) enum Step {
     Type(String),
     Move(Vec2),
     Click(Vec2, PointerButton),
+    Drag(Vec2, Vec2),
     Wheel(f32),
     Shot(PathBuf),
 }
@@ -111,6 +113,16 @@ fn parse_step(line: &str) -> Result<Step, String> {
         "move" => Ok(Step::Move(point(rest)?)),
         "click" => Ok(Step::Click(point(rest)?, PointerButton::Primary)),
         "rclick" => Ok(Step::Click(point(rest)?, PointerButton::Secondary)),
+        "drag" => {
+            let numbers = rest
+                .split_whitespace()
+                .map(number)
+                .collect::<Result<Vec<_>, _>>()?;
+            match numbers[..] {
+                [x0, y0, x1, y1] => Ok(Step::Drag(Vec2::new(x0, y0), Vec2::new(x1, y1))),
+                _ => Err("`drag` takes two points, x0 y0 x1 y1".into()),
+            }
+        }
         "wheel" => Ok(Step::Wheel(number(rest)?)),
         "shot" if !rest.is_empty() => Ok(Step::Shot(PathBuf::from(rest))),
         "shot" => Err("`shot` takes a file name".into()),
@@ -216,6 +228,8 @@ struct ScriptRun {
     /// The current step has done its first frame (a key or click is half
     /// way).
     begun: bool,
+    /// Frames the current step has done.
+    frame: u32,
     pointer: Vec2,
     /// Shots taken but not saved yet.
     saving: usize,
@@ -256,8 +270,10 @@ fn advance(world: &mut World) -> Result<(), String> {
             run.index += 1;
             run.since = 0.0;
             run.begun = false;
+            run.frame = 0;
         } else {
             run.begun = true;
+            run.frame += 1;
         }
         Ok(())
     })
@@ -321,6 +337,18 @@ fn do_step(world: &mut World, run: &mut ScriptRun, step: &Step) -> Result<bool, 
             }
             pointer(world, run, *at, Some(action))?;
             Ok(run.begun)
+        }
+        // The pointer rests on the start for a frame, so picking has what
+        // is under it, then presses, moves and releases, a frame each.
+        Step::Drag(from, to) => {
+            let button = PointerButton::Primary;
+            match run.frame {
+                0 => pointer(world, run, *from, None)?,
+                1 => pointer(world, run, *from, Some(PointerAction::Press(button)))?,
+                2 => pointer(world, run, *to, None)?,
+                _ => pointer(world, run, *to, Some(PointerAction::Release(button)))?,
+            }
+            Ok(run.frame >= 3)
         }
         Step::Wheel(lines) => {
             let at = run.pointer;
@@ -434,6 +462,11 @@ mod tests {
             Step::Type(" a #1 ".into())
         );
         assert!(Script::parse("click 1").is_err());
+        assert_eq!(
+            Script::parse("drag 1 2 3 4").unwrap().steps[0].1,
+            Step::Drag(Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0))
+        );
+        assert!(Script::parse("drag 1 2 3").is_err());
         assert!(Script::parse("key ctrl+nope").is_err());
     }
 
@@ -474,6 +507,36 @@ mod tests {
             .into_iter()
             .map(|k| (k.key_code, k.state))
             .collect()
+    }
+
+    /// A drag presses at its start and releases at its end, moving between.
+    #[test]
+    fn a_drag_goes_from_its_start_to_its_end() {
+        let mut app = app("drag 10 20 50 20");
+        let mut reader = Reader::<PointerInput>::new();
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            app.update();
+            seen.extend(reader.read(&app));
+        }
+        let button = PointerButton::Primary;
+        let seen: Vec<_> = seen
+            .into_iter()
+            .map(|p| (p.location.position, format!("{:?}", p.action)))
+            .collect();
+        let (from, to) = (Vec2::new(10.0, 20.0), Vec2::new(50.0, 20.0));
+        assert_eq!(
+            seen,
+            [
+                (from, format!("{:?}", PointerAction::Move { delta: from })),
+                (from, format!("{:?}", PointerAction::Press(button))),
+                (
+                    to,
+                    format!("{:?}", PointerAction::Move { delta: to - from })
+                ),
+                (to, format!("{:?}", PointerAction::Release(button))),
+            ]
+        );
     }
 
     /// A chord is down for a frame (the keymap sees it held), then up.

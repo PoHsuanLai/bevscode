@@ -18,6 +18,9 @@ pub struct PopupLifecycleData {
     /// The pointer is over the drawn popup: whoever draws it sets this, so
     /// the dismiss timer leaves it open.
     pub pointer_in_popup: bool,
+    /// Something in the drawn popup has input focus (its text is being
+    /// selected): it stays open wherever the pointer goes.
+    pub focused: bool,
     pub dismiss_after: Option<Timer>,
     pub hot_zone: Option<Range>,
 }
@@ -47,6 +50,13 @@ impl PopupLifecycleData {
         self.hot_zone = None;
         self.dismiss_after = None;
         self.pointer_in_popup = false;
+        self.focused = false;
+    }
+
+    /// The popup is in use, under the pointer or with focus in it, so
+    /// neither the pointer's moves nor the dismiss timer close it.
+    pub fn held(&self) -> bool {
+        self.pointer_in_popup || self.focused
     }
 
     /// Returns `true` when a response with `id` should supersede whatever is
