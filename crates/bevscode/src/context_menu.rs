@@ -21,7 +21,8 @@ use bevy::ui::OverrideClip;
 use bevy::ui_widgets::popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide};
 use bevy::ui_widgets::{MenuFocusState, MenuItem, MenuPopup};
 use bevy_code_editor::context_menu::{
-    ContextMenuItem, EditorContextMenu, EditorContextMenuEntries,
+    ContextMenuItem, ContextMenuSystems, EditorContextMenu, EditorContextMenuEntries,
+    ShownContextMenuEntries,
 };
 use bevy_code_editor::popup::TextAnchor;
 use bevy_code_editor::prelude::{CodeEditor, CursorState};
@@ -46,6 +47,7 @@ const ROW_HEIGHT: f32 = 24.0;
 type MenuEditor<'a> = (
     Entity,
     Ref<'a, EditorContextMenu>,
+    Ref<'a, ShownContextMenuEntries>,
     &'a CursorState,
     &'a ComputedNode,
     Option<&'a TextFont>,
@@ -72,7 +74,8 @@ pub(crate) fn sync_context_menus(
             Some((child_of.parent(), (anchor, card?)))
         })
         .collect();
-    for (editor, menu, cursor, computed, font) in &editors {
+    for (editor, menu, listed, cursor, computed, font) in &editors {
+        let relisted = listed.is_changed() || entries.is_changed();
         let shown = existing.remove(&editor);
         let EditorContextMenu::Open { at } = *menu else {
             if let Some((anchor, _)) = shown {
@@ -80,11 +83,11 @@ pub(crate) fn sync_context_menus(
             }
             continue;
         };
-        if !menu.is_changed() && !entries.is_changed() && shown.is_some() {
+        if !menu.is_changed() && !relisted && shown.is_some() {
             continue;
         }
         let anchor = match shown {
-            Some((anchor, card)) if !entries.is_changed() => {
+            Some((anchor, card)) if !relisted => {
                 if let Ok(mut state) = popups.get_mut(card) {
                     *state = MenuFocusState::Opening(NavAction::First);
                 }
@@ -95,7 +98,7 @@ pub(crate) fn sync_context_menus(
                     commands.entity(anchor).despawn();
                 }
                 let font = font.map(|f| f.font.clone()).unwrap_or_default();
-                spawn_menu(&mut commands, editor, &entries, font)
+                spawn_menu(&mut commands, editor, &entries, &listed, font)
             }
         };
         place(&mut commands, anchor, at, cursor, computed);
@@ -137,6 +140,7 @@ fn spawn_menu(
     commands: &mut Commands,
     editor: Entity,
     entries: &EditorContextMenuEntries,
+    listed: &ShownContextMenuEntries,
     font: FontSource,
 ) -> Entity {
     let font = TextFont {
@@ -209,7 +213,11 @@ fn spawn_menu(
         .observe(|mut moved: On<PointerMove>| moved.propagate(false));
     card.with_children(|card| {
         let mut group = None;
-        for (index, entry) in entries.in_order() {
+        let listed = listed
+            .0
+            .iter()
+            .filter_map(|&i| Some((i, entries.0.get(i)?)));
+        for (index, entry) in listed {
             if group.is_some_and(|g| g != entry.group) {
                 card.spawn((
                     ContextMenuSeparator,
@@ -302,6 +310,7 @@ pub(crate) fn add_systems(app: &mut App, set: impl SystemSet + Copy) {
                 // menu spawned after visibility propagates would close in
                 // the frame it opens.
                 sync_context_menus
+                    .after(ContextMenuSystems::Entries)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
                 highlight_context_menu_items,
             )

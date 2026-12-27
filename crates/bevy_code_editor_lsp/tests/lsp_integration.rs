@@ -2816,6 +2816,46 @@ fn the_context_menu_has_the_language_server_entries() {
     );
 }
 
+/// The server's entries are listed for an editor whose server has them, and
+/// those that change the text not in a read-only one.
+#[test]
+fn the_context_menu_lists_what_the_server_can_do() {
+    use bevy_code_editor::context_menu::{
+        EditorContextMenuEntries, OpenContextMenu, ShownContextMenuEntries,
+    };
+    use bevy_lsp::LspServerCapabilities as Caps;
+    use lsp_types::{OneOf, ServerCapabilities};
+
+    let mut app = make_editor_lsp_app();
+    let editor = spawn_focused_code_editor(&mut app, "fn f() {}");
+    let listed = |app: &mut App| -> Vec<&'static str> {
+        app.world_mut().trigger(OpenContextMenu { entity: editor });
+        app.update();
+        let entries = app.world().resource::<EditorContextMenuEntries>();
+        let shown = app.world().get::<ShownContextMenuEntries>(editor).unwrap();
+        shown.0.iter().map(|&i| entries.0[i].id).collect()
+    };
+    let clipboard = ["editor.cut", "editor.copy", "editor.paste"];
+    assert_eq!(listed(&mut app), clipboard, "no server");
+
+    let mut caps = Caps::new();
+    caps.set(ServerCapabilities {
+        definition_provider: Some(OneOf::Left(true)),
+        rename_provider: Some(OneOf::Left(true)),
+        document_formatting_provider: Some(OneOf::Left(true)),
+        ..Default::default()
+    });
+    app.world_mut().entity_mut(editor).insert(caps);
+    let edits = ["lsp.goto_definition", "lsp.rename", "lsp.format_document"];
+    assert_eq!(listed(&mut app), [&edits[..], &clipboard[..]].concat());
+
+    app.world_mut()
+        .get_mut::<bevy_code_editor::settings::Misc>(editor)
+        .unwrap()
+        .read_only = true;
+    assert_eq!(listed(&mut app), ["lsp.goto_definition", "editor.copy"]);
+}
+
 /// Any press on the text closes the hover: a right-click opens the context
 /// menu where the hover was (it stayed open over the menu).
 #[test]

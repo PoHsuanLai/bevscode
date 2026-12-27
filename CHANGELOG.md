@@ -1621,6 +1621,15 @@ of a Fira Mono that Bevy already ships.
   which has no selection.
 - `bevscode_headless` scripts have a `drag x0 y0 x1 y1` step.
 
+### Context menu entries with conditions
+
+- An entry is listed only where it can do something: the language server's
+  need a server with that feature, and Cut, Paste, Rename, Format and Quick
+  Fix an editor that isn't read-only. The menu used to list them all.
+- `App::show_context_menu_entry_when(id, condition)` gives an entry a
+  condition, asked with the editor each time its menu opens. A menu with
+  nothing to list doesn't open.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1948,3 +1957,6 @@ of a Fira Mono that Bevy already ships.
   `pointer_in_popup` alone used to decide. A host drawing its own hover can
   mark a read-only `TextInput` `HoverText { editor }`, inside a node of its
   own, for the same behaviour.
+- `ContextMenuEntry` has a `when` field. A host drawing the menu itself lists
+  the editor's `ShownContextMenuEntries` (after `ContextMenuSystems::Entries`)
+  instead of `EditorContextMenuEntries::in_order`.
