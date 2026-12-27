@@ -351,3 +351,35 @@ fn a_new_palette_recolours_visible_text() {
     app.update();
     assert_eq!(red_of(&app), new_red);
 }
+
+/// Selected text is drawn as selected: upstream paints a selection only on
+/// a view with `SelectionHighlight`, which the terminal lacked, so dragging
+/// over output showed nothing.
+#[test]
+fn a_selection_is_drawn() {
+    use bevy_instanced_text::{SelectionState, SelectionUnderlays};
+
+    let mut app = host_app();
+    let (entity, tx) = spawn_terminal(&mut app);
+    app.world_mut().entity_mut(entity).insert(ComputedNode {
+        size: Vec2::new(200.0, 100.0),
+        inverse_scale_factor: 1.0,
+        ..default()
+    });
+    tx.send(b"hello\r\nworld".to_vec()).unwrap();
+    app.update();
+    app.update();
+    let painted = |app: &App| {
+        app.world()
+            .get::<SelectionUnderlays>(entity)
+            .map_or(0, |rects| rects.0.len())
+    };
+    assert_eq!(painted(&app), 0);
+    app.world_mut()
+        .get_mut::<SelectionState>(entity)
+        .unwrap()
+        .selections
+        .set_selection(4usize, 0usize);
+    app.update();
+    assert_eq!(painted(&app), 1, "one row is selected");
+}
