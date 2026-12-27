@@ -340,6 +340,11 @@ fn a_hover_closes_when_focus_leaves_it() {
     assert_eq!(focus(&app), Some(texts[1]), "the card itself takes none");
     assert!(shown(&app, editor));
 
+    // Even with the pointer still on the card (a key moved focus).
+    app.world_mut()
+        .get_mut::<HoverLifecycle>(editor)
+        .unwrap()
+        .pointer_in_popup = true;
     let elsewhere = app.world_mut().spawn_empty().id();
     app.world_mut()
         .resource_mut::<InputFocus>()
@@ -348,6 +353,30 @@ fn a_hover_closes_when_focus_leaves_it() {
     assert!(!shown(&app, editor));
     app.update();
     assert_eq!(focus(&app), Some(elsewhere), "focus isn't taken back");
+}
+
+/// A selection dragged into the part of a long hover its card clips
+/// scrolls the card there; the wheel then isn't fought.
+#[test]
+fn selecting_past_a_long_cards_edge_scrolls_it() {
+    let (mut app, editor) = app();
+    let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+    show(&mut app, editor, &[], &lines.join("\n"));
+    let text = fields::<HoverText>(&mut app)[0];
+    let (_, card) = the_card(&mut app, editor);
+    let scroll = |app: &App| app.world().get::<ScrollPosition>(card).unwrap().y;
+    let (left, _) = ends(&app, text);
+    press(&mut app, text, left, 1);
+    settle(&mut app);
+    assert_eq!(scroll(&app), 0.0, "what is pressed is in view");
+    let shown = app.world().get::<ComputedNode>(card).unwrap().size().y;
+    drag(&mut app, text, left, left + Vec2::new(0.0, shown + 60.0));
+    settle(&mut app);
+    let scrolled = scroll(&app);
+    assert!(scrolled > 30.0, "followed the drag: {scrolled}");
+    app.world_mut().get_mut::<ScrollPosition>(card).unwrap().y = 5.0;
+    settle(&mut app);
+    assert_eq!(scroll(&app), 5.0, "scrolled away by the wheel");
 }
 
 /// New content rebuilds the card under a focused text: the editor gets the

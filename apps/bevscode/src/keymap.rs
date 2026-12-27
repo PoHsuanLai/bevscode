@@ -18,6 +18,7 @@ use bevy_code_editor_lsp::commands::{
     FindReferences, FormatDocument, GotoDefinition, RenameSymbol, RequestCodeActions, RequestHover,
     RequestSignatureHelp,
 };
+use bevy_code_editor_lsp::lsp_ui::HoverText;
 use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue};
 use bevy_terminal_emulator::prelude::TerminalView;
 use leafwing_input_manager::prelude::*;
@@ -103,12 +104,14 @@ pub fn default_keymap() -> InputMap<IdeAction> {
         .with(ToggleTerminal, ctrl(KeyCode::Backquote))
 }
 
-/// Send the actions pressed this frame to the focused editor.
+/// Send the actions pressed this frame to the focused editor. With focus in
+/// its hover's text, they are the editor's too, which gets focus back.
 pub fn run_actions(
     keymap: Query<&ActionState<IdeAction>, With<Keymap>>,
     mut focus: ResMut<InputFocus>,
     mut editors: Query<(Entity, &CursorState, &mut CodeEditQueue), With<CodeEditor>>,
     terminals: Query<Entity, With<TerminalView>>,
+    hovers: Query<&HoverText>,
     mut commands: Commands,
 ) {
     let Ok(actions) = keymap.single() else {
@@ -126,6 +129,9 @@ pub fn run_actions(
                 focus.set(target, FocusCause::Navigated);
             }
             continue;
+        }
+        if let Some(hover) = focus.get().and_then(|f| hovers.get(f).ok()) {
+            focus.set(hover.editor, FocusCause::Navigated);
         }
         let Some((entity, cursor, mut queue)) = focus.get().and_then(|f| editors.get_mut(f).ok())
         else {

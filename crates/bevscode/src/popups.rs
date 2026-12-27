@@ -15,12 +15,13 @@ use bevy::ecs::entity::EntityHashMap;
 use bevy::feathers::palette;
 use bevy::feathers::tokens::{LISTROW_BG_SELECTED, MENU_BG, MENU_BORDER, TEXT_DIM, TEXT_MAIN};
 use bevy::input::mouse::MouseScrollUnit;
-use bevy::input_focus::AcquireFocus;
+use bevy::input_focus::{AcquireFocus, InputFocus};
 use bevy::picking::events::{
     PointerClick, PointerEnter, PointerLeave, PointerMove, PointerPress, PointerScroll,
 };
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
+use bevy::text::EditableText;
 use bevy::ui::OverrideClip;
 use bevy::ui_widgets::popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide};
 use bevy_code_editor::completion::CompletionMenu;
@@ -788,6 +789,52 @@ fn hover_text(card: &mut ChildSpawnerCommands, text: &str, cx: &CardCx, color: T
         .insert(HoverText { editor: cx.editor });
 }
 
+/// Selecting past the edge of a card scrolls it to the selection's moving
+/// end, when that end moves: the wheel can still scroll away from it.
+fn scroll_to_selection(
+    focus: Res<InputFocus>,
+    texts: Query<(&EditableText, &ComputedNode, &UiGlobalTransform), With<HoverText>>,
+    parents: Query<&ChildOf>,
+    mut cards: Query<(&mut ScrollPosition, &ComputedNode, &UiGlobalTransform), With<PopupCard>>,
+    mut last: Local<Option<(Entity, f64)>>,
+) {
+    let Some((entity, (text, node, transform))) =
+        focus.get().and_then(|e| Some((e, texts.get(e).ok()?)))
+    else {
+        *last = None;
+        return;
+    };
+    let Some(end) = text.editor().cursor_geometry(0.0) else {
+        return;
+    };
+    let previous = last.replace((entity, end.y0));
+    if previous == Some((entity, end.y0)) {
+        return;
+    }
+    let Some(card) = parents.iter_ancestors(entity).find(|&e| cards.contains(e)) else {
+        return;
+    };
+    let Ok((mut scroll, card, card_transform)) = cards.get_mut(card) else {
+        return;
+    };
+    // In physical pixels, as both nodes are laid out.
+    let text_top = transform.translation.y - node.size().y / 2.0;
+    let (top, bottom) = (text_top + end.y0 as f32, text_top + end.y1 as f32);
+    let inside = card.content_box();
+    let card_top = card_transform.translation.y + inside.min.y;
+    let card_bottom = card_transform.translation.y + inside.max.y;
+    let by = if top < card_top {
+        top - card_top
+    } else if bottom > card_bottom {
+        bottom - card_bottom
+    } else {
+        return;
+    };
+    let inv = card.inverse_scale_factor();
+    let max = ((card.content_size().y - card.size().y) * inv).max(0.0);
+    scroll.y = (scroll.y + by * inv).clamp(0.0, max);
+}
+
 /// A signature's label and the bytes of its active parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SignatureContent {
@@ -941,6 +988,14 @@ pub(crate) fn add_systems(app: &mut App, set: impl SystemSet + Copy) {
                 sync_popup::<LspRenamePopup>,
             )
                 .in_set(set),
+        )
+        // Once the text has applied the frame's keys and drags; the card
+        // is laid out scrolled in the next frame.
+        .add_systems(
+            PostUpdate,
+            scroll_to_selection
+                .after(bevy::ui::widget::update_editable_text_layout)
+                .run_if(resource_exists::<InputFocus>),
         );
 }
 

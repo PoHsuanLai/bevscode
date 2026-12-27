@@ -22,8 +22,8 @@ pub fn on_hover_text_focus(
     }
 }
 
-/// Focus leaving a hover's text closes the hover, unless the pointer is
-/// still on it (a press on another of its texts).
+/// Focus leaving a hover's text closes the hover, unless it went to another
+/// of its texts.
 pub fn on_hover_text_blur(
     lost: On<FocusLost>,
     texts: Query<&HoverText>,
@@ -43,7 +43,7 @@ pub fn on_hover_text_blur(
     }
     if let Ok((mut popup, mut lifecycle)) = editors.get_mut(text.editor) {
         lifecycle.focused = false;
-        if popup.is_visible() && !lifecycle.pointer_in_popup {
+        if popup.is_visible() {
             popup.dismiss();
             lifecycle.dismiss();
         }

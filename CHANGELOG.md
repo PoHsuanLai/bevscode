@@ -1612,7 +1612,8 @@ of a Fira Mono that Bevy already ships.
   `TextInput`, read-only, marked `HoverText` for the language-server adapter.
 - A hover with focus in its text stays open wherever the pointer goes, so a
   drag can run past the card. Escape closes it and gives focus back to the
-  editor; focus going anywhere else closes it too.
+  editor; focus going anywhere else closes it too. A selection dragged past
+  a long hover's edge scrolls it.
 - Fixed: a click inside the rename or go-to-line field gave focus to the
   editor, which closed the field. A press now places the field's caret, and a
   press on a popup beside its field leaves focus where it is.
