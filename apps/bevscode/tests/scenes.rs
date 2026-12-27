@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
 use bevy::render::RenderPlugin;
 use bevy::scene::bsn;
+use bevy::text::FontSource;
 use bevy::winit::WinitPlugin;
 use bevy_code_editor::gutter::{EditorPartOf, EditorParts, LineNumbers};
 use bevy_code_editor::prelude::{CodeEditor, GrammarName, TextSource};
@@ -220,8 +221,8 @@ fn the_layout_fits_the_window_whatever_the_file() {
     );
 }
 
-/// The app's layout patches only the editor's and terminal's font size:
-/// both keep the scenes' Feathers Fira Mono.
+/// The app's layout keeps the editor scene's Feathers Fira Mono; the
+/// terminal's is the same with installed Nerd Fonts behind it, for icons.
 #[test]
 fn the_layouts_editor_and_terminal_are_in_feathers_fira_mono() {
     let mut app = app();
@@ -236,13 +237,13 @@ fn the_layouts_editor_and_terminal_are_in_feathers_fira_mono() {
         .world()
         .resource::<AssetServer>()
         .load(bevy::feathers::constants::fonts::MONO);
-    for entity in [
-        all::<With<CodeEditor>>(&mut app)[0],
-        all::<With<TerminalView>>(&mut app)[0],
-    ] {
-        assert_eq!(
-            app.world().get::<TextFont>(entity).unwrap().font,
-            bevy::text::FontSource::Handle(mono.clone())
-        );
-    }
+    let mono = FontSource::Handle(mono);
+    let editor = all::<With<CodeEditor>>(&mut app)[0];
+    assert_eq!(app.world().get::<TextFont>(editor).unwrap().font, mono);
+    let terminal = all::<With<TerminalView>>(&mut app)[0];
+    let FontSource::List(fonts) = &app.world().get::<TextFont>(terminal).unwrap().font else {
+        panic!("a list of fonts");
+    };
+    assert_eq!(fonts[0], mono);
+    assert!(fonts.contains(&FontSource::family("Symbols Nerd Font Mono")));
 }

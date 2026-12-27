@@ -2,6 +2,7 @@
 //! status bar, in one flex column under one camera.
 
 use bevscode::code_editor;
+use bevy::ecs::template::VecTemplate;
 use bevy::feathers::constants::fonts;
 use bevy::prelude::*;
 use bevy::scene::bsn;
@@ -35,6 +36,32 @@ pub(crate) fn spawn_layout(workspace: Res<Workspace>, mut commands: Commands) {
     commands.spawn_scene(ide_layout(user_shell(&workspace.root)));
 }
 
+/// Nerd Font families, for the icons shell prompts use (branch, language
+/// logos): private-use characters no font Bevy ships has, and no system
+/// falls back for by script. The symbols-only fonts first, then the common
+/// patched ones; the first installed one with the glyph is used.
+const NERD_FONTS: [&str; 10] = [
+    "Symbols Nerd Font Mono",
+    "Symbols Nerd Font",
+    "JetBrainsMono Nerd Font",
+    "FiraCode Nerd Font",
+    "FiraMono Nerd Font",
+    "Hack Nerd Font",
+    "CaskaydiaCove Nerd Font",
+    "MesloLGS Nerd Font",
+    "MesloLGS NF",
+    "SauceCodePro Nerd Font",
+];
+
+/// Fira Mono, as the editor's, then an installed Nerd Font for the
+/// characters it lacks. With none installed, those stay boxes.
+fn terminal_font() -> FontSourceTemplate {
+    let icons = NERD_FONTS.map(|family| FontSourceTemplate::Family(family.into()));
+    let mut fonts = vec![FontSourceTemplate::Handle(fonts::MONO.into())];
+    fonts.extend(icons);
+    FontSourceTemplate::List(VecTemplate(fonts))
+}
+
 /// The window's layout, with `shell` in the terminal panel: the editor
 /// over the terminal over the status bar, filling the window.
 pub fn ide_layout(shell: TerminalConfig) -> impl Scene {
@@ -58,7 +85,7 @@ pub fn ide_layout(shell: TerminalConfig) -> impl Scene {
             }
             --
             @bevscode_terminal::terminal(shell)
-            TextFont { font_size: FONT }
+            TextFont { font: {terminal_font()}, font_size: FONT }
             Node {
                 height: percent(TERMINAL_HEIGHT),
                 flex_shrink: 0.0,
