@@ -1618,7 +1618,11 @@ of a Fira Mono that Bevy already ships.
   editor, which closed the field. A press now places the field's caret, and a
   press on a popup beside its field leaves focus where it is.
 - Markdown hovers can't be selected yet: they are made of Bevy's `Text`,
-  which has no selection.
+  which has no selection. They have a Copy button instead, over their top
+  right corner while the pointer is on them, which copies the hover as plain
+  text (`CopyHoverButton`; it fires `HoverCopied` on the editor).
+- `MarkdownDocument::plain_text()` (and `bevy_markdown::plain_text`) gives a
+  document as it reads, without markup, for a copy command.
 - `bevscode_headless` scripts have a `drag x0 y0 x1 y1` step.
 
 ### Context menu entries with conditions

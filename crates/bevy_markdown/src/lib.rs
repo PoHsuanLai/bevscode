@@ -57,6 +57,7 @@ pub mod blocks;
 pub mod highlight;
 pub mod links;
 pub mod parse;
+mod plain;
 pub mod spawn;
 #[cfg(feature = "syntect")]
 pub mod syntect;
@@ -68,6 +69,7 @@ use bevy::text::LineHeight;
 pub use highlight::{CodeColors, CodeHighlighter, CodeSpan, MarkdownHighlighter, NoHighlight};
 pub use links::{LinkClicked, LinkTarget};
 pub use parse::{parse, Block, ColumnAlignment, Inline, InlineStyle, ListEntry};
+pub use plain::plain_text;
 pub use spawn::spawn_markdown;
 pub use theme::{
     MarkdownColors, MarkdownFonts, MarkdownPalette, MarkdownTheme, HEADING_SCALES,
@@ -89,6 +91,12 @@ impl MarkdownDocument {
     /// Parses CommonMark.
     pub fn parse(source: &str) -> Self {
         Self(parse(source))
+    }
+
+    /// The document as it reads, without markup, for a copy command (see
+    /// [`plain_text`]).
+    pub fn plain_text(&self) -> String {
+        plain_text(&self.0)
     }
 }
 

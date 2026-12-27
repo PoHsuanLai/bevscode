@@ -410,6 +410,65 @@ pub(super) fn hover(content: &str, kind: MarkupKind) -> HoverContentView {
     }
 }
 
+fn markdown_view(app: &App, card: Entity) -> Entity {
+    let world = app.world();
+    let children = world.get::<Children>(card).unwrap();
+    children
+        .iter()
+        .find(|&c| world.get::<MarkdownSource>(c).is_some())
+        .expect("a markdown view")
+}
+
+/// A markdown hover has a button, there while the pointer is on the card,
+/// that copies it as it reads.
+#[test]
+fn a_markdown_hover_is_copied_by_its_button() {
+    use bevscode::popups::{CopyHoverButton, HoverCopied};
+    #[derive(Resource, Default)]
+    struct Copied(Vec<HoverCopied>);
+
+    let mut app = app();
+    // The click would overwrite the clipboard of whoever runs the tests.
+    app.world_mut()
+        .remove_resource::<bevy::clipboard::Clipboard>();
+    app.init_resource::<Copied>().add_observer(
+        |copied: On<HoverCopied>, mut seen: ResMut<Copied>| seen.0.push(copied.clone()),
+    );
+    let editor = editor(&mut app);
+    let mut popup = LspHoverPopup::default();
+    popup.show(hover(
+        "```rust\nfn f()\n```\n\nCalls **g**.",
+        MarkupKind::Markdown,
+    ));
+    app.world_mut()
+        .entity_mut(editor)
+        .insert((popup, HoverLifecycle::default()));
+    app.update();
+    let mut buttons = app
+        .world_mut()
+        .query_filtered::<Entity, With<CopyHoverButton>>();
+    let button = buttons.single(app.world()).unwrap();
+    let visibility = |app: &App| *app.world().get::<Visibility>(button).unwrap();
+    assert_eq!(visibility(&app), Visibility::Hidden);
+    app.world_mut()
+        .get_mut::<HoverLifecycle>(editor)
+        .unwrap()
+        .pointer_in_popup = true;
+    app.update();
+    assert_eq!(visibility(&app), Visibility::Inherited);
+
+    click(&mut app, button);
+    let text = "fn f()\n\nCalls g.".to_string();
+    assert_eq!(
+        app.world().resource::<Copied>().0,
+        [HoverCopied {
+            entity: editor,
+            text
+        }]
+    );
+    assert_eq!(texts(&app, button), ["Copied"]);
+}
+
 #[test]
 fn a_hover_card_is_markdown_and_rebuilt_only_for_new_content() {
     let mut app = app();
@@ -423,7 +482,7 @@ fn a_hover_card_is_markdown_and_rebuilt_only_for_new_content() {
     app.update();
     let (anchor, card) = the_card(&mut app, editor);
     assert_eq!(app.world().get::<TextAnchor>(anchor).unwrap().offset, 5);
-    let view = app.world().get::<Children>(card).unwrap()[0];
+    let view = markdown_view(&app, card);
     assert_eq!(
         app.world().get::<MarkdownSource>(view).unwrap().0,
         "**fn** f()"
@@ -531,12 +590,7 @@ fn a_hover_draws_code_blocks_without_a_box() {
     }
     let (_, card) = the_card(&mut app, editor);
     let world = app.world();
-    let markdown = world
-        .get::<Children>(card)
-        .unwrap()
-        .iter()
-        .find(|&c| world.get::<MarkdownSource>(c).is_some())
-        .expect("a markdown view");
+    let markdown = markdown_view(&app, card);
     let colors = world
         .get::<bevy_markdown::MarkdownColors>(markdown)
         .unwrap();
