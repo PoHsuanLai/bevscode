@@ -245,5 +245,9 @@ fn the_layouts_editor_and_terminal_are_in_feathers_fira_mono() {
         panic!("a list of fonts");
     };
     assert_eq!(fonts[0], mono);
-    assert!(fonts.contains(&FontSource::family("Symbols Nerd Font Mono")));
+    for family in ["Hack Nerd Font Mono", "Hack Nerd Font"] {
+        assert!(fonts.contains(&FontSource::family(family)), "{family}");
+    }
+    // Review of #84: their icons are wider than a cell.
+    assert!(!fonts.contains(&FontSource::family("Symbols Nerd Font Mono")));
 }

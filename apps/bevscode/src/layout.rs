@@ -36,27 +36,29 @@ pub(crate) fn spawn_layout(workspace: Res<Workspace>, mut commands: Commands) {
     commands.spawn_scene(ide_layout(user_shell(&workspace.root)));
 }
 
-/// Nerd Font families, for the icons shell prompts use (branch, language
-/// logos): private-use characters no font Bevy ships has, and no system
-/// falls back for by script. The symbols-only fonts first, then the common
-/// patched ones; the first installed one with the glyph is used.
-const NERD_FONTS: [&str; 10] = [
-    "Symbols Nerd Font Mono",
-    "Symbols Nerd Font",
-    "JetBrainsMono Nerd Font",
-    "FiraCode Nerd Font",
-    "FiraMono Nerd Font",
-    "Hack Nerd Font",
-    "CaskaydiaCove Nerd Font",
-    "MesloLGS Nerd Font",
-    "MesloLGS NF",
-    "SauceCodePro Nerd Font",
+/// Coding fonts patched with the Nerd Font icons shell prompts use (branch,
+/// language logos): private-use characters no font Bevy ships has, and no
+/// system falls back for by script. All about as wide as Fira Mono, so an
+/// icon takes one cell; the symbols-only Nerd Fonts are left out, as their
+/// wider icons push the rest of the row off the grid.
+const NERD_FONTS: [&str; 7] = [
+    "JetBrainsMono",
+    "FiraCode",
+    "FiraMono",
+    "SauceCodePro",
+    "Hack",
+    "MesloLGS",
+    "CaskaydiaCove",
 ];
 
 /// Fira Mono, as the editor's, then an installed Nerd Font for the
 /// characters it lacks. With none installed, those stay boxes.
 fn terminal_font() -> FontSourceTemplate {
-    let icons = NERD_FONTS.map(|family| FontSourceTemplate::Family(family.into()));
+    // The `Mono` variant keeps icons inside their cell.
+    let icons = NERD_FONTS.iter().flat_map(|name| {
+        ["Nerd Font Mono", "Nerd Font"]
+            .map(|variant| FontSourceTemplate::Family(format!("{name} {variant}").into()))
+    });
     let mut fonts = vec![FontSourceTemplate::Handle(fonts::MONO.into())];
     fonts.extend(icons);
     FontSourceTemplate::List(VecTemplate(fonts))
