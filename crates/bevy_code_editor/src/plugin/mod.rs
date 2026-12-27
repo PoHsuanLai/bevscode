@@ -88,6 +88,10 @@ impl Plugin for CodeEditorPlugin {
             (
                 crate::input::queue_filter::QueueFilterSet
                     .before(bevy_instanced_text_editor::EditorSystems::Apply),
+                // So what losing focus queues is `keep_unfocused_selections`'
+                // to take back, whatever else is in the schedule.
+                bevy_instanced_text_editor::EditorSystems::Apply
+                    .before(bevy::input_focus::InputFocusSystems::FocusChangeEvents),
                 crate::input::queue_filter::AfterEditSet
                     .after(bevy_instanced_text_editor::EditorSystems::Apply)
                     .before(bevy_instanced_text_editor::EditorSystems::Emit),
@@ -103,6 +107,12 @@ impl Plugin for CodeEditorPlugin {
                 .chain()
                 .in_set(crate::input::queue_filter::QueueFilterSet),
         );
+        app.add_systems(
+            PostUpdate,
+            crate::input::queue_filter::keep_unfocused_selections
+                .after(bevy::input_focus::InputFocusSystems::FocusChangeEvents)
+                .before(bevy_instanced_text::TextEditSystems::ApplyEdits),
+        );
         app.configure_sets(
             PostUpdate,
             RenderingSet
@@ -115,6 +125,8 @@ impl Plugin for CodeEditorPlugin {
         app.add_message::<crate::input::CopyRequested>();
         app.init_resource::<crate::input::queue_filter::EscapePressed>();
         app.add_observer(crate::input::queue_filter::note_escape);
+        app.init_resource::<crate::input::queue_filter::LostFocus>();
+        app.add_observer(crate::input::queue_filter::note_focus_lost);
         crate::input::commands::register(app);
 
         app.add_observer(crate::input::on_alt_click);
