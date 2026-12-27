@@ -25,6 +25,9 @@ use bevy_markdown::{CodeColors, Markdown, MarkdownColors, MarkdownSource};
 #[path = "embedding/context_menu.rs"]
 mod context_menu;
 #[cfg(feature = "lsp")]
+#[path = "embedding/hover_text.rs"]
+mod hover_text;
+#[cfg(feature = "lsp")]
 #[path = "embedding/popups.rs"]
 mod popups;
 

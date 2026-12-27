@@ -80,11 +80,24 @@ impl Plugin for EditorLspPlugin {
                 bevy_code_editor::input::refocus_editor_when_field_goes::<
                     crate::lsp_ui::state::RenameField,
                 >,
+            )
+            .add_observer(crate::lsp_ui::hover_text::on_hover_text_focus)
+            .add_observer(crate::lsp_ui::hover_text::on_hover_text_blur)
+            .add_observer(crate::lsp_ui::hover_text::on_hover_text_removed)
+            .add_observer(crate::lsp_ui::hover_text::on_hover_text_key)
+            .add_observer(
+                bevy_code_editor::input::keep_field_keys::<crate::lsp_ui::state::HoverText>,
+            )
+            .add_observer(
+                bevy_code_editor::input::refocus_editor_when_field_goes::<
+                    crate::lsp_ui::state::HoverText,
+                >,
             );
         // Popups take keys only while something draws them.
         let presented = resource_exists::<crate::lsp_ui::interceptors::LspPopupsPresented>;
         app.register_type::<crate::lsp_ui::interceptors::LspPopupsPresented>()
-            .register_type::<crate::lsp_ui::state::RenameField>();
+            .register_type::<crate::lsp_ui::state::RenameField>()
+            .register_type::<crate::lsp_ui::state::HoverText>();
         app.add_systems(
             PreUpdate,
             crate::lsp_ui::interceptors::sync_rename_modal.run_if(presented),

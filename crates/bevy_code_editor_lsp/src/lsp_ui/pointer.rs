@@ -105,8 +105,9 @@ pub fn on_pointer_move_for_hover(
     // position from pixels *behind* the popup, then re-arm a request
     // and clear `visible` — which despawns the card mid-interaction. Skip the trigger pipeline
     // when the popup owns the pointer; the popup's own observers run
-    // the lifecycle bookkeeping.
-    if hover_lifecycle.pointer_in_popup {
+    // the lifecycle bookkeeping. Likewise while its text has focus: a
+    // selection dragged past the card's edge moves over the editor.
+    if hover_lifecycle.held() {
         return;
     }
 

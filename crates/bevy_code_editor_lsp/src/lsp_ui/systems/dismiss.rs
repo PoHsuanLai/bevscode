@@ -11,7 +11,7 @@ use super::super::state::{
 };
 
 /// Returns `true` when the lifecycle's `dismiss_after` timer expired
-/// this frame *and* the pointer is not inside the popup chrome — the
+/// this frame *and* the popup isn't held (pointer or focus in it) — the
 /// caller should then run its feature-specific dismiss. The lifecycle
 /// `dismiss()` is called here so the timer can't fire twice.
 fn tick_dismiss_grace(lc: &mut PopupLifecycleData, dt: std::time::Duration) -> bool {
@@ -22,8 +22,8 @@ fn tick_dismiss_grace(lc: &mut PopupLifecycleData, dt: std::time::Duration) -> b
     if !timer.just_finished() {
         return false;
     }
-    if lc.pointer_in_popup {
-        // Pointer arrived after we armed the grace — leave the popup
+    if lc.held() {
+        // Pointer or focus arrived after we armed the grace — leave the popup
         // up, drop the timer; the next out-event will re-arm.
         lc.dismiss_after = None;
         return false;
@@ -68,7 +68,7 @@ impl DismissiblePopup for LspRenamePopup {
 }
 
 /// Ticks a popup's dismiss-grace timer and calls [`DismissiblePopup::dismiss`]
-/// when the grace period expires while the pointer is outside the popup.
+/// when the grace period expires while neither the pointer nor focus is in the popup.
 pub fn tick_popup_dismiss<P: DismissiblePopup>(
     time: Res<Time>,
     mut q: Query<(&mut PopupLifecycle<P>, &mut P), With<CodeEditor>>,

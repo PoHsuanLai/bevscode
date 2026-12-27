@@ -23,7 +23,7 @@ use bevy_code_editor::input::commands::ToggleGotoLine;
 use bevy_code_editor::prelude::CodeEditor;
 use bevy_code_editor::text_view::InstancedText;
 use bevy_code_editor::types::CursorState;
-use bevy_code_editor_lsp::lsp_ui::NavigateToFile;
+use bevy_code_editor_lsp::lsp_ui::{HoverText, NavigateToFile};
 use bevy_instanced_text_editor::{CodeEdit, CodeEditQueue, RopeBuffer};
 use bevy_lsp::{LspRequest, PositionEncoding};
 use bevy_terminal_emulator::prelude::TerminalView;
@@ -123,6 +123,22 @@ fn a_bound_key_reaches_the_focused_editor_only() {
     press(&mut app, &[command(), KeyCode::KeyG]);
     assert_eq!(app.world().resource::<GotoLines>().0, vec![second]);
     let _ = first;
+}
+
+/// Review of #82: with focus in a hover's text the editor's keys did
+/// nothing.
+#[test]
+fn a_bound_key_in_a_hovers_text_is_its_editors() {
+    let root = scratch("hover-keys");
+    let mut app = app(&root);
+    app.init_resource::<GotoLines>()
+        .add_observer(|ev: On<ToggleGotoLine>, mut seen: ResMut<GotoLines>| seen.0.push(ev.entity));
+    let editor = spawn_editor(&mut app, "");
+    let hover = app.world_mut().spawn(HoverText { editor }).id();
+    focus(&mut app, hover);
+    press(&mut app, &[command(), KeyCode::KeyG]);
+    assert_eq!(app.world().resource::<GotoLines>().0, vec![editor]);
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(editor));
 }
 
 #[test]

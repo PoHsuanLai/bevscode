@@ -525,6 +525,22 @@ impl bevy_code_editor::input::EditorField for RenameField {
     }
 }
 
+/// Selectable text in an editor's hover popup. The app draws it: a
+/// read-only `EditableText` (Bevy's `TextInput`), with this naming its
+/// editor. While it has focus the hover stays open; Escape, or focus going
+/// anywhere outside the popup, closes it (`lsp_ui::hover_text`).
+#[derive(Component, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Debug)]
+pub struct HoverText {
+    pub editor: Entity,
+}
+
+impl bevy_code_editor::input::EditorField for HoverText {
+    fn editor(&self) -> Entity {
+        self.editor
+    }
+}
+
 /// Explicit state machine for per-editor inline rename popup.
 #[derive(Component, Default, Debug)]
 pub enum LspRenamePopup {

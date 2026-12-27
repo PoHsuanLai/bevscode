@@ -1605,6 +1605,22 @@ of a Fira Mono that Bevy already ships.
 - Not covered: the Nerd Font icons a shell prompt may use (private-use
   code points). No font Bevy ships has them; they draw as boxes.
 
+### Selectable hover text
+
+- A diagnostic's message and a plain-text hover can be selected (drag,
+  double-click, Ctrl+A, Shift+arrows) and copied (Ctrl+C): each is Bevy's
+  `TextInput`, read-only, marked `HoverText` for the language-server adapter.
+- A hover with focus in its text stays open wherever the pointer goes, so a
+  drag can run past the card. Escape closes it and gives focus back to the
+  editor; focus going anywhere else closes it too. A selection dragged past
+  a long hover's edge scrolls it.
+- Fixed: a click inside the rename or go-to-line field gave focus to the
+  editor, which closed the field. A press now places the field's caret, and a
+  press on a popup beside its field leaves focus where it is.
+- Markdown hovers can't be selected yet: they are made of Bevy's `Text`,
+  which has no selection.
+- `bevscode_headless` scripts have a `drag x0 y0 x1 y1` step.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
@@ -1928,3 +1944,7 @@ of a Fira Mono that Bevy already ships.
   `bevy::feathers::FeathersPlugins`, or its text has no font.
 - `examples/assets/fonts` and `crates/bevy_markdown/assets/fonts` are gone;
   `examples_common::fira_mono` returns no bold face.
+- `PopupLifecycleData` has a `focused` field; `held()` is what
+  `pointer_in_popup` alone used to decide. A host drawing its own hover can
+  mark a read-only `TextInput` `HoverText { editor }`, inside a node of its
+  own, for the same behaviour.
