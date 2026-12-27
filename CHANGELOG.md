@@ -1618,7 +1618,7 @@ of a Fira Mono that Bevy already ships.
   editor, which closed the field. A press now places the field's caret, and a
   press on a popup beside its field leaves focus where it is.
 - Markdown hovers can't be selected yet: they are made of Bevy's `Text`,
-  which has no selection. They have a Copy button instead, over their top
+  which has no selection. They have a Copy button instead, in their top
   right corner while the pointer is on them, which copies the hover as plain
   text (`CopyHoverButton`; it fires `HoverCopied` on the editor).
 - `MarkdownDocument::plain_text()` (and `bevy_markdown::plain_text`) gives a
@@ -1975,3 +1975,6 @@ of a Fira Mono that Bevy already ships.
 - `ContextMenuEntry` has a `when` field. A host drawing the menu itself lists
   the editor's `ShownContextMenuEntries` (after `ContextMenuSystems::Entries`)
   instead of `EditorContextMenuEntries::in_order`.
+- With the `lsp` feature `BevscodePlugin` asserts
+  `bevy::ui_widgets::ButtonPlugin` too (in `UiWidgetsPlugins`), for a hover's
+  Copy button.

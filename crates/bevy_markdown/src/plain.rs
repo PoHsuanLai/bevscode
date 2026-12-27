@@ -7,17 +7,25 @@ use crate::parse::{Block, Inline, ListEntry};
 /// their marker, quotes behind `> `, a table's cells separated by tabs, an
 /// image's alt text and a link's text. Blocks are a blank line apart.
 pub fn plain_text(blocks: &[Block]) -> String {
-    join(blocks, "\n\n")
+    join(blocks, false)
 }
 
-/// Blocks that read as nothing (a rule) leave no gap.
-fn join(blocks: &[Block], gap: &str) -> String {
-    let texts: Vec<String> = blocks
-        .iter()
-        .map(block)
-        .filter(|text| !text.is_empty())
-        .collect();
-    texts.join(gap)
+/// Blocks a blank line apart, but in a list `item` a nested list follows on
+/// the next line. Blocks that read as nothing (a rule) leave no gap.
+fn join(blocks: &[Block], item: bool) -> String {
+    let mut joined = String::new();
+    for child in blocks {
+        let text = block(child);
+        if text.is_empty() {
+            continue;
+        }
+        if !joined.is_empty() {
+            let nested = item && matches!(child, Block::List { .. });
+            joined.push_str(if nested { "\n" } else { "\n\n" });
+        }
+        joined.push_str(&text);
+    }
+    joined
 }
 
 fn block(block: &Block) -> String {
@@ -32,7 +40,7 @@ fn block(block: &Block) -> String {
                 .collect();
             items.join("\n")
         }
-        Block::Blockquote(children) => prefix_lines(&join(children, "\n\n"), "> ", "> "),
+        Block::Blockquote(children) => prefix_lines(&join(children, false), "> ", "> "),
         Block::Rule => String::new(),
         Block::Table { head, rows, .. } => {
             let rows: Vec<String> = std::iter::once(head)
@@ -55,7 +63,7 @@ fn list_item(start: Option<u64>, index: usize, item: &ListEntry) -> String {
         (None, None) => "- ".to_owned(),
     };
     let indent = " ".repeat(marker.len());
-    prefix_lines(&join(&item.blocks, "\n"), &marker, &indent)
+    prefix_lines(&join(&item.blocks, true), &marker, &indent)
 }
 
 /// `text` with `first` before its first line and `rest` before the others;
@@ -111,6 +119,11 @@ mod tests {
             plain("3. c\n4. d\n   - e\n\n- [x] done\n- [ ] todo"),
             "3. c\n4. d\n   - e\n\n[x] done\n[ ] todo"
         );
+    }
+
+    #[test]
+    fn an_items_paragraphs_stay_apart() {
+        assert_eq!(plain("- a\n\n  b\n  - c"), "- a\n\n  b\n  - c");
     }
 
     #[test]

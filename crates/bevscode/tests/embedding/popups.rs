@@ -457,7 +457,22 @@ fn a_markdown_hover_is_copied_by_its_button() {
     app.update();
     assert_eq!(visibility(&app), Visibility::Inherited);
 
-    click(&mut app, button);
+    // It stays put as the card scrolls, beside the text rather than over it.
+    let (_, card) = the_card(&mut app, editor);
+    let world = app.world();
+    assert_eq!(world.get::<ChildOf>(button).unwrap().parent(), card);
+    assert!(world.get::<IgnoreScroll>(button).unwrap().y);
+    let (Val::Px(room), Val::Px(width)) = (
+        world.get::<Node>(card).unwrap().padding.right,
+        world.get::<Node>(button).unwrap().width,
+    ) else {
+        panic!("pixels")
+    };
+    assert!(room > width, "{room} for a button of {width}");
+
+    app.world_mut()
+        .trigger(bevy::ui_widgets::Activate { entity: button });
+    app.world_mut().flush();
     let text = "fn f()\n\nCalls g.".to_string();
     assert_eq!(
         app.world().resource::<Copied>().0,
@@ -466,7 +481,28 @@ fn a_markdown_hover_is_copied_by_its_button() {
             text
         }]
     );
+    // With no clipboard nothing was copied, and it doesn't say so.
+    assert_eq!(texts(&app, button), ["Copy"]);
+
+    // Once it has said "Copied", it offers again when the pointer is back.
+    let label = app.world().get::<Children>(button).unwrap()[0];
+    app.world_mut().get_mut::<Text>(label).unwrap().0 = "Copied".into();
+    app.update();
     assert_eq!(texts(&app, button), ["Copied"]);
+    app.world_mut()
+        .get_mut::<HoverLifecycle>(editor)
+        .unwrap()
+        .pointer_in_popup = false;
+    app.update();
+    assert_eq!(texts(&app, button), ["Copy"]);
+
+    // Nothing to copy: no button.
+    app.world_mut()
+        .get_mut::<LspHoverPopup>(editor)
+        .unwrap()
+        .show(hover("---", MarkupKind::Markdown));
+    app.update();
+    assert_eq!(buttons.iter(app.world()).count(), 0);
 }
 
 #[test]
@@ -840,6 +876,7 @@ pub(super) fn pipeline_app_with(add: impl FnOnce(&mut App)) -> App {
         .add_plugins((
             bevy::ui_widgets::popover::PopoverPlugin,
             bevy::ui_widgets::MenuPlugin,
+            bevy::ui_widgets::ButtonPlugin,
         ))
         .add_plugins((
             bevy::input_focus::InputDispatchPlugin,

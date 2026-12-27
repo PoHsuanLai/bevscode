@@ -68,6 +68,7 @@ fn app() -> App {
         .add_plugins((
             bevy::ui_widgets::popover::PopoverPlugin,
             bevy::ui_widgets::MenuPlugin,
+            bevy::ui_widgets::ButtonPlugin,
         ))
         .add_plugins((
             bevy::input_focus::InputDispatchPlugin,

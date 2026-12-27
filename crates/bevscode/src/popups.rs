@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::OverrideClip;
 use bevy::ui_widgets::popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide};
-use bevy::ui_widgets::Button;
+use bevy::ui_widgets::{Activate, Button};
 use bevy_code_editor::completion::CompletionMenu;
 use bevy_code_editor::diagnostics::{Diagnostic, DiagnosticColors, Severity};
 use bevy_code_editor::input::commands::ApplyCompletion;
@@ -743,24 +743,24 @@ impl PopupView for LspHoverPopup {
             ));
         }
         if *markdown {
-            let button = copy_button(card, cx);
-            let view = card.spawn((
-                MarkdownSource(answer.clone()),
-                ThemedMarkdown,
-                cx.font(),
-                MarkdownFonts {
-                    mono: cx.font.clone(),
-                    ..default()
-                },
-                // Code on the card's own background, as Monaco's hovers
-                // draw it: the card is already a box.
-                PlainCodeBlocks,
-            ));
-            let view = view.id();
-            card.commands().entity(button).insert(CopyHoverButton {
-                editor: cx.editor,
-                view,
-            });
+            let view = card
+                .spawn((
+                    MarkdownSource(answer.clone()),
+                    ThemedMarkdown,
+                    cx.font(),
+                    MarkdownFonts {
+                        mono: cx.font.clone(),
+                        ..default()
+                    },
+                    // Code on the card's own background, as Monaco's hovers
+                    // draw it: the card is already a box.
+                    PlainCodeBlocks,
+                ))
+                .id();
+            // Not for one that reads as nothing (a comment, a rule).
+            if !MarkdownDocument::parse(answer).plain_text().is_empty() {
+                copy_button(card, cx, view);
+            }
         } else {
             hover_text(card, answer, cx, main_text());
         }
@@ -788,8 +788,8 @@ impl PopupView for LspHoverPopup {
     }
 }
 
-/// The button that copies a markdown hover, over the answer's top right
-/// corner while the pointer is on the card.
+/// The button that copies a markdown hover, in the card's top right corner
+/// while the pointer is on the card.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Debug)]
 pub struct CopyHoverButton {
@@ -798,72 +798,71 @@ pub struct CopyHoverButton {
     pub view: Entity,
 }
 
-/// A markdown hover's text was copied, by its [`CopyHoverButton`]. Fired
-/// on the editor.
+/// A markdown hover's [`CopyHoverButton`] was used: `text` is on the
+/// clipboard. In an app without Bevy's `Clipboard` it isn't, and is the
+/// app's to copy. Fired on the editor.
 #[derive(EntityEvent, Clone, Debug, PartialEq, Eq)]
 pub struct HoverCopied {
     pub entity: Entity,
     pub text: String,
 }
 
-/// The button, in a strip of no height so it takes no room from the text.
-/// Marked by the caller, once there is a view to name.
-fn copy_button(card: &mut ChildSpawnerCommands, cx: &CardCx) -> Entity {
-    let mut button = Entity::PLACEHOLDER;
+const COPY: &str = "Copy";
+const COPIED: &str = "Copied";
+/// Room for [`COPIED`] at [`FONT_SIZE`], in logical pixels.
+const COPY_WIDTH: f32 = 60.0;
+
+/// The button, beside the text (the card is padded for it, so it covers
+/// nothing) and in place while the text scrolls.
+fn copy_button(card: &mut ChildSpawnerCommands, cx: &CardCx, view: Entity) {
+    let entity = card.target_entity();
+    card.commands()
+        .entity(entity)
+        .entry::<Node>()
+        .and_modify(|mut node| node.padding.right = px(COPY_WIDTH + 8.0));
     card.spawn((
+        CopyHoverButton {
+            editor: cx.editor,
+            view,
+        },
+        Button,
+        IgnoreScroll(BVec2::new(false, true)),
         Node {
-            height: px(0),
+            position_type: PositionType::Absolute,
+            top: px(4),
+            right: px(4),
+            width: px(COPY_WIDTH),
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(3)),
             ..default()
         },
-        // Over the answer, which comes after it.
-        ZIndex(1),
-        Pickable::IGNORE,
+        ThemedBackground {
+            token: MENU_BG,
+            fallback: palette::GRAY_1,
+        },
+        ThemedBorder {
+            token: MENU_BORDER,
+            fallback: palette::WARM_GRAY_1,
+        },
+        Visibility::Hidden,
     ))
-    .with_children(|strip| {
-        button = strip
-            .spawn((
-                Button,
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(0),
-                    right: px(0),
-                    padding: UiRect::axes(px(6), px(1)),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(3)),
-                    ..default()
-                },
-                ThemedBackground {
-                    token: MENU_BG,
-                    fallback: palette::GRAY_1,
-                },
-                ThemedBorder {
-                    token: MENU_BORDER,
-                    fallback: palette::WARM_GRAY_1,
-                },
-                Visibility::Hidden,
-            ))
-            .observe(copy_hover)
-            .with_children(|button| {
-                button.spawn((Text::new("Copy"), cx.font(), dim_text(), Pickable::IGNORE));
-            })
-            .id();
+    .observe(copy_hover)
+    .with_children(|button| {
+        button.spawn((Text::new(COPY), cx.font(), dim_text(), Pickable::IGNORE));
     });
-    button
 }
 
-/// A click copies the view's document as plain text, and says so.
+/// Copies the view's document as plain text, and says so.
 fn copy_hover(
-    click: On<PointerClick>,
+    activate: On<Activate>,
     buttons: Query<(&CopyHoverButton, &Children)>,
     documents: Query<&MarkdownDocument>,
     mut labels: Query<&mut Text>,
     clipboard: Option<ResMut<Clipboard>>,
     mut commands: Commands,
 ) {
-    if click.button != PointerButton::Primary {
-        return;
-    }
-    let Ok((button, children)) = buttons.get(click.entity) else {
+    let Ok((button, children)) = buttons.get(activate.entity) else {
         return;
     };
     let Ok(document) = documents.get(button.view) else {
@@ -875,10 +874,7 @@ fn copy_hover(
             warn!("couldn't copy the hover: {err:?}");
             return;
         }
-    }
-    let mut labels = labels.iter_many_mut(children);
-    while let Ok(Some(mut label)) = labels.fetch_next().transpose() {
-        label.0 = "Copied".into();
+        set_label(children, &mut labels, COPIED);
     }
     commands.trigger(HoverCopied {
         entity: button.editor,
@@ -886,20 +882,33 @@ fn copy_hover(
     });
 }
 
-/// The copy button shows while the pointer is on the card.
+fn set_label(children: &Children, labels: &mut Query<&mut Text>, label: &str) {
+    for &child in children {
+        if let Ok(mut text) = labels.get_mut(child) {
+            if text.0 != label {
+                text.0 = label.into();
+            }
+        }
+    }
+}
+
+/// The copy button shows while the pointer is on the card, and offers to
+/// copy again the next time.
 fn show_copy_buttons(
-    mut buttons: Query<(&CopyHoverButton, &mut Visibility)>,
+    mut buttons: Query<(&CopyHoverButton, &mut Visibility, &Children)>,
     lifecycles: Query<&HoverLifecycle>,
+    mut labels: Query<&mut Text>,
 ) {
-    for (button, mut visibility) in &mut buttons {
+    for (button, mut visibility, children) in &mut buttons {
         let on_card = lifecycles
             .get(button.editor)
             .is_ok_and(|lifecycle| lifecycle.pointer_in_popup);
-        visibility.set_if_neq(if on_card {
-            Visibility::Inherited
+        if on_card {
+            visibility.set_if_neq(Visibility::Inherited);
         } else {
-            Visibility::Hidden
-        });
+            visibility.set_if_neq(Visibility::Hidden);
+            set_label(children, &mut labels, COPY);
+        }
     }
 }
 

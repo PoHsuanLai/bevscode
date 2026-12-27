@@ -81,7 +81,8 @@ pub enum BevscodeSystems {
 ///
 /// With the `lsp` feature it also draws the language-server adapter's
 /// popups, and inserts the adapter's `LspPopupsPresented` so they take keys.
-/// Cards and the menu are placed by Bevy's `PopoverPlugin`. Both plugins are
+/// A hover's Copy button needs `ButtonPlugin`.
+/// Cards and the menu are placed by Bevy's `PopoverPlugin`. All of them are
 /// in `UiWidgetsPlugins`, which `DefaultPlugins` adds when Bevy's
 /// `bevy_ui_widgets` feature is on (Feathers turns it on). An app without
 /// it adds them; the plugin names them at startup if they're missing.
@@ -176,6 +177,13 @@ impl Plugin for BevscodePlugin {
              `bevy::ui_widgets::popover::PopoverPlugin` and `bevy::ui_widgets::MenuPlugin`: \
              add them, or `bevy::ui_widgets::UiWidgetsPlugins`, to the app. bevscode adds \
              no other crate's plugins."
+        );
+        #[cfg(feature = "lsp")]
+        assert!(
+            app.is_plugin_added::<bevy::ui_widgets::ButtonPlugin>(),
+            "BevscodePlugin's hover cards need `bevy::ui_widgets::ButtonPlugin` for their \
+             Copy button: add it, or `bevy::ui_widgets::UiWidgetsPlugins`, to the app. \
+             bevscode adds no other crate's plugins."
         );
     }
 }
