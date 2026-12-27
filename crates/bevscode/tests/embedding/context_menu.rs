@@ -297,6 +297,95 @@ fn the_menu_lists_its_entries_by_group_with_their_keys() {
     );
 }
 
+/// Entries are asked for as the menu opens: a read-only editor's menu has
+/// no Cut or Paste, and gets them back once editable. A right-click that
+/// changes the list with the menu open redraws it, with focus.
+#[test]
+fn an_entry_is_listed_only_where_its_condition_holds() {
+    #[derive(Resource)]
+    struct CanPeek(bool);
+    let mut app = app();
+    app.insert_resource(CanPeek(false))
+        .show_context_menu_entry_when("test.peek", |_: In<Entity>, can: Res<CanPeek>| can.0);
+    let editor = editor(&mut app);
+    let read_only = |app: &mut App, to: bool| {
+        app.world_mut()
+            .get_mut::<bevy_code_editor::settings::Misc>(editor)
+            .unwrap()
+            .read_only = to;
+    };
+    let labels = |app: &App, popup: Entity| -> Vec<String> {
+        items(app, popup).into_iter().map(|i| i.1).collect()
+    };
+    read_only(&mut app, true);
+    let popup = open(&mut app, editor);
+    assert_eq!(labels(&app, popup), ["Go", "Copy"]);
+
+    read_only(&mut app, false);
+    app.world_mut().resource_mut::<CanPeek>().0 = true;
+    app.update();
+    assert_eq!(labels(&app, popup), ["Go", "Copy"], "as it opened");
+    press(
+        &mut app,
+        editor,
+        PointerButton::Secondary,
+        Vec2::new(60.0, 10.0),
+    );
+    app.update();
+    app.update();
+    let (_, popup) = drawn(&mut app, editor).expect("still open");
+    assert_eq!(labels(&app, popup), ["Go", "Peek", "Cut", "Copy", "Paste"]);
+    assert_eq!(focus(&app), Some(items(&app, popup)[0].0));
+}
+
+/// Opening one editor's menu leaves another's open one as it was listed.
+#[test]
+fn a_menu_opening_does_not_relist_another() {
+    use bevy_code_editor::context_menu::ShownContextMenuEntries;
+    #[derive(Resource)]
+    struct CanPeek(bool);
+    let mut app = app();
+    app.insert_resource(CanPeek(false))
+        .show_context_menu_entry_when("test.peek", |_: In<Entity>, can: Res<CanPeek>| can.0);
+    let (first, second) = (editor(&mut app), editor(&mut app));
+    let listed = |app: &App, e: Entity| {
+        app.world()
+            .get::<ShownContextMenuEntries>(e)
+            .unwrap()
+            .0
+            .len()
+    };
+    let open = |app: &mut App, e: Entity| {
+        *app.world_mut().get_mut::<EditorContextMenu>(e).unwrap() =
+            EditorContextMenu::Open { at: None };
+        app.world_mut().run_schedule(PostUpdate);
+    };
+    open(&mut app, first);
+    assert_eq!(listed(&app, first), 4);
+    app.world_mut().resource_mut::<CanPeek>().0 = true;
+    open(&mut app, first);
+    assert_eq!(listed(&app, first), 5, "opened again");
+    app.world_mut().resource_mut::<CanPeek>().0 = false;
+    open(&mut app, second);
+    assert_eq!((listed(&app, first), listed(&app, second)), (5, 4));
+}
+
+#[test]
+fn a_menu_with_nothing_to_list_does_not_open() {
+    let mut app = app();
+    app.world_mut()
+        .resource_mut::<EditorContextMenuEntries>()
+        .0
+        .clear();
+    let editor = editor(&mut app);
+    app.world_mut().trigger(OpenContextMenu { entity: editor });
+    app.update();
+    app.update();
+    assert_eq!(menu(&app, editor), EditorContextMenu::Closed);
+    assert!(drawn(&mut app, editor).is_none());
+    assert_eq!(focus(&app), Some(editor));
+}
+
 #[test]
 fn opened_from_the_keyboard_it_is_at_the_caret_and_has_focus() {
     let mut app = app();

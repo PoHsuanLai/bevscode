@@ -4,6 +4,7 @@
 //! state, and materializes semantic data components for host renderers.
 
 use bevy::prelude::*;
+use bevy_lsp::LspServerCapabilities as Caps;
 
 use crate::lsp_ui::event_listeners::{
     advance_tabstop_session, end_tabstop_session_on_cursor_leave, listen_text_edit_events,
@@ -298,7 +299,41 @@ fn add_context_menu_entries(app: &mut App) {
         "Quick Fix...",
         groups::MODIFY,
         trigger(|entity| RequestCodeActions { entity }),
-    );
+    )
+    // The conditions the commands themselves check.
+    .show_context_menu_entry_when("lsp.goto_definition", supports(Caps::supports_definition))
+    .show_context_menu_entry_when("lsp.find_references", supports(Caps::supports_references))
+    .show_context_menu_entry_when("lsp.rename", supports_edit(Caps::supports_rename))
+    .show_context_menu_entry_when(
+        "lsp.format_document",
+        supports_edit(Caps::supports_formatting),
+    )
+    .show_context_menu_entry_when("lsp.quick_fix", supports_edit(Caps::supports_code_actions));
+}
+
+/// A context menu condition: the editor has a document open on a language
+/// server with `feature` (false once the server stopped).
+fn supports(
+    feature: fn(&Caps) -> bool,
+) -> impl Fn(In<Entity>, Query<&Caps, With<bevy_lsp::LspDocument>>) -> bool {
+    move |In(editor), servers| servers.get(editor).is_ok_and(feature)
+}
+
+type EditableDocuments<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Caps, &'static bevy_code_editor::settings::Misc),
+    With<bevy_lsp::LspDocument>,
+>;
+
+/// [`supports`], for a feature that changes the text: not in a read-only
+/// editor.
+fn supports_edit(feature: fn(&Caps) -> bool) -> impl Fn(In<Entity>, EditableDocuments) -> bool {
+    move |In(editor), servers| {
+        servers
+            .get(editor)
+            .is_ok_and(|(caps, misc)| !misc.read_only && feature(caps))
+    }
 }
 
 /// A context menu action triggering the event `make` builds for the editor.

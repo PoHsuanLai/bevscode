@@ -283,6 +283,16 @@ fn server_crash_emits_message() {
         app.world().resource::<SeenCrash>().0.contains(&editor)
     });
     assert!(saw_crash, "LspServerCrashed never emitted");
+    let mut clients = ctx
+        .app
+        .world_mut()
+        .query_filtered::<&bevy_lsp::LspServerCapabilities, With<LspClient>>();
+    let clients: Vec<_> = clients.iter(ctx.app.world()).collect();
+    assert_eq!(clients.len(), 1);
+    assert!(
+        clients[0].get().is_none(),
+        "a crashed server can do nothing"
+    );
 }
 
 // ─── Full EditorLspPlugin + CodeEditor Pipeline Tests ───────────────────────
@@ -2814,6 +2824,53 @@ fn the_context_menu_has_the_language_server_entries() {
             format!("references {editor} None")
         ]
     );
+}
+
+/// The server's entries are listed for an editor whose server has them, and
+/// those that change the text not in a read-only one.
+#[test]
+fn the_context_menu_lists_what_the_server_can_do() {
+    use bevy_code_editor::context_menu::{
+        EditorContextMenuEntries, OpenContextMenu, ShownContextMenuEntries,
+    };
+    use bevy_lsp::LspServerCapabilities as Caps;
+    use lsp_types::{OneOf, ServerCapabilities};
+
+    let mut app = make_editor_lsp_app();
+    let (service, editor, _) = attach_editor_with_encoding(&mut app, "fn f() {}", None);
+    let listed = |app: &mut App| -> Vec<&'static str> {
+        app.world_mut().trigger(OpenContextMenu { entity: editor });
+        app.update();
+        let entries = app.world().resource::<EditorContextMenuEntries>();
+        let shown = app.world().get::<ShownContextMenuEntries>(editor).unwrap();
+        shown.0.iter().map(|&i| entries.0[i].id).collect()
+    };
+    let clipboard = ["editor.cut", "editor.copy", "editor.paste"];
+    let set = |app: &mut App, change: fn(&mut Caps)| {
+        change(&mut app.world_mut().get_mut::<Caps>(service).unwrap());
+        app.update();
+    };
+    assert_eq!(listed(&mut app), clipboard, "not initialized");
+
+    set(&mut app, |caps| {
+        caps.set(ServerCapabilities {
+            definition_provider: Some(OneOf::Left(true)),
+            rename_provider: Some(OneOf::Left(true)),
+            document_formatting_provider: Some(OneOf::Left(true)),
+            ..Default::default()
+        })
+    });
+    let edits = ["lsp.goto_definition", "lsp.rename", "lsp.format_document"];
+    assert_eq!(listed(&mut app), [&edits[..], &clipboard[..]].concat());
+
+    app.world_mut()
+        .get_mut::<bevy_code_editor::settings::Misc>(editor)
+        .unwrap()
+        .read_only = true;
+    assert_eq!(listed(&mut app), ["lsp.goto_definition", "editor.copy"]);
+    // What a server that stopped leaves its editors with.
+    set(&mut app, Caps::clear);
+    assert_eq!(listed(&mut app), ["editor.copy"]);
 }
 
 /// Any press on the text closes the hover: a right-click opens the context

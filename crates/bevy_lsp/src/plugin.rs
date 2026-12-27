@@ -135,6 +135,7 @@ fn drain_lsp_responses(
                 }
                 R::Crashed(ev) => {
                     client.on_crashed();
+                    server_caps.clear();
                     if let Some(origins) = origins.as_deref_mut() {
                         origins.clear();
                     }
@@ -146,6 +147,7 @@ fn drain_lsp_responses(
                     );
                 }
                 R::ServerShutdown(ev) => {
+                    server_caps.clear();
                     if let Some(origins) = origins.as_deref_mut() {
                         origins.clear();
                     }

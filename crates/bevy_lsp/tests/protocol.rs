@@ -478,6 +478,8 @@ fn manual_shutdown_and_exit_does_not_emit_crash() {
     assert!(run_until(&mut app, Duration::from_secs(5), |app| {
         app.world().resource::<State>().acks == 1
     }));
+    let caps = app.world().get::<bevy_lsp::LspServerCapabilities>(service);
+    assert!(caps.unwrap().get().is_none(), "it can do nothing now");
 
     app.world_mut()
         .write_message(LspRequest::direct(service, LspOutbound::Exit));
