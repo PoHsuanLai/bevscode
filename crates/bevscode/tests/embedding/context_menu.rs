@@ -519,14 +519,33 @@ fn a_right_click_in_the_selection_keeps_it() {
         PointerButton::Secondary,
         Vec2::new(40.0, 10.0),
     );
+    let selected = |app: &App| -> Vec<(usize, usize)> {
+        app.world()
+            .get::<bevy_code_editor::types::SelectionState>(editor)
+            .unwrap()
+            .selection_ranges()
+            .iter()
+            .map(|(start, end)| (start.0, end.0))
+            .collect()
+    };
     assert!(menu(&app, editor).is_open());
-    let selection = app
-        .world()
-        .get::<bevy_code_editor::types::SelectionState>(editor)
-        .unwrap()
-        .selection_ranges();
-    assert_eq!(selection.len(), 1);
-    assert_eq!((selection[0].0 .0, selection[0].1 .0), (0, TEXT.len()));
+    assert_eq!(selected(&app), [(0, TEXT.len())]);
+    // The menu takes focus from the editor, which used to drop it.
+    app.update();
+    app.update();
+    assert!(focus(&app).is_some_and(|focused| focused != editor));
+    assert_eq!(selected(&app), [(0, TEXT.len())]);
+    // So does anything else that takes focus, or nothing having it.
+    app.world_mut()
+        .resource_mut::<bevy::input_focus::InputFocus>()
+        .set(editor, bevy::input_focus::FocusCause::Navigated);
+    app.update();
+    app.world_mut()
+        .resource_mut::<bevy::input_focus::InputFocus>()
+        .clear();
+    app.update();
+    app.update();
+    assert_eq!(selected(&app), [(0, TEXT.len())]);
 }
 
 #[test]

@@ -1645,6 +1645,12 @@ of a Fira Mono that Bevy already ships.
   Linux now needs fontconfig's development package (`libfontconfig1-dev`,
   `fontconfig-devel`).
 
+### Selections outlast focus
+
+- A code editor keeps its selection when it loses focus. Opening the context
+  menu used to drop it, so Cut and Copy there had nothing selected to act
+  on; so did go to line, or a click in the terminal. Escape still clears it.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

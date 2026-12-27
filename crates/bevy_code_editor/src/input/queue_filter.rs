@@ -8,7 +8,7 @@
 //! own here; popups (`bevy_code_editor_lsp::lsp_ui::interceptors`) take
 //! theirs in this set just before.
 
-use bevy::input_focus::InputFocus;
+use bevy::input_focus::{FocusLost, InputFocus};
 use bevy::prelude::*;
 use bevy::text::TextEdit;
 use bevy_instanced_text_editor::{CodeEditQueue, TextEditQueue};
@@ -65,6 +65,52 @@ pub fn note_escape(
         && editors.contains(event.focused_entity)
     {
         escapes.pressed.push(event.focused_entity);
+    }
+}
+
+/// Editors that lost focus since [`keep_unfocused_selections`] last ran.
+#[derive(Resource, Default)]
+pub(crate) struct LostFocus(Vec<Entity>);
+
+/// Note editors losing focus for [`keep_unfocused_selections`].
+pub(crate) fn note_focus_lost(
+    lost: On<FocusLost>,
+    editors: Query<(), With<CodeEditor>>,
+    mut noted: ResMut<LostFocus>,
+) {
+    if editors.contains(lost.entity) {
+        noted.0.push(lost.entity);
+    }
+}
+
+/// An editor keeps its selection when focus leaves it, for its context menu
+/// or a find field to act on. `bevy_instanced_text` queues a
+/// `CollapseSelection` then, as text fields do: take that one off, and leave
+/// any other (Escape's). Runs between the two: the focus events, and
+/// `bevy_instanced_text` applying what is queued.
+pub(crate) fn keep_unfocused_selections(
+    mut lost: ResMut<LostFocus>,
+    mut queues: Query<&mut TextEditQueue, With<CodeEditor>>,
+) {
+    if lost.0.is_empty() {
+        return;
+    }
+    for editor in std::mem::take(&mut lost.0) {
+        let Ok(mut queue) = queues.get_mut(editor) else {
+            continue;
+        };
+        let mut edits = queue.pending().to_vec();
+        let Some(collapse) = edits
+            .iter()
+            .rposition(|edit| matches!(edit, TextEdit::CollapseSelection))
+        else {
+            continue;
+        };
+        edits.remove(collapse);
+        queue.clear();
+        for edit in edits {
+            queue.queue_edit(edit);
+        }
     }
 }
 
