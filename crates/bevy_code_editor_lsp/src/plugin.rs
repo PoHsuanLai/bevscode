@@ -311,9 +311,11 @@ fn add_context_menu_entries(app: &mut App) {
     .show_context_menu_entry_when("lsp.quick_fix", supports_edit(Caps::supports_code_actions));
 }
 
-/// A context menu condition: the editor's language server has `feature`
-/// (false with no server, or one that stopped).
-fn supports(feature: fn(&Caps) -> bool) -> impl Fn(In<Entity>, Query<&Caps>) -> bool {
+/// A context menu condition: the editor has a document open on a language
+/// server with `feature` (false once the server stopped).
+fn supports(
+    feature: fn(&Caps) -> bool,
+) -> impl Fn(In<Entity>, Query<&Caps, With<bevy_lsp::LspDocument>>) -> bool {
     move |In(editor), servers| servers.get(editor).is_ok_and(feature)
 }
 
@@ -321,7 +323,10 @@ fn supports(feature: fn(&Caps) -> bool) -> impl Fn(In<Entity>, Query<&Caps>) -> 
 /// editor.
 fn supports_edit(
     feature: fn(&Caps) -> bool,
-) -> impl Fn(In<Entity>, Query<(&Caps, &bevy_code_editor::settings::Misc)>) -> bool {
+) -> impl Fn(
+    In<Entity>,
+    Query<(&Caps, &bevy_code_editor::settings::Misc), With<bevy_lsp::LspDocument>>,
+) -> bool {
     move |In(editor), servers| {
         servers
             .get(editor)

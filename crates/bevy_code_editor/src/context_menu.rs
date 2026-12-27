@@ -13,6 +13,7 @@
 //! the popup under the editor, so the menu's `MenuEvent`s bubble to it
 //! (`CloseAll` closes the menu, `FocusRoot` gives the editor focus back).
 
+use bevy::ecs::change_detection::Tick;
 use bevy::ecs::system::SystemId;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::picking::events::PointerPress;
@@ -103,7 +104,8 @@ pub struct ShownContextMenuEntries(pub Vec<usize>);
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ContextMenuSystems {
     /// Fills [`ShownContextMenuEntries`] for menus that opened, and closes
-    /// one with nothing to show. Draw the menu after it.
+    /// one with nothing to show. Draw the menu after it; a system in
+    /// `PostUpdate` that opens one runs before it.
     Entries,
 }
 
@@ -290,14 +292,21 @@ fn menus_opened(
         || entries.is_changed() && menus.iter().any(EditorContextMenu::is_open)
 }
 
-/// Ask each entry's condition for the editors with an open menu.
+/// Ask each entry's condition for the editors whose menu opened.
 fn work_out_entries(
     world: &mut World,
-    menus: &mut QueryState<(Entity, &EditorContextMenu), With<CodeEditor>>,
+    menus: &mut QueryState<(Entity, Ref<EditorContextMenu>), With<CodeEditor>>,
+    mut seen_entries: Local<Option<Tick>>,
 ) {
+    // A menu already open keeps the list it opened with, unless the
+    // entries themselves changed.
+    let entries_changed = world
+        .resource_ref::<EditorContextMenuEntries>()
+        .last_changed();
+    let relist_all = seen_entries.replace(entries_changed) != Some(entries_changed);
     let open: Vec<Entity> = menus
         .iter(world)
-        .filter(|(_, menu)| menu.is_open())
+        .filter(|(_, menu)| menu.is_open() && (relist_all || menu.is_changed()))
         .map(|(editor, _)| editor)
         .collect();
     let entries: Vec<_> = world

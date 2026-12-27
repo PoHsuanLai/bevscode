@@ -1629,6 +1629,8 @@ of a Fira Mono that Bevy already ships.
 - `App::show_context_menu_entry_when(id, condition)` gives an entry a
   condition, asked with the editor each time its menu opens. A menu with
   nothing to list doesn't open.
+- A language server that shut down or crashed no longer leaves its
+  capabilities on its client, for its editors to go by.
 
 ### Migration
 

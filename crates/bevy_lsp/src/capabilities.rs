@@ -29,6 +29,12 @@ impl LspServerCapabilities {
         self.inner = Some(capabilities);
     }
 
+    /// Forget them, as when the server stopped: every `supports_*` is
+    /// `false` again.
+    pub fn clear(&mut self) {
+        self.inner = None;
+    }
+
     pub fn get(&self) -> Option<&lsp_types::ServerCapabilities> {
         self.inner.as_ref()
     }

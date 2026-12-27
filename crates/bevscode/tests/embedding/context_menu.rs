@@ -338,6 +338,38 @@ fn an_entry_is_listed_only_where_its_condition_holds() {
     assert_eq!(focus(&app), Some(items(&app, popup)[0].0));
 }
 
+/// Opening one editor's menu leaves another's open one as it was listed.
+#[test]
+fn a_menu_opening_does_not_relist_another() {
+    use bevy_code_editor::context_menu::ShownContextMenuEntries;
+    #[derive(Resource)]
+    struct CanPeek(bool);
+    let mut app = app();
+    app.insert_resource(CanPeek(false))
+        .show_context_menu_entry_when("test.peek", |_: In<Entity>, can: Res<CanPeek>| can.0);
+    let (first, second) = (editor(&mut app), editor(&mut app));
+    let listed = |app: &App, e: Entity| {
+        app.world()
+            .get::<ShownContextMenuEntries>(e)
+            .unwrap()
+            .0
+            .len()
+    };
+    let open = |app: &mut App, e: Entity| {
+        *app.world_mut().get_mut::<EditorContextMenu>(e).unwrap() =
+            EditorContextMenu::Open { at: None };
+        app.world_mut().run_schedule(PostUpdate);
+    };
+    open(&mut app, first);
+    assert_eq!(listed(&app, first), 4);
+    app.world_mut().resource_mut::<CanPeek>().0 = true;
+    open(&mut app, first);
+    assert_eq!(listed(&app, first), 5, "opened again");
+    app.world_mut().resource_mut::<CanPeek>().0 = false;
+    open(&mut app, second);
+    assert_eq!((listed(&app, first), listed(&app, second)), (5, 4));
+}
+
 #[test]
 fn a_menu_with_nothing_to_list_does_not_open() {
     let mut app = app();
