@@ -71,7 +71,8 @@ App::new()
   entries `bevy_code_editor::context_menu` lists, by group, with their keys.
 
 Popups and the menu need Bevy's `PopoverPlugin` and `MenuPlugin`, with or
-without `lsp`. Both are in `UiWidgetsPlugins`, which `DefaultPlugins`
+without `lsp`; with it, a hover's Copy button needs `ButtonPlugin`. All are in
+`UiWidgetsPlugins`, which `DefaultPlugins`
 includes when Bevy's `bevy_ui_widgets` feature is on (Feathers turns it on).
 
 With `bevy_winit`, enable Bevy's `custom_cursor` feature (in Bevy's
@@ -81,5 +82,5 @@ defaults): Feathers turns on custom cursors in `bevy_window`, and
 `BevscodePlugin` adds no other crate's plugins. Add Feathers
 (`FeathersPlugins`, which also registers the Fira Mono the `code_editor`
 scene uses) and the widgets' plugins yourself; it checks for `bevy_markdown::BevyMarkdownPlugin`
-and Bevy's `PopoverPlugin` and `MenuPlugin` when the app starts, and names
+and Bevy's `PopoverPlugin`, `MenuPlugin` and (with `lsp`) `ButtonPlugin` when the app starts, and names
 what's missing.

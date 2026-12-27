@@ -74,6 +74,11 @@ move 160 235
 until popup 10
 wait 0.5
 shot 08_hover.png
+# On the card its Copy button shows. Not clicked: it would replace the
+# clipboard of whoever runs this.
+move 300 150
+wait 0.3
+shot 08_hover_copy_button.png
 move 1100 300
 wait 0.5
 

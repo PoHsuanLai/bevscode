@@ -11,6 +11,7 @@
 use std::marker::PhantomData;
 use std::ops::Range;
 
+use bevy::clipboard::Clipboard;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::feathers::palette;
 use bevy::feathers::tokens::{LISTROW_BG_SELECTED, MENU_BG, MENU_BORDER, TEXT_DIM, TEXT_MAIN};
@@ -24,6 +25,7 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::OverrideClip;
 use bevy::ui_widgets::popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide};
+use bevy::ui_widgets::{Activate, Button};
 use bevy_code_editor::completion::CompletionMenu;
 use bevy_code_editor::diagnostics::{Diagnostic, DiagnosticColors, Severity};
 use bevy_code_editor::input::commands::ApplyCompletion;
@@ -35,7 +37,7 @@ use bevy_code_editor_lsp::lsp_ui::{
     LspSignatureHelpPopup, RenameField,
 };
 use bevy_code_editor_lsp::settings::LspConfig;
-use bevy_markdown::{MarkdownFonts, MarkdownSource};
+use bevy_markdown::{MarkdownDocument, MarkdownFonts, MarkdownSource};
 use lsp_types::{MarkupKind, ParameterLabel, SignatureInformation};
 
 use crate::fields::selectable_text;
@@ -741,18 +743,24 @@ impl PopupView for LspHoverPopup {
             ));
         }
         if *markdown {
-            card.spawn((
-                MarkdownSource(answer.clone()),
-                ThemedMarkdown,
-                cx.font(),
-                MarkdownFonts {
-                    mono: cx.font.clone(),
-                    ..default()
-                },
-                // Code on the card's own background, as Monaco's hovers
-                // draw it: the card is already a box.
-                PlainCodeBlocks,
-            ));
+            let view = card
+                .spawn((
+                    MarkdownSource(answer.clone()),
+                    ThemedMarkdown,
+                    cx.font(),
+                    MarkdownFonts {
+                        mono: cx.font.clone(),
+                        ..default()
+                    },
+                    // Code on the card's own background, as Monaco's hovers
+                    // draw it: the card is already a box.
+                    PlainCodeBlocks,
+                ))
+                .id();
+            // Not for one that reads as nothing (a comment, a rule).
+            if !MarkdownDocument::parse(answer).plain_text().is_empty() {
+                copy_button(card, cx, view);
+            }
         } else {
             hover_text(card, answer, cx, main_text());
         }
@@ -780,8 +788,133 @@ impl PopupView for LspHoverPopup {
     }
 }
 
+/// The button that copies a markdown hover, in the card's top right corner
+/// while the pointer is on the card.
+#[derive(Component, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Debug)]
+pub struct CopyHoverButton {
+    pub editor: Entity,
+    /// The markdown view it copies.
+    pub view: Entity,
+}
+
+/// A markdown hover's [`CopyHoverButton`] was used: `text` is on the
+/// clipboard. In an app without Bevy's `Clipboard` it isn't, and is the
+/// app's to copy. Fired on the editor.
+#[derive(EntityEvent, Clone, Debug, PartialEq, Eq)]
+pub struct HoverCopied {
+    pub entity: Entity,
+    pub text: String,
+}
+
+const COPY: &str = "Copy";
+const COPIED: &str = "Copied";
+/// Room for [`COPIED`] at [`FONT_SIZE`], in logical pixels.
+const COPY_WIDTH: f32 = 60.0;
+
+/// The button, beside the text (the card is padded for it, so it covers
+/// nothing) and in place while the text scrolls.
+fn copy_button(card: &mut ChildSpawnerCommands, cx: &CardCx, view: Entity) {
+    let entity = card.target_entity();
+    card.commands()
+        .entity(entity)
+        .entry::<Node>()
+        .and_modify(|mut node| node.padding.right = px(COPY_WIDTH + 8.0));
+    card.spawn((
+        CopyHoverButton {
+            editor: cx.editor,
+            view,
+        },
+        Button,
+        IgnoreScroll(BVec2::new(false, true)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(4),
+            right: px(4),
+            width: px(COPY_WIDTH),
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(3)),
+            ..default()
+        },
+        ThemedBackground {
+            token: MENU_BG,
+            fallback: palette::GRAY_1,
+        },
+        ThemedBorder {
+            token: MENU_BORDER,
+            fallback: palette::WARM_GRAY_1,
+        },
+        Visibility::Hidden,
+    ))
+    .observe(copy_hover)
+    .with_children(|button| {
+        button.spawn((Text::new(COPY), cx.font(), dim_text(), Pickable::IGNORE));
+    });
+}
+
+/// Copies the view's document as plain text, and says so.
+fn copy_hover(
+    activate: On<Activate>,
+    buttons: Query<(&CopyHoverButton, &Children)>,
+    documents: Query<&MarkdownDocument>,
+    mut labels: Query<&mut Text>,
+    clipboard: Option<ResMut<Clipboard>>,
+    mut commands: Commands,
+) {
+    let Ok((button, children)) = buttons.get(activate.entity) else {
+        return;
+    };
+    let Ok(document) = documents.get(button.view) else {
+        return;
+    };
+    let text = document.plain_text();
+    if let Some(mut clipboard) = clipboard {
+        if let Err(err) = clipboard.set_text(text.as_str()) {
+            warn!("couldn't copy the hover: {err:?}");
+            return;
+        }
+        set_label(children, &mut labels, COPIED);
+    }
+    commands.trigger(HoverCopied {
+        entity: button.editor,
+        text,
+    });
+}
+
+fn set_label(children: &Children, labels: &mut Query<&mut Text>, label: &str) {
+    for &child in children {
+        if let Ok(mut text) = labels.get_mut(child) {
+            if text.0 != label {
+                text.0 = label.into();
+            }
+        }
+    }
+}
+
+/// The copy button shows while the pointer is on the card, and offers to
+/// copy again the next time.
+fn show_copy_buttons(
+    mut buttons: Query<(&CopyHoverButton, &mut Visibility, &Children)>,
+    lifecycles: Query<&HoverLifecycle>,
+    mut labels: Query<&mut Text>,
+) {
+    for (button, mut visibility, children) in &mut buttons {
+        let on_card = lifecycles
+            .get(button.editor)
+            .is_ok_and(|lifecycle| lifecycle.pointer_in_popup);
+        if on_card {
+            visibility.set_if_neq(Visibility::Inherited);
+        } else {
+            visibility.set_if_neq(Visibility::Hidden);
+            set_label(children, &mut labels, COPY);
+        }
+    }
+}
+
 /// Text of a hover that can be selected and copied. (Markdown can't yet:
-/// Bevy's `Text`, which it is made of, has no selection.)
+/// Bevy's `Text`, which it is made of, has no selection; it has a
+/// [`CopyHoverButton`].)
 fn hover_text(card: &mut ChildSpawnerCommands, text: &str, cx: &CardCx, color: ThemedText) {
     let input = selectable_text(card, text, cx.font(), color);
     card.commands()
@@ -978,6 +1111,7 @@ pub(crate) fn add_systems(app: &mut App, set: impl SystemSet + Copy) {
     app.register_type::<PopupCard>()
         .register_type::<PopupRow>()
         .register_type::<PopupHeading>()
+        .register_type::<CopyHoverButton>()
         .add_systems(
             PostUpdate,
             (
@@ -986,6 +1120,7 @@ pub(crate) fn add_systems(app: &mut App, set: impl SystemSet + Copy) {
                 sync_popup::<LspSignatureHelpPopup>,
                 sync_popup::<LspCodeActionsPopup>,
                 sync_popup::<LspRenamePopup>,
+                show_copy_buttons,
             )
                 .in_set(set),
         )

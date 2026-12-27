@@ -43,6 +43,7 @@ fn app(theme: ThemeProps) -> App {
     app.add_plugins((
         bevy::ui_widgets::popover::PopoverPlugin,
         bevy::ui_widgets::MenuPlugin,
+        bevy::ui_widgets::ButtonPlugin,
     ))
     // Bevy's menus need it (`InputFocusPlugin`).
     .init_resource::<bevy::input_focus::InputFocus>()
@@ -315,6 +316,7 @@ fn a_theme_inserted_after_startup_applies() {
         BevscodePlugin,
         bevy::ui_widgets::popover::PopoverPlugin,
         bevy::ui_widgets::MenuPlugin,
+        bevy::ui_widgets::ButtonPlugin,
     ))
     // Bevy's menus need it (`InputFocusPlugin`).
     .init_resource::<bevy::input_focus::InputFocus>();
@@ -745,6 +747,21 @@ fn the_plugin_names_the_menu_plugin_when_missing() {
     app.add_plugins(MinimalPlugins).add_plugins((
         bevy_markdown::BevyMarkdownPlugin,
         bevy::ui_widgets::popover::PopoverPlugin,
+        BevscodePlugin,
+    ));
+    app.finish();
+}
+
+/// A hover's Copy button is Bevy's `Button`, which needs its plugin.
+#[cfg(feature = "lsp")]
+#[test]
+#[should_panic(expected = "ButtonPlugin")]
+fn the_plugin_names_the_button_plugin_when_missing() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_plugins((
+        bevy_markdown::BevyMarkdownPlugin,
+        bevy::ui_widgets::popover::PopoverPlugin,
+        bevy::ui_widgets::MenuPlugin,
         BevscodePlugin,
     ));
     app.finish();
