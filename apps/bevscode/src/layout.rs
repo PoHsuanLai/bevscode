@@ -2,6 +2,7 @@
 //! status bar, in one flex column under one camera.
 
 use bevscode::code_editor;
+use bevy::ecs::template::VecTemplate;
 use bevy::feathers::constants::fonts;
 use bevy::prelude::*;
 use bevy::scene::bsn;
@@ -35,6 +36,34 @@ pub(crate) fn spawn_layout(workspace: Res<Workspace>, mut commands: Commands) {
     commands.spawn_scene(ide_layout(user_shell(&workspace.root)));
 }
 
+/// Coding fonts patched with the Nerd Font icons shell prompts use (branch,
+/// language logos): private-use characters no font Bevy ships has, and no
+/// system falls back for by script. All about as wide as Fira Mono, so an
+/// icon takes one cell; the symbols-only Nerd Fonts are left out, as their
+/// wider icons push the rest of the row off the grid.
+const NERD_FONTS: [&str; 7] = [
+    "JetBrainsMono",
+    "FiraCode",
+    "FiraMono",
+    "SauceCodePro",
+    "Hack",
+    "MesloLGS",
+    "CaskaydiaCove",
+];
+
+/// Fira Mono, as the editor's, then an installed Nerd Font for the
+/// characters it lacks. With none installed, those stay boxes.
+fn terminal_font() -> FontSourceTemplate {
+    // The `Mono` variant keeps icons inside their cell.
+    let icons = NERD_FONTS.iter().flat_map(|name| {
+        ["Nerd Font Mono", "Nerd Font"]
+            .map(|variant| FontSourceTemplate::Family(format!("{name} {variant}").into()))
+    });
+    let mut fonts = vec![FontSourceTemplate::Handle(fonts::MONO.into())];
+    fonts.extend(icons);
+    FontSourceTemplate::List(VecTemplate(fonts))
+}
+
 /// The window's layout, with `shell` in the terminal panel: the editor
 /// over the terminal over the status bar, filling the window.
 pub fn ide_layout(shell: TerminalConfig) -> impl Scene {
@@ -58,7 +87,7 @@ pub fn ide_layout(shell: TerminalConfig) -> impl Scene {
             }
             --
             @bevscode_terminal::terminal(shell)
-            TextFont { font_size: FONT }
+            TextFont { font: {terminal_font()}, font_size: FONT }
             Node {
                 height: percent(TERMINAL_HEIGHT),
                 flex_shrink: 0.0,

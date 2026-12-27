@@ -1632,6 +1632,15 @@ of a Fira Mono that Bevy already ships.
 - A language server that shut down or crashed no longer leaves its
   capabilities on its client, for its editors to go by.
 
+### Prompt icons in the app's terminal
+
+- The app's terminal draws the icons shell prompts use (branch, language
+  logos) with an installed patched Nerd Font, where Fira Mono has no glyph. With none
+  installed they stay boxes. The app turns on Bevy's `system_font_discovery`;
+  the library crates don't, and no font is bundled. Building the app on
+  Linux now needs fontconfig's development package (`libfontconfig1-dev`,
+  `fontconfig-devel`).
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`
