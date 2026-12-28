@@ -383,3 +383,28 @@ fn a_selection_is_drawn() {
     app.update();
     assert_eq!(painted(&app), 1, "one row is selected");
 }
+
+/// Selected output stays selected, to copy, once focus is elsewhere.
+#[test]
+fn a_selection_outlasts_focus() {
+    use bevy::input_focus::{FocusCause, InputFocus};
+    use bevy_instanced_text::SelectionState;
+
+    let mut app = host_app();
+    let (entity, tx) = spawn_terminal(&mut app);
+    tx.send(b"hello".to_vec()).unwrap();
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(entity, FocusCause::Pressed);
+    app.update();
+    app.world_mut()
+        .get_mut::<SelectionState>(entity)
+        .unwrap()
+        .selections
+        .set_selection(4usize, 0usize);
+    app.world_mut().resource_mut::<InputFocus>().clear();
+    app.update();
+    app.update();
+    let selection = app.world().get::<SelectionState>(entity).unwrap();
+    assert!(selection.selections.primary().has_selection());
+}

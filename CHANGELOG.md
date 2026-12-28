@@ -1647,9 +1647,10 @@ of a Fira Mono that Bevy already ships.
 
 ### Selections outlast focus
 
-- A code editor keeps its selection when it loses focus. Opening the context
-  menu used to drop it, so Cut and Copy there had nothing selected to act
-  on; so did go to line, or a click in the terminal. Escape still clears it.
+- Code editors and terminals keep their selection when they lose focus
+  (`bevy_instanced_text` 0.1.3). Opening the context menu used to drop the
+  editor's, so Cut and Copy there had nothing selected to act on. Escape
+  still clears an editor's selection.
 
 ### The terminal shows its selection
 
@@ -1990,3 +1991,6 @@ of a Fira Mono that Bevy already ships.
 - With the `lsp` feature `BevscodePlugin` asserts
   `bevy::ui_widgets::ButtonPlugin` too (in `UiWidgetsPlugins`), for a hover's
   Copy button.
+- `bevy_instanced_text` 0.1.3 is required. Its views, a plain `TextEditor`
+  among them, keep their selection when they lose focus; add its
+  `CollapseSelectionOnBlur` to one that should drop it.
