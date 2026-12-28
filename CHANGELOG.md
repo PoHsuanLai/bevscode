@@ -1651,6 +1651,12 @@ of a Fira Mono that Bevy already ships.
   menu used to drop it, so Cut and Copy there had nothing selected to act
   on; so did go to line, or a click in the terminal. Escape still clears it.
 
+### The terminal shows its selection
+
+- Text selected in a terminal is highlighted. It could be selected and copied
+  before, but nothing showed it: `TerminalView` now requires
+  `SelectionHighlight`, which `bevy_instanced_text` paints selections for.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

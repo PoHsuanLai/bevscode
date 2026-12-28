@@ -29,6 +29,9 @@ use crate::backend;
     TerminalDefaultBackground,
     bevy::text::TextLayout = bevy::text::TextLayout::no_wrap(),
     bevy_instanced_text::SelectableText,
+    // Draws the selection; no block past a line's end for its line break.
+    bevy_instanced_text::SelectionHighlight =
+        bevy_instanced_text::SelectionHighlight::WITHOUT_NEWLINE_MARKER,
     bevy_instanced_text::TextCursorColor,
     bevy_instanced_text::TextSelectionColor,
     bevy_instanced_text::CursorSettings,
