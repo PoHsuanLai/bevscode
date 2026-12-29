@@ -1667,6 +1667,12 @@ of a Fira Mono that Bevy already ships.
   closing a brace, or opening a `/*`, used to leave the others as they were.
   `SyntaxTreeUpdated::changed_rows` includes those lines.
 
+### No hover beside the context menu
+
+- Opening the context menu, by a right-click or a key, also drops a hover
+  that was about to show; its card used to come up beside the menu. The
+  pointer asks for none while the menu is open.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

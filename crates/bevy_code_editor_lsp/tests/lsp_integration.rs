@@ -2919,3 +2919,48 @@ fn a_right_click_closes_the_hover() {
         .unwrap()
         .is_visible());
 }
+
+/// A hover on its way when the context menu opens (waiting out its delay, or
+/// for the server's answer) doesn't come up beside it.
+#[test]
+fn an_open_context_menu_keeps_the_hover_away() {
+    use bevy_code_editor::context_menu::OpenContextMenu;
+    use bevy_code_editor_lsp::commands::RequestHover;
+    use bevy_code_editor_lsp::lsp_ui::{HoverLifecycle, LspDebounceTimers, LspHoverPopup};
+    use bevy_lsp::{HoverContent, LspHoverResponse};
+
+    let mut app = make_editor_lsp_app();
+    let (_, editor, _) = attach_editor_with_encoding(&mut app, "fn main() {}", None);
+    let id = app
+        .world_mut()
+        .get_mut::<HoverLifecycle>(editor)
+        .unwrap()
+        .new_request();
+    app.world_mut().trigger(RequestHover {
+        entity: editor,
+        char_index: 4,
+    });
+    let waiting = |app: &App| {
+        let timers = app.world().get::<LspDebounceTimers>(editor).unwrap();
+        timers.hover.is_some()
+    };
+    assert!(waiting(&app));
+
+    app.world_mut().trigger(OpenContextMenu { entity: editor });
+    app.update();
+    assert!(!waiting(&app));
+    app.world_mut().trigger(LspHoverResponse {
+        entity: editor,
+        id,
+        hover: Some(HoverContent {
+            content: "fn main()".into(),
+            kind: lsp_types::MarkupKind::PlainText,
+            range: None,
+        }),
+    });
+    assert!(!app
+        .world()
+        .get::<LspHoverPopup>(editor)
+        .unwrap()
+        .is_visible());
+}
