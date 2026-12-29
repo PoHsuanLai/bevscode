@@ -51,15 +51,14 @@ pub fn terminal(config: TerminalConfig) -> impl Scene {
 }
 
 /// Colours [`ThemedTerminal`]s from the app's [`UiTheme`] (with none, they
-/// keep their own colours), and gives terminals a [`context_menu`]. Needs the
-/// terminal's plugins; the menu also needs `bevscode::BevscodePlugin` and
-/// Bevy's menu, popover and button plugins (`UiWidgetsPlugins`), as an
-/// editor's does.
+/// keep their own colours). Needs the terminal's plugins. In an app that also
+/// has `bevscode::BevscodePlugin` and Bevy's menu and popover plugins (in
+/// `UiWidgetsPlugins`), as an editor's menu needs, terminals get a
+/// [`context_menu`].
 pub struct BevscodeTerminalPlugin;
 
 impl Plugin for BevscodeTerminalPlugin {
     fn build(&self, app: &mut App) {
-        context_menu::build(app);
         app.register_type::<ThemedTerminal>().add_systems(
             Update,
             // Before the grid snapshot, so a new terminal's first frame is
@@ -68,6 +67,16 @@ impl Plugin for BevscodeTerminalPlugin {
                 .run_if(resource_exists::<UiTheme>)
                 .before(TerminalSnapshotSet),
         );
+    }
+
+    fn finish(&self, app: &mut App) {
+        // Without these a menu would open that can't be used or closed.
+        if app.is_plugin_added::<bevscode::BevscodePlugin>()
+            && app.is_plugin_added::<bevy::ui_widgets::MenuPlugin>()
+            && app.is_plugin_added::<bevy::ui_widgets::popover::PopoverPlugin>()
+        {
+            context_menu::build(app);
+        }
     }
 }
 

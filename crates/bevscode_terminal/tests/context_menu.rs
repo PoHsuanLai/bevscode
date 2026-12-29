@@ -9,7 +9,8 @@ use bevy::picking::backend::HitData;
 use bevy::picking::events::{Pointer, PointerPress};
 use bevy::picking::pointer::{Location, PointerButton, PointerId};
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, MenuAction, MenuEvent};
+use bevy::ui_widgets::popover::PopoverPlugin;
+use bevy::ui_widgets::{Activate, MenuAction, MenuEvent, MenuPlugin};
 use bevy_instanced_text::{InstancedText, SelectionState};
 use bevy_terminal_emulator::prelude::*;
 use TerminalMenuAction::{Copy, Paste, SelectAll};
@@ -17,10 +18,21 @@ use TerminalMenuAction::{Copy, Paste, SelectAll};
 #[derive(Resource, Default)]
 struct Asked(Vec<TerminalMenuAction>);
 
+/// Never updated: the menus' plugins are there to be found, and the tests
+/// run observers only.
 fn app() -> (App, Entity) {
+    app_with(|app| {
+        app.add_plugins((bevscode::BevscodePlugin, MenuPlugin, PopoverPlugin));
+    })
+}
+
+fn app_with(menus: impl FnOnce(&mut App)) -> (App, Entity) {
     let mut app = App::new();
-    app.add_plugins((MinimalPlugins, InputFocusPlugin, BevscodeTerminalPlugin))
-        .init_resource::<Asked>()
+    app.add_plugins((MinimalPlugins, InputFocusPlugin, BevscodeTerminalPlugin));
+    menus(&mut app);
+    // Only this plugin's: the others would ask for what they need to run.
+    BevscodeTerminalPlugin.finish(&mut app);
+    app.init_resource::<Asked>()
         .add_observer(|_: On<TerminalCopySelection>, mut asked: ResMut<Asked>| asked.0.push(Copy))
         .add_observer(|_: On<TerminalPasteClipboard>, mut asked: ResMut<Asked>| {
             asked.0.push(Paste)
@@ -128,4 +140,12 @@ fn it_closes_and_gives_focus_back() {
     assert_eq!(menus.iter(app.world()).count(), 0);
     assert!(items(&mut app).is_empty());
     assert_eq!(app.world().resource::<InputFocus>().get(), Some(terminal));
+}
+
+/// An app that only themes its terminals has nothing to run a menu with.
+#[test]
+fn there_is_none_without_the_menu_plugins() {
+    let (mut app, terminal) = app_with(|_| {});
+    right_click(&mut app, terminal);
+    assert!(items(&mut app).is_empty());
 }

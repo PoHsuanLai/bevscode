@@ -1685,7 +1685,10 @@ of a Fira Mono that Bevy already ships.
 
 - A right-click on a terminal opens Copy (with a selection), Paste (if it
   takes input) and Select All, drawn as the editor's menu is.
-  `BevscodeTerminalPlugin` adds it.
+  `BevscodeTerminalPlugin` adds it in an app that has `BevscodePlugin` and
+  Bevy's menu plugins.
+- Lines copied from a terminal no longer end in the blanks that pad them to
+  its width.
 - `bevscode::context_menu::spawn_context_menu` draws the menu for any view,
   and `TerminalPasteClipboard` pastes as the paste keys do.
 
