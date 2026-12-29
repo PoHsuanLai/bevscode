@@ -137,10 +137,38 @@ impl<'a> Iterator for RopeChunks<'a> {
     }
 }
 
+/// How much capture `name` says about its text, for the patterns that
+/// capture the same: grammars don't agree on whether the general rule or the
+/// exception comes first, so the order in the query can't decide alone.
+///
+/// "Any identifier is a variable" and "any field is a property" say least. A
+/// constructor (a capitalized name) says more than the call it is in, and a
+/// longer name (`string.special.key`) more than a shorter one. A rule for
+/// names that aren't local (`unproven`) says nothing here: locals aren't
+/// tracked.
+fn capture_rank(name: &str, unproven: bool) -> (u8, usize) {
+    let rank = match name {
+        _ if unproven => 0,
+        "variable" | "property" => 1,
+        _ if name.starts_with("function") => 2,
+        _ => 3,
+    };
+    (rank, name.matches('.').count())
+}
+
+/// Whether `pattern` holds only for names that aren't local
+/// (`#is-not? local`), which the query cursor doesn't check.
+fn asks_for_locals(query: &Query, pattern: usize) -> bool {
+    query
+        .property_predicates(pattern)
+        .iter()
+        .any(|(property, positive)| !positive && &*property.key == "local")
+}
+
 /// The captures of `query` over `byte_range`, clipped to it, sorted by start.
-/// Outer captures come before the ones nested in them; where several
-/// patterns capture the same text the last one in the query wins, as
-/// highlight queries are written: general rules first, exceptions after.
+/// Outer captures come before the ones nested in them. Where several
+/// patterns capture the same text the most telling name wins (see
+/// [`capture_rank`]), then the pattern later in the query.
 pub fn highlight_ranges(
     tree: &Tree,
     rope: &Rope,
@@ -159,22 +187,27 @@ pub fn highlight_ranges(
 
     let mut captures = query_cursor.captures(query, tree.root_node(), RopeProvider(rope));
 
-    let mut found: Vec<(Range<usize>, usize, u32)> = Vec::new();
+    let mut found: Vec<(Range<usize>, (u8, usize, usize), u32)> = Vec::new();
 
     while let Some((match_ref, capture_index)) = captures.next() {
         let capture = &match_ref.captures[*capture_index];
+        let Some(name) = capture_names.get(capture.index as usize) else {
+            continue;
+        };
+        let pattern = match_ref.pattern_index;
+        let (rank, depth) = capture_rank(name, asks_for_locals(query, pattern));
         found.push((
             capture.node.byte_range(),
-            match_ref.pattern_index,
+            (rank, depth, pattern),
             capture.index,
         ));
     }
 
-    found.sort_by_key(|(range, pattern, _)| {
+    found.sort_by_key(|(range, wins, _)| {
         (
             range.start,
             std::cmp::Reverse(range.end),
-            std::cmp::Reverse(*pattern),
+            std::cmp::Reverse(*wins),
         )
     });
     found.dedup_by(|next, kept| next.0 == kept.0);
@@ -227,33 +260,84 @@ mod overlay_tests {
         );
     }
 
-    /// `(field_identifier) @property` comes first in Rust's query and
-    /// `@function.method` for a call's later: the call is a method.
-    #[test]
-    fn the_last_pattern_wins_the_same_text() {
-        let language: ts::Language = arborium::lang_rust::language().into();
-        let query = Query::new(&language, arborium::lang_rust::HIGHLIGHTS_QUERY).unwrap();
+    /// What `query` makes of `word`, wherever it is in `text`.
+    #[cfg(feature = "lang-rust")]
+    fn captures_of(language: ts::Language, query: &str, text: &str, word: &str) -> Vec<String> {
+        let query = Query::new(&language, query).unwrap();
         let names: Vec<Arc<str>> = query.capture_names().iter().map(|n| (*n).into()).collect();
         let mut parser = ts::Parser::new();
         parser.set_language(&language).unwrap();
-        let text = "fn f() { a.len(); a.field; }";
-        let ranges = highlight_ranges(
+        highlight_ranges(
             &parser.parse(text, None).unwrap(),
             &Rope::from_str(text),
             &query,
             &names,
             &mut QueryCursor::new(),
             0..text.len(),
-        );
-        let captures_of = |word: &str| -> Vec<&str> {
-            ranges
-                .iter()
-                .filter(|r| &text[r.byte_range.clone()] == word)
-                .map(|r| &*r.capture_name)
-                .collect()
-        };
-        assert_eq!(captures_of("len"), ["function.method"]);
-        assert_eq!(captures_of("field"), ["property"]);
+        )
+        .iter()
+        .filter(|r| &text[r.byte_range.clone()] == word)
+        .map(|r| r.capture_name.to_string())
+        .collect()
+    }
+
+    /// A name has one capture, the telling one, whether the grammar's query
+    /// has its catch-all rules first (Rust, Python's variables) or last (Go,
+    /// Python's attributes).
+    #[test]
+    #[cfg(feature = "lang-rust")]
+    fn a_catch_all_rule_loses_wherever_it_is() {
+        use crate::grammars::rust;
+        let rust =
+            |text, word| captures_of(rust::language().into(), rust::HIGHLIGHTS_QUERY, text, word);
+        let text = "fn f() { a.len(); a.field; Some(1); }";
+        assert_eq!(rust(text, "len"), ["function.method"]);
+        assert_eq!(rust(text, "field"), ["property"]);
+        assert_eq!(rust(text, "Some"), ["constructor"]);
+        #[cfg(feature = "lang-go")]
+        {
+            use crate::grammars::go;
+            let go =
+                |text, word| captures_of(go::language().into(), go::HIGHLIGHTS_QUERY, text, word);
+            let text = "package p\nfunc run() { fmt.Println(x.field) }\n";
+            assert_eq!(go(text, "run"), ["function"]);
+            assert_eq!(go(text, "Println"), ["function.method"]);
+            assert_eq!(go(text, "field"), ["property"]);
+            assert_eq!(go(text, "x"), ["variable"]);
+        }
+        #[cfg(feature = "lang-python")]
+        {
+            use crate::grammars::python;
+            let python = |text, word| {
+                captures_of(
+                    python::language().into(),
+                    python::HIGHLIGHTS_QUERY,
+                    text,
+                    word,
+                )
+            };
+            let text = "def run(): a.go(b.field, Point())\n";
+            assert_eq!(python(text, "run"), ["function"]);
+            assert_eq!(python(text, "go"), ["function.method"]);
+            assert_eq!(python(text, "field"), ["property"]);
+            assert_eq!(python(text, "Point"), ["constructor"]);
+        }
+        #[cfg(feature = "lang-ruby")]
+        {
+            use crate::grammars::ruby;
+            let query: &str = &ruby::HIGHLIGHTS_QUERY;
+            let ruby = |text, word| captures_of(ruby::language().into(), query, text, word);
+            assert_eq!(ruby("count = 1\n", "count"), ["variable"]);
+            assert_eq!(ruby("def run\nend\n", "run"), ["function.method"]);
+        }
+        #[cfg(feature = "lang-json")]
+        {
+            use crate::grammars::json;
+            let json = |text, word| {
+                captures_of(json::language().into(), json::HIGHLIGHTS_QUERY, text, word)
+            };
+            assert_eq!(json(r#"{"a": "b"}"#, "\"a\""), ["string.special.key"]);
+        }
     }
 
     #[test]

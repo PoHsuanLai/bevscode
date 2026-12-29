@@ -1661,8 +1661,8 @@ of a Fira Mono that Bevy already ships.
 ### Highlighting is consistent
 
 - A method call has the function colour, as its definition does: where
-  several of a grammar's rules match the same text the last one wins, as
-  they're written to.
+  several of a grammar's rules match the same text the most telling one wins,
+  not the first.
 - An edit recolours every line it gives another meaning, not only its own:
   closing a brace, or opening a `/*`, used to leave the others as they were.
   `SyntaxTreeUpdated::changed_rows` includes those lines.
