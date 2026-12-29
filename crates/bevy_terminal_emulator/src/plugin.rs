@@ -162,6 +162,15 @@ impl Plugin for TerminalPlugin {
                 .after(crate::pipeline::sync_grid_snapshot),
         );
 
+        app.add_systems(
+            PostUpdate,
+            // Part of laying the text out: what reads the glyphs' positions
+            // runs after the set.
+            crate::pipeline::place_glyphs_on_cells
+                .in_set(TextLayoutSystems)
+                .after(bevy_instanced_text::view::layout_produce::produce_layouts::<String>),
+        );
+
         app.register_type::<crate::cursor::TerminalCursorCell>();
         app.add_systems(
             Update,
