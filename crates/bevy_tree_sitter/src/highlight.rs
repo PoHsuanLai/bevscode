@@ -3,6 +3,7 @@
 use crate::ts;
 use crate::ts::{Query, QueryCursor, Tree};
 use ropey::Rope;
+use std::cmp::Reverse;
 use std::ops::Range;
 use std::sync::Arc;
 use streaming_iterator::StreamingIterator;
@@ -137,6 +138,15 @@ impl<'a> Iterator for RopeChunks<'a> {
     }
 }
 
+/// A capture of [`highlight_ranges`]; of those with the same `range` the one
+/// with the highest `wins` is kept: its rank and depth ([`capture_rank`]),
+/// then its pattern's place in the query.
+struct Found {
+    range: Range<usize>,
+    wins: (u8, usize, usize),
+    capture_name: Arc<str>,
+}
+
 /// How much capture `name` says about its text, for the patterns that
 /// capture the same: grammars don't agree on whether the general rule or the
 /// exception comes first, so the order in the query can't decide alone.
@@ -187,7 +197,7 @@ pub fn highlight_ranges(
 
     let mut captures = query_cursor.captures(query, tree.root_node(), RopeProvider(rope));
 
-    let mut found: Vec<(Range<usize>, (u8, usize, usize), u32)> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
 
     while let Some((match_ref, capture_index)) = captures.next() {
         let capture = &match_ref.captures[*capture_index];
@@ -196,30 +206,22 @@ pub fn highlight_ranges(
         };
         let pattern = match_ref.pattern_index;
         let (rank, depth) = capture_rank(name, asks_for_locals(query, pattern));
-        found.push((
-            capture.node.byte_range(),
-            (rank, depth, pattern),
-            capture.index,
-        ));
+        found.push(Found {
+            range: capture.node.byte_range(),
+            wins: (rank, depth, pattern),
+            capture_name: Arc::clone(name),
+        });
     }
 
-    found.sort_by_key(|(range, wins, _)| {
-        (
-            range.start,
-            std::cmp::Reverse(range.end),
-            std::cmp::Reverse(*wins),
-        )
-    });
-    found.dedup_by(|next, kept| next.0 == kept.0);
+    found.sort_by_key(|f| (f.range.start, Reverse(f.range.end), Reverse(f.wins)));
+    found.dedup_by(|next, kept| next.range == kept.range);
     found
         .into_iter()
-        .filter_map(|(range, _, capture)| {
-            let clipped = range.start.max(byte_range.start)..range.end.min(end_byte);
-            (!clipped.is_empty()).then_some(HighlightRange {
-                byte_range: clipped,
-                capture_name: Arc::clone(capture_names.get(capture as usize)?),
-            })
+        .map(|f| HighlightRange {
+            byte_range: f.range.start.max(byte_range.start)..f.range.end.min(end_byte),
+            capture_name: f.capture_name,
         })
+        .filter(|h| !h.byte_range.is_empty())
         .collect()
 }
 
@@ -325,7 +327,7 @@ mod overlay_tests {
         #[cfg(feature = "lang-ruby")]
         {
             use crate::grammars::ruby;
-            let query: &str = &ruby::HIGHLIGHTS_QUERY;
+            let query: &str = ruby::HIGHLIGHTS_QUERY;
             let ruby = |text, word| captures_of(ruby::language().into(), query, text, word);
             assert_eq!(ruby("count = 1\n", "count"), ["variable"]);
             assert_eq!(ruby("def run\nend\n", "run"), ["function.method"]);
