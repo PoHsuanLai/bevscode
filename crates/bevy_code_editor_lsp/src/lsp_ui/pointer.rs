@@ -2,11 +2,13 @@
 //! resting the pointer asks for hover, leaving the editor arms the hover
 //! popup's dismiss.
 
+use bevy::ecs::query::QueryData;
 use bevy::picking::events::{PointerMove, PointerPress};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy_lsp::CharOffset;
 
+use bevy_code_editor::context_menu::EditorContextMenu;
 use bevy_code_editor::input::mouse::hit_to_local_px;
 use bevy_code_editor::settings::EditorRenderView;
 use bevy_code_editor::text_view::CellPx;
@@ -22,8 +24,16 @@ type CtrlClickQuery<'w, 's> = Query<
     With<CodeEditor>,
 >;
 
-type HoverMoveQuery<'w, 's> =
-    Query<'w, 's, (EditorRenderView, &'static crate::settings::LspConfig), With<CodeEditor>>;
+type HoverMoveQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        EditorRenderView,
+        &'static crate::settings::LspConfig,
+        Option<&'static EditorContextMenu>,
+    ),
+    With<CodeEditor>,
+>;
 
 /// Ctrl+click observer: trigger [`GotoDefinition`](crate::commands::GotoDefinition)
 /// at the clicked character.
@@ -85,11 +95,12 @@ pub fn on_pointer_move_for_hover(
     mut commands: Commands,
 ) {
     let entity = trigger.event().entity;
-    let Ok((view, hover_settings)) = editor_query.get(entity) else {
+    let Ok((view, hover_settings, menu)) = editor_query.get(entity) else {
         return;
     };
     let (buffer, computed, mono) = (view.buffer, view.computed, view.mono);
-    if !hover_settings.hover.enabled {
+    // Nothing hovers beside an open context menu.
+    if !hover_settings.hover.enabled || menu.is_some_and(EditorContextMenu::is_open) {
         return;
     }
     let Ok((mut hover_state, mut hover_lifecycle, capabilities, debounce)) =
@@ -210,24 +221,48 @@ pub fn on_pointer_out_for_hover(
     hover_lifecycle.arm_dismiss(ms);
 }
 
-/// A press on the text (a click, Alt+click, Ctrl+click, the right-click
-/// that opens the context menu) closes the hover popup; a press on the
-/// popup itself doesn't.
-pub fn dismiss_hover_on_press(
-    trigger: On<PointerPress>,
-    mut editors: Query<
-        (
-            &mut crate::lsp_ui::state::LspHoverPopup,
-            &mut crate::lsp_ui::state::HoverLifecycle,
-        ),
-        With<CodeEditor>,
-    >,
-) {
-    let Ok((mut hover, mut lifecycle)) = editors.get_mut(trigger.event().entity) else {
-        return;
-    };
-    if hover.is_visible() && !lifecycle.pointer_in_popup {
+type HoverParts = (
+    &'static mut crate::lsp_ui::state::LspHoverPopup,
+    &'static mut crate::lsp_ui::state::HoverLifecycle,
+    Option<&'static mut crate::lsp_ui::state::LspDebounceTimers>,
+);
+
+/// Close the hover, and drop one still waiting out its delay or for the
+/// server's answer.
+fn close_hover((mut hover, mut lifecycle, debounce): <HoverParts as QueryData>::Item<'_, '_>) {
+    if let Some(mut debounce) = debounce {
+        if debounce.hover.is_some() {
+            debounce.hover = None;
+        }
+    }
+    if hover.is_visible() || lifecycle.latest_request.is_some() {
         hover.dismiss();
         lifecycle.dismiss();
+    }
+}
+
+/// A press on the text (a click, Alt+click, Ctrl+click, the right-click
+/// that opens the context menu) closes the hover popup, shown or on its
+/// way; a press on the popup itself doesn't.
+pub fn dismiss_hover_on_press(
+    trigger: On<PointerPress>,
+    mut editors: Query<HoverParts, With<CodeEditor>>,
+) {
+    if let Ok(parts) = editors.get_mut(trigger.event().entity) {
+        if !parts.1.pointer_in_popup {
+            close_hover(parts);
+        }
+    }
+}
+
+/// An opening context menu closes the hover, however it was opened (a key
+/// presses nothing).
+pub fn close_hover_for_context_menu(
+    mut editors: Query<(&EditorContextMenu, HoverParts), Changed<EditorContextMenu>>,
+) {
+    for (menu, parts) in &mut editors {
+        if menu.is_open() {
+            close_hover(parts);
+        }
     }
 }

@@ -121,7 +121,12 @@ impl Plugin for EditorLspPlugin {
             app.add_observer(on_ctrl_click_goto_definition)
                 .add_observer(on_pointer_move_for_hover)
                 .add_observer(on_pointer_out_for_hover)
-                .add_observer(dismiss_hover_on_press);
+                .add_observer(dismiss_hover_on_press)
+                .add_systems(
+                    PostUpdate,
+                    close_hover_for_context_menu
+                        .before(bevy_code_editor::context_menu::ContextMenuSystems::Entries),
+                );
         }
 
         app.add_observer(crate::lsp_ui::session::init_lsp_components_on_document_of)
