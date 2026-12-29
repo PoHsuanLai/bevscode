@@ -9,16 +9,14 @@ use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 
 use crate::backend;
-use crate::messages::{TerminalCopySelection, TerminalKeyInput, TerminalPaste};
+use crate::messages::{TerminalCopySelection, TerminalKeyInput, TerminalPasteClipboard};
 use crate::text::{TerminalInput, TerminalScreen};
-use bevy_instanced_text::Clipboard;
 
 pub fn on_focused_terminal_keyboard(
     trigger: On<FocusedInput<KeyboardInput>>,
     screens: Query<Has<TerminalInput>, With<TerminalScreen>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
-    mut clipboard: ResMut<Clipboard>,
 ) {
     let entity = trigger.event().focused_entity;
     let Ok(takes_input) = screens.get(entity) else {
@@ -48,18 +46,7 @@ pub fn on_focused_terminal_keyboard(
         return;
     }
     if paste_combo {
-        let mut read = clipboard.fetch_text();
-        match read.poll_result() {
-            Some(Ok(text)) => {
-                commands.trigger(TerminalPaste { entity, text });
-            }
-            Some(Err(err)) => warn!("terminal paste failed: {err}"),
-            None => {
-                commands
-                    .entity(entity)
-                    .insert(crate::clipboard::PendingTerminalPaste(read));
-            }
-        }
+        commands.trigger(TerminalPasteClipboard { entity });
         return;
     }
     if cmd {

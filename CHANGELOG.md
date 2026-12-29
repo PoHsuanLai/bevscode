@@ -1681,6 +1681,17 @@ of a Fira Mono that Bevy already ships.
 - A cell shows all of its character: accents and joined emoji used to lose
   everything after their first part.
 
+### The terminal has a context menu
+
+- A right-click on a terminal opens Copy (with a selection), Paste (if it
+  takes input) and Select All, drawn as the editor's menu is.
+  `BevscodeTerminalPlugin` adds it in an app that has `BevscodePlugin` and
+  Bevy's menu plugins.
+- Lines copied from a terminal no longer end in the blanks that pad them to
+  its width.
+- `bevscode::context_menu::spawn_context_menu` draws the menu for any view,
+  and `TerminalPasteClipboard` pastes as the paste keys do.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

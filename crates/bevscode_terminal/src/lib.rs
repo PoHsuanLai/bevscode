@@ -15,6 +15,8 @@
 //! A separate crate because the terminal depends on wezterm's crates, which
 //! aren't on crates.io, so a published `bevscode` can't depend on it.
 
+pub mod context_menu;
+
 use bevy::ecs::entity::EntityHashSet;
 use bevy::feathers::constants::fonts;
 use bevy::feathers::theme::{ThemeContext, UiTheme};
@@ -49,7 +51,10 @@ pub fn terminal(config: TerminalConfig) -> impl Scene {
 }
 
 /// Colours [`ThemedTerminal`]s from the app's [`UiTheme`] (with none, they
-/// keep their own colours). Needs the terminal's plugins.
+/// keep their own colours). Needs the terminal's plugins. In an app that also
+/// has `bevscode::BevscodePlugin` and Bevy's menu and popover plugins (in
+/// `UiWidgetsPlugins`), as an editor's menu needs, terminals get a
+/// [`context_menu`].
 pub struct BevscodeTerminalPlugin;
 
 impl Plugin for BevscodeTerminalPlugin {
@@ -62,6 +67,16 @@ impl Plugin for BevscodeTerminalPlugin {
                 .run_if(resource_exists::<UiTheme>)
                 .before(TerminalSnapshotSet),
         );
+    }
+
+    fn finish(&self, app: &mut App) {
+        // Without these a menu would open that can't be used or closed.
+        if app.is_plugin_added::<bevscode::BevscodePlugin>()
+            && app.is_plugin_added::<bevy::ui_widgets::MenuPlugin>()
+            && app.is_plugin_added::<bevy::ui_widgets::popover::PopoverPlugin>()
+        {
+            context_menu::build(app);
+        }
     }
 }
 

@@ -11,10 +11,12 @@ use bevy_instanced_text::{Clipboard, SelectionState};
 
 use crate::messages::{
     TerminalClear, TerminalCopySelection, TerminalFocus, TerminalKeyInput, TerminalPaste,
-    TerminalResize, TerminalRunCommand, TerminalScrollFollowChanged, TerminalScrollTo,
-    TerminalScrollToBottom, TerminalScrollToTop, TerminalWriteBytes,
+    TerminalPasteClipboard, TerminalResize, TerminalRunCommand, TerminalScrollFollowChanged,
+    TerminalScrollTo, TerminalScrollToBottom, TerminalScrollToTop, TerminalWriteBytes,
 };
-use crate::text::{TerminalGridSnapshot, TerminalScreen, TerminalScrollFollow, TerminalSession};
+use crate::text::{
+    TerminalGridSnapshot, TerminalInput, TerminalScreen, TerminalScrollFollow, TerminalSession,
+};
 
 pub fn on_copy_selection(
     ev: On<TerminalCopySelection>,
@@ -35,15 +37,49 @@ pub fn on_copy_selection(
     let e = end.0.min(chars.len());
     if s < e {
         let selected: String = chars[s..e].iter().collect();
+        let selected = without_padding(&selected);
         if let Err(err) = clipboard.set_text(selected) {
             warn!("terminal copy failed: {err}");
         }
     }
 }
 
+/// `selected` without the blanks that pad the grid's rows to its width: a
+/// line copied to its end stops at its text. The last line, whose end may
+/// not be selected, is as selected.
+fn without_padding(selected: &str) -> String {
+    let mut lines: Vec<&str> = selected.split('\n').collect();
+    if let Some((_, ended)) = lines.split_last_mut() {
+        for line in ended {
+            *line = line.trim_end_matches(' ');
+        }
+    }
+    lines.join("\n")
+}
+
 /// A paste shortcut waiting for an asynchronous clipboard read (wasm).
 #[derive(Component)]
 pub struct PendingTerminalPaste(pub ClipboardRead);
+
+pub fn on_paste_clipboard(
+    ev: On<TerminalPasteClipboard>,
+    screens: Query<(), (With<TerminalScreen>, With<TerminalInput>)>,
+    mut clipboard: ResMut<Clipboard>,
+    mut commands: Commands,
+) {
+    let entity = ev.entity;
+    if !screens.contains(entity) {
+        return;
+    }
+    let mut read = clipboard.fetch_text();
+    match read.poll_result() {
+        Some(Ok(text)) => commands.trigger(TerminalPaste { entity, text }),
+        Some(Err(err)) => warn!("terminal paste failed: {err}"),
+        None => {
+            commands.entity(entity).insert(PendingTerminalPaste(read));
+        }
+    }
+}
 
 /// Turns a completed [`PendingTerminalPaste`] into a [`TerminalPaste`].
 pub fn resolve_pending_paste(
@@ -208,6 +244,15 @@ mod tests {
 
     use super::*;
     use crate::test_support::Seen;
+
+    #[test]
+    fn copied_lines_have_no_padding() {
+        assert_eq!(
+            without_padding("$ ls   \n  src  \n\nab "),
+            "$ ls\n  src\n\nab "
+        );
+        assert_eq!(without_padding("a b "), "a b ");
+    }
 
     fn reported(app: &mut App) -> usize {
         app.world_mut()

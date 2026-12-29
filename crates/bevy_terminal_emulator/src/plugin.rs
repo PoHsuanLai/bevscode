@@ -98,6 +98,7 @@ impl Plugin for TerminalPlugin {
             .register_type::<TerminalRunCommand>()
             .register_type::<TerminalCopySelection>()
             .register_type::<TerminalPaste>()
+            .register_type::<TerminalPasteClipboard>()
             .register_type::<TerminalResize>()
             .register_type::<TerminalScrollTo>()
             .register_type::<TerminalScrollToBottom>()
@@ -135,6 +136,7 @@ impl Plugin for TerminalPlugin {
             use crate::clipboard::*;
             app.add_observer(on_copy_selection)
                 .add_observer(on_paste)
+                .add_observer(on_paste_clipboard)
                 .add_observer(on_write_bytes)
                 .add_observer(on_run_command)
                 .add_observer(on_resize)

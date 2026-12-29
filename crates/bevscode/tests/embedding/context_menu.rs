@@ -595,3 +595,38 @@ fn cut_from_the_menu_queues_the_editors_cut() {
     assert!(app.world().get::<TextEditQueue>(editor).unwrap().is_empty());
     assert!(drawn(&mut app, editor).is_none(), "the menu is gone");
 }
+
+/// Another view's menu, drawn with `spawn_context_menu`, stays until that
+/// view closes it, whatever the editors' menus do.
+#[test]
+fn another_views_menu_is_left_alone() {
+    use bevscode::context_menu::{context_menu_node, spawn_context_menu, ContextMenuEntryRow};
+    let mut app = app();
+    let editor = editor(&mut app);
+    let view = app
+        .world_mut()
+        .spawn((Node::default(), InheritedVisibility::VISIBLE))
+        .id();
+    let computed = *app.world().get::<ComputedNode>(view).unwrap();
+    let mut commands = app.world_mut().commands();
+    let row = ContextMenuEntryRow {
+        label: "Copy".into(),
+        keys: None,
+        group: 0,
+        item: (),
+    };
+    let anchor = spawn_context_menu(&mut commands, view, [row], default());
+    commands
+        .entity(anchor)
+        .insert(context_menu_node(Vec2::ZERO, &computed));
+    app.world_mut().flush();
+    app.update();
+    app.update();
+    let (_, popup) = drawn(&mut app, view).expect("still open");
+    let item = items(&app, popup)[0].0;
+    assert_eq!(focus(&app), Some(item));
+
+    app.world_mut().trigger(OpenContextMenu { entity: editor });
+    app.update();
+    assert!(drawn(&mut app, editor).is_some());
+}

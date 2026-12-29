@@ -8,6 +8,9 @@
 //! `FocusRoot`. Bevy's menu does the rest: arrows, Home and End move
 //! between items, Enter, Space or a click activates one, Escape or a
 //! click outside closes it.
+//!
+//! [`spawn_context_menu`] draws the same menu for another view, with its own
+//! items; `bevscode_terminal` does for terminals.
 
 use bevy::ecs::entity::EntityHashMap;
 use bevy::feathers::palette;
@@ -34,10 +37,21 @@ use crate::sync::{ThemedBackground, ThemedText};
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ContextMenuAnchor;
 
+/// A [`ContextMenuAnchor`] of an editor's menu, which
+/// [`sync_context_menus`] keeps; other views' menus are theirs to close.
+#[derive(Component)]
+pub(crate) struct EditorMenuAnchor;
+
 /// A line between two groups of a drawn context menu.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct ContextMenuSeparator;
+
+/// A row of a drawn context menu that does something, an editor's or
+/// another view's: highlighted under the pointer or with focus.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
+pub struct ContextMenuRow;
 
 /// Over the editor's popups (110): the menu has the keys while it's open.
 const MENU_Z: i32 = 120;
@@ -59,7 +73,7 @@ type MenuEditor<'a> = (
 /// focus back this frame instead of closing it for having lost it.
 pub(crate) fn sync_context_menus(
     editors: Query<MenuEditor, With<CodeEditor>>,
-    anchors: Query<(Entity, &ChildOf, &Children), With<ContextMenuAnchor>>,
+    anchors: Query<(Entity, &ChildOf, &Children), With<EditorMenuAnchor>>,
     mut popups: Query<&mut MenuFocusState, With<MenuPopup>>,
     frames: Query<&Children>,
     entries: Res<EditorContextMenuEntries>,
@@ -98,13 +112,40 @@ pub(crate) fn sync_context_menus(
                     commands.entity(anchor).despawn();
                 }
                 let font = font.map(|f| f.font.clone()).unwrap_or_default();
-                spawn_menu(&mut commands, editor, &entries, &listed, font)
+                let rows = listed.0.iter().filter_map(|&index| {
+                    let entry = entries.0.get(index)?;
+                    Some(ContextMenuEntryRow {
+                        label: entry.label.clone(),
+                        keys: entry.keys.clone(),
+                        group: entry.group,
+                        item: ContextMenuItem {
+                            editor,
+                            entry: index,
+                        },
+                    })
+                });
+                let anchor = spawn_context_menu(&mut commands, editor, rows, font);
+                commands.entity(anchor).insert(EditorMenuAnchor);
+                anchor
             }
         };
         place(&mut commands, anchor, at, cursor, computed);
     }
     for &(anchor, _) in existing.values() {
         commands.entity(anchor).despawn();
+    }
+}
+
+/// The [`ContextMenuAnchor`]'s node for a menu at `at`, in logical pixels
+/// from the corner of `host`, the node it is under.
+pub fn context_menu_node(at: Vec2, host: &ComputedNode) -> Node {
+    // An absolute node's `left`/`top` are from inside the border.
+    let at = at - host.border.min_inset * host.inverse_scale_factor();
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(at.x),
+        top: px(at.y),
+        ..default()
     }
 }
 
@@ -119,14 +160,9 @@ fn place(
     let mut anchor = commands.entity(anchor);
     match at {
         Some(at) => {
-            // An absolute node's `left`/`top` are from inside the border.
-            let at = at - editor.border.min_inset * editor.inverse_scale_factor();
-            anchor.remove::<TextAnchor>().insert(Node {
-                position_type: PositionType::Absolute,
-                left: px(at.x),
-                top: px(at.y),
-                ..default()
-            });
+            anchor
+                .remove::<TextAnchor>()
+                .insert(context_menu_node(at, editor));
         }
         None => {
             anchor.insert(TextAnchor {
@@ -136,11 +172,26 @@ fn place(
     }
 }
 
-fn spawn_menu(
+/// A row to draw in a context menu: what [`spawn_context_menu`] takes.
+pub struct ContextMenuEntryRow<B: Bundle> {
+    pub label: String,
+    /// The keys that do the same, shown beside the label.
+    pub keys: Option<String>,
+    /// A separator is drawn where this changes from one row to the next.
+    pub group: u32,
+    /// Put on the row's [`MenuItem`]: what tells an `Activate` observer
+    /// which entry it is, and for whom.
+    pub item: B,
+}
+
+/// Draw a context menu under `host`, the way an editor's is drawn: a Bevy
+/// [`MenuPopup`] that takes focus, whose `MenuEvent`s bubble to `host`.
+/// Returns its [`ContextMenuAnchor`]: place it (see [`context_menu_node`])
+/// and despawn it to close the menu.
+pub fn spawn_context_menu<B: Bundle>(
     commands: &mut Commands,
-    editor: Entity,
-    entries: &EditorContextMenuEntries,
-    listed: &ShownContextMenuEntries,
+    host: Entity,
+    rows: impl IntoIterator<Item = ContextMenuEntryRow<B>>,
     font: FontSource,
 ) -> Entity {
     let font = TextFont {
@@ -154,7 +205,7 @@ fn spawn_menu(
                 position_type: PositionType::Absolute,
                 ..default()
             },
-            ChildOf(editor),
+            ChildOf(host),
         ))
         .id();
     let frame = commands
@@ -213,11 +264,7 @@ fn spawn_menu(
         .observe(|mut moved: On<PointerMove>| moved.propagate(false));
     card.with_children(|card| {
         let mut group = None;
-        let listed = listed
-            .0
-            .iter()
-            .filter_map(|&i| Some((i, entries.0.get(i)?)));
-        for (index, entry) in listed {
+        for entry in rows {
             if group.is_some_and(|g| g != entry.group) {
                 card.spawn((
                     ContextMenuSeparator,
@@ -238,10 +285,8 @@ fn spawn_menu(
                 MenuItem,
                 TabIndex(0),
                 Hovered::default(),
-                ContextMenuItem {
-                    editor,
-                    entry: index,
-                },
+                ContextMenuRow,
+                entry.item,
                 Node {
                     height: px(ROW_HEIGHT),
                     align_items: AlignItems::Center,
@@ -257,7 +302,7 @@ fn spawn_menu(
             ))
             .with_children(|item| {
                 item.spawn((
-                    Text::new(entry.label.clone()),
+                    Text::new(entry.label),
                     font.clone(),
                     ThemedText {
                         token: MENUITEM_TEXT,
@@ -265,9 +310,9 @@ fn spawn_menu(
                     },
                     Pickable::IGNORE,
                 ));
-                if let Some(keys) = &entry.keys {
+                if let Some(keys) = entry.keys {
                     item.spawn((
-                        Text::new(keys.clone()),
+                        Text::new(keys),
                         font.clone(),
                         ThemedText {
                             token: TEXT_DIM,
@@ -284,7 +329,7 @@ fn spawn_menu(
 
 /// The item under the pointer, or with focus, is highlighted.
 pub(crate) fn highlight_context_menu_items(
-    mut items: Query<(Entity, &Hovered, &mut ThemedBackground), With<ContextMenuItem>>,
+    mut items: Query<(Entity, &Hovered, &mut ThemedBackground), With<ContextMenuRow>>,
     focus: Res<InputFocus>,
 ) {
     for (item, hovered, mut background) in &mut items {
@@ -302,6 +347,7 @@ pub(crate) fn add_systems(app: &mut App, set: impl SystemSet + Copy) {
     app.init_resource::<EditorContextMenuEntries>()
         .register_type::<ContextMenuAnchor>()
         .register_type::<ContextMenuSeparator>()
+        .register_type::<ContextMenuRow>()
         .add_systems(
             PostUpdate,
             (
