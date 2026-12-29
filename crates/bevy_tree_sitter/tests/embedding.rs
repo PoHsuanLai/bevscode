@@ -229,6 +229,19 @@ fn each_parse_reports_its_own_rows() {
     assert_eq!(last_rows(&app, a), Some(4..5));
 }
 
+/// An edit can change what rows it didn't touch mean; those are reported too.
+#[test]
+fn rows_an_edit_gives_another_meaning_are_reported() {
+    let mut app = host_app();
+    let a = spawn_target(&mut app, "fn a() {}\n\nfn b() {}\n\nfn c() {}\n");
+    update_until(&mut app, |app| parsed_version(app, a) == 1);
+
+    replace(&mut app, a, 0..0, "/*");
+    update_until(&mut app, |app| parsed_version(app, a) == 2);
+    let rows = last_rows(&app, a).expect("an incremental parse");
+    assert!(rows.start == 0 && rows.end >= 5, "{rows:?}");
+}
+
 /// An edit too big to re-parse incrementally gets a full parse.
 #[test]
 fn a_huge_edit_gets_a_full_parse() {

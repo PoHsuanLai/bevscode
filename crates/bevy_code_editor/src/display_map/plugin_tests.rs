@@ -377,6 +377,30 @@ fn pipeline_consistency_initial() {
     );
 }
 
+/// An edit recolours the rows it gives another meaning, not only its own:
+/// a new `/*` makes what's below it a comment.
+#[test]
+fn an_edit_recolours_the_rows_it_changes_the_meaning_of() {
+    let source = "fn a() {}\n\nfn b() {}\n";
+    let mut app = make_test_app();
+    let entity = spawn_test_editor(&mut app, source);
+    await_initial_parse(&mut app, entity);
+
+    let colour_of_fn_b = |w: &World, e: Entity| {
+        let styles = w.get::<LineStyles>(e)?;
+        let runs = styles.by_line.get(&BufferLine(2))?;
+        Some(runs.first()?.style.fg)
+    };
+    let keyword = colour_of_fn_b(app.world(), entity);
+    assert!(keyword.is_some());
+
+    replace_bytes(&mut app, entity, 0..0, "/*", &format!("/*{source}"));
+    run_until(&mut app, entity, Duration::from_secs(2), |w, e| {
+        colour_of_fn_b(w, e) != keyword
+    });
+    assert_ne!(colour_of_fn_b(app.world(), entity), keyword);
+}
+
 /// Inserts a `\n` at byte 0, shifting `fn` from buffer_row=0 to
 /// buffer_row=1. Verifies the entire pipeline correctly reflects the new
 /// row layout — including row 2 (`    let x = 42;`) shifting down from
