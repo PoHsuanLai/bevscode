@@ -29,7 +29,8 @@ struct CachedLine {
 
 /// Where each cell of a line begins: its byte in the line's text and its
 /// column, then the text's end and the column after it. Only for a line whose
-/// glyphs may not be one cell wide each (not all ASCII).
+/// glyphs may not be one cell wide each (not all ASCII), and are in the order
+/// of its cells (no right-to-left text).
 type Cells = Arc<[(usize, usize)]>;
 
 /// What the last rebuild of a view's text saw, so unchanged lines are
@@ -222,6 +223,11 @@ fn shape_phys_line(
     let mut end_col = 0;
     // The last cell wasn't plain ASCII, so its run is its own.
     let mut after_wide = false;
+    // Its glyphs are drawn in another order than its cells come in, so they
+    // stay as they were laid out, in whole runs.
+    let right_to_left = line
+        .visible_cells()
+        .any(|cell| cell.str().chars().any(is_right_to_left));
     let mut runs: Vec<FormattedSpan> = Vec::new();
     let mut current: Option<(TextStyle, String)> = None;
 
@@ -231,7 +237,7 @@ fn shape_phys_line(
             "" => " ",
             text => text,
         };
-        let wide = !cell_str.is_ascii();
+        let wide = !right_to_left && !cell_str.is_ascii();
         cells.push((line_text.len(), cell.cell_index()));
         end_col = cell.cell_index() + cell.width();
         line_text.push_str(cell_str);
@@ -288,12 +294,19 @@ fn shape_phys_line(
     if let Some((style, buf)) = current.take() {
         runs.push(FormattedSpan::new(buf, style));
     }
-    let cells = (!line_text.is_ascii()).then(|| cells.into());
+    let cells = (!right_to_left && !line_text.is_ascii()).then(|| cells.into());
     CachedLine {
         text: line_text,
         runs,
         cells,
     }
+}
+
+/// Whether `c` is in a right-to-left script's block (Hebrew, Arabic and
+/// their neighbours) or its presentation forms.
+fn is_right_to_left(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
+        | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
 }
 
 /// Put laid-out glyphs on the grid's cells. A wide character, an emoji or a

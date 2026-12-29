@@ -440,3 +440,23 @@ fn glyphs_are_on_the_grid() {
     let snapshot = app.world().get::<TerminalGridSnapshot>(entity).unwrap();
     assert_eq!(snapshot.cursor_col, 12);
 }
+
+/// A right-to-left word is one run: its glyphs don't come in the order of
+/// its cells, so cut up it would lose its background, or draw on itself.
+#[test]
+fn right_to_left_text_is_not_cut_up() {
+    use bevy_instanced_text::LineStyles;
+
+    let mut app = host_app();
+    let (entity, tx) = spawn_terminal(&mut app);
+    tx.send("\u{1b}[41m\u{5d0}\u{5d1}\u{5d2}".as_bytes().to_vec())
+        .unwrap();
+    app.update();
+    let styles = app.world().get::<LineStyles>(entity).unwrap();
+    let first = styles
+        .get(bevy_instanced_text::BufferLine(0))
+        .unwrap()
+        .first()
+        .unwrap();
+    assert_eq!(first.text, "\u{5d0}\u{5d1}\u{5d2}");
+}
