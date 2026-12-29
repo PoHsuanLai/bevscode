@@ -1673,6 +1673,13 @@ of a Fira Mono that Bevy already ships.
   that was about to show; its card used to come up beside the menu. The
   pointer asks for none while the menu is open.
 
+### Wide characters keep the terminal's grid
+
+- Text after a wide character, an emoji or a symbol from another font is
+  back on its column, in line with the caret and the rows around it.
+- A cell shows all of its character: accents and joined emoji used to lose
+  everything after their first part.
+
 ### Migration
 
 - `EditorTheme { background, foreground, cursor, selection_background, .. }`

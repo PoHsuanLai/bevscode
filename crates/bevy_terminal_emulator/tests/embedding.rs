@@ -408,3 +408,35 @@ fn a_selection_outlasts_focus() {
     let selection = app.world().get::<SelectionState>(entity).unwrap();
     assert!(selection.selections.primary().has_selection());
 }
+
+/// Every character is at its column, as the caret is, whatever its glyph's
+/// own width: after a wide one, an emoji, or an accent in the same cell.
+#[test]
+fn glyphs_are_on_the_grid() {
+    use bevy::ui::ComputedNode;
+    use bevy_instanced_text::{DisplayLayout, SourceByte};
+
+    let mut app = host_app();
+    let (entity, tx) = spawn_terminal(&mut app);
+    app.world_mut()
+        .get_mut::<ComputedNode>(entity)
+        .unwrap()
+        .size = Vec2::new(400.0, 200.0);
+    let row = "\u{4f60}\u{597d} a\u{1f600}b e\u{301}c";
+    tx.send(row.as_bytes().to_vec()).unwrap();
+    app.update();
+    app.update();
+
+    let text: &str = app.world().get::<InstancedText<String>>(entity).unwrap();
+    let line = text.lines().next().unwrap();
+    assert_eq!(line.trim_end(), row, "a cell's accents are kept");
+    let layout = app.world().get::<DisplayLayout>(entity).unwrap();
+    for (letter, col) in [("a", 5.0), ("b", 8.0), ("e", 10.0), ("c", 11.0)] {
+        let byte = SourceByte(line.find(letter).unwrap());
+        let x = layout.x_at_byte(0, byte).unwrap();
+        let expected = col * layout.char_width;
+        assert!((x - expected).abs() < 0.01, "{letter}: {x}, not {expected}");
+    }
+    let snapshot = app.world().get::<TerminalGridSnapshot>(entity).unwrap();
+    assert_eq!(snapshot.cursor_col, 12);
+}

@@ -1,11 +1,15 @@
-//! Wezterm grid → `InstancedText<String>` (string buffer) + per-line `LineStyles`.
+//! Wezterm grid → `InstancedText<String>` (string buffer) + per-line `LineStyles`,
+//! and the laid-out glyphs back onto the grid's cells.
+
+use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 
 use bevy::text::FontWeight;
 use bevy_instanced_text::{
-    BufferLine, FormattedSpan, InstancedText, LineStyles, TextColor, TextDecoration, TextStyle,
+    BufferLine, DisplayLayout, FormattedSpan, InstancedText, LayoutRow, LineShape, LineStyles,
+    TextColor, TextDecoration, TextStyle,
 };
 use wezterm_surface::SequenceNo;
 use wezterm_term::Line as VtLine;
@@ -20,7 +24,13 @@ use crate::text::{
 struct CachedLine {
     text: String,
     runs: Vec<FormattedSpan>,
+    cells: Option<Cells>,
 }
+
+/// Where each cell of a line begins: its byte in the line's text and its
+/// column, then the text's end and the column after it. Only for a line whose
+/// glyphs may not be one cell wide each (not all ASCII).
+type Cells = Arc<[(usize, usize)]>;
 
 /// What the last rebuild of a view's text saw, so unchanged lines are
 /// reused. One per view.
@@ -123,14 +133,11 @@ pub(crate) fn sync_grid_snapshot(
                 return;
             }
 
-            let (line_text, runs) = shape_phys_line(line, cols, &palette, &fg_color, &bg_color);
-            text.push_str(&line_text);
+            let shaped = shape_phys_line(line, cols, &palette, &fg_color, &bg_color);
+            text.push_str(&shaped.text);
             text.push('\n');
-            by_line.insert(BufferLine(phys_y as u32), runs.clone());
-            next_lines.push(CachedLine {
-                text: line_text,
-                runs,
-            });
+            by_line.insert(BufferLine(phys_y as u32), shaped.runs.clone());
+            next_lines.push(shaped);
         });
 
         if **buffer != text {
@@ -209,15 +216,25 @@ fn shape_phys_line(
     palette: &TerminalPalette,
     fg: &TextColor,
     bg: &TerminalDefaultBackground,
-) -> (String, Vec<FormattedSpan>) {
+) -> CachedLine {
     let mut line_text = String::with_capacity(cols);
+    let mut cells: Vec<(usize, usize)> = Vec::new();
+    let mut end_col = 0;
+    // The last cell wasn't plain ASCII, so its run is its own.
+    let mut after_wide = false;
     let mut runs: Vec<FormattedSpan> = Vec::new();
     let mut current: Option<(TextStyle, String)> = None;
 
     for cell in line.visible_cells() {
-        let cell_str = cell.str();
-        let ch = cell_str.chars().next().unwrap_or(' ');
-        line_text.push(ch);
+        // All of the cell: a letter with its accents, a joined emoji.
+        let cell_str = match cell.str() {
+            "" => " ",
+            text => text,
+        };
+        let wide = !cell_str.is_ascii();
+        cells.push((line_text.len(), cell.cell_index()));
+        end_col = cell.cell_index() + cell.width();
+        line_text.push_str(cell_str);
 
         let attrs = cell.attrs();
         let fg_color = resolve_color(attrs.foreground(), palette, fg, bg, true);
@@ -248,24 +265,86 @@ fn shape_phys_line(
         run_proto = run_proto.with_decoration(decoration);
 
         match current.as_mut() {
-            Some((prev, buf)) if style_run_matches(prev, &run_proto) => buf.push(ch),
+            // A cell whose glyph may not be a cell wide starts a run, and so
+            // does the one after it: bold and italic runs are shaped again
+            // one by one, each from where it starts.
+            Some((prev, buf)) if !wide && !after_wide && style_run_matches(prev, &run_proto) => {
+                buf.push_str(cell_str)
+            }
             _ => {
                 if let Some((style, buf)) = current.take() {
                     runs.push(FormattedSpan::new(buf, style));
                 }
-                let mut buf = String::new();
-                buf.push(ch);
-                current = Some((run_proto, buf));
+                current = Some((run_proto, cell_str.to_string()));
             }
         }
+        after_wide = wide;
     }
-    while line_text.chars().count() < cols {
+    for col in end_col..cols {
+        cells.push((line_text.len(), col));
         line_text.push(' ');
     }
+    cells.push((line_text.len(), end_col.max(cols)));
     if let Some((style, buf)) = current.take() {
         runs.push(FormattedSpan::new(buf, style));
     }
-    (line_text, runs)
+    let cells = (!line_text.is_ascii()).then(|| cells.into());
+    CachedLine {
+        text: line_text,
+        runs,
+        cells,
+    }
+}
+
+/// Put laid-out glyphs on the grid's cells. A wide character, an emoji or a
+/// symbol from another font isn't a whole number of cells wide, and would
+/// shift the rest of its row off the grid (and the caret, which is on it).
+/// Drawing, selecting and clicking all read the positions from here.
+pub(crate) fn place_glyphs_on_cells(
+    mut views: Query<(&RebuildCache, &mut DisplayLayout), Changed<DisplayLayout>>,
+) {
+    for (cache, mut layout) in &mut views {
+        let cells_of = |row: &LayoutRow| {
+            let line = cache.lines.get(row.buffer_row.0 as usize)?;
+            // A row laid out from other text (a frame behind) is left alone.
+            // The layout has the line's runs, without the blanks after them.
+            let same = line.text.starts_with(row.text.trim_end_matches('\n'));
+            line.cells.as_ref().filter(|_| same)
+        };
+        if !layout.lines.iter().any(|row| cells_of(row).is_some()) {
+            continue;
+        }
+        // Bypassed: the layout has changed already, for whoever reads it next.
+        let layout = layout.bypass_change_detection();
+        let cell_width = layout.char_width;
+        for row in Arc::make_mut(&mut layout.lines) {
+            if let (Some(cells), Some(shape)) = (cells_of(row), row.shape.as_mut()) {
+                place_row(Arc::make_mut(shape), row.text.len(), cells, cell_width);
+            }
+        }
+    }
+}
+
+/// Each cell's first glyph goes to its column; the cell's others keep their
+/// distance to it. The row ends where the cell after its `text_len` bytes
+/// begins.
+fn place_row(shape: &mut LineShape, text_len: usize, cells: &[(usize, usize)], cell_width: f32) {
+    let mut placed: Option<(usize, f32)> = None;
+    for glyph in &mut shape.glyphs {
+        let after = cells.partition_point(|&(byte, _)| byte <= glyph.byte_index.0);
+        let Some(&(_, col)) = after.checked_sub(1).and_then(|cell| cells.get(cell)) else {
+            continue;
+        };
+        let shift = match placed {
+            Some((cell, shift)) if cell == after => shift,
+            _ => col as f32 * cell_width - glyph.x,
+        };
+        placed = Some((after, shift));
+        glyph.x += shift;
+    }
+    if let Some(&(_, end)) = cells.iter().find(|&&(byte, _)| byte >= text_len) {
+        shape.width = end as f32 * cell_width;
+    }
 }
 
 fn style_run_matches(a: &TextStyle, b: &TextStyle) -> bool {
