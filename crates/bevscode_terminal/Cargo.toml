@@ -14,6 +14,7 @@ publish = false
 [dependencies]
 bevy = { workspace = true, features = ["bevy_feathers", "bevy_scene", "bevy_text", "bevy_ui"] }
 bevscode = { path = "../bevscode" }
+bevy_code_editor = { path = "../bevy_code_editor", default-features = false }
 bevy_instanced_text = { workspace = true }
 bevy_terminal_emulator = { path = "../bevy_terminal_emulator", default-features = false }
 

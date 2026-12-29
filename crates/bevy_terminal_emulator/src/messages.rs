@@ -101,6 +101,12 @@ pub struct TerminalPaste {
     pub text: String,
 }
 
+/// Paste the clipboard's text, as the paste keys do.
+#[derive(EntityEvent, Clone, Debug, Reflect)]
+pub struct TerminalPasteClipboard {
+    pub entity: Entity,
+}
+
 /// Force a (cols, rows) resize without owning the viewport.
 #[derive(EntityEvent, Clone, Debug, Reflect)]
 pub struct TerminalResize {

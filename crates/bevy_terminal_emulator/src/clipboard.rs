@@ -11,8 +11,8 @@ use bevy_instanced_text::{Clipboard, SelectionState};
 
 use crate::messages::{
     TerminalClear, TerminalCopySelection, TerminalFocus, TerminalKeyInput, TerminalPaste,
-    TerminalResize, TerminalRunCommand, TerminalScrollFollowChanged, TerminalScrollTo,
-    TerminalScrollToBottom, TerminalScrollToTop, TerminalWriteBytes,
+    TerminalPasteClipboard, TerminalResize, TerminalRunCommand, TerminalScrollFollowChanged,
+    TerminalScrollTo, TerminalScrollToBottom, TerminalScrollToTop, TerminalWriteBytes,
 };
 use crate::text::{TerminalGridSnapshot, TerminalScreen, TerminalScrollFollow, TerminalSession};
 
@@ -44,6 +44,26 @@ pub fn on_copy_selection(
 /// A paste shortcut waiting for an asynchronous clipboard read (wasm).
 #[derive(Component)]
 pub struct PendingTerminalPaste(pub ClipboardRead);
+
+pub fn on_paste_clipboard(
+    ev: On<TerminalPasteClipboard>,
+    screens: Query<(), With<TerminalScreen>>,
+    mut clipboard: ResMut<Clipboard>,
+    mut commands: Commands,
+) {
+    let entity = ev.entity;
+    if !screens.contains(entity) {
+        return;
+    }
+    let mut read = clipboard.fetch_text();
+    match read.poll_result() {
+        Some(Ok(text)) => commands.trigger(TerminalPaste { entity, text }),
+        Some(Err(err)) => warn!("terminal paste failed: {err}"),
+        None => {
+            commands.entity(entity).insert(PendingTerminalPaste(read));
+        }
+    }
+}
 
 /// Turns a completed [`PendingTerminalPaste`] into a [`TerminalPaste`].
 pub fn resolve_pending_paste(

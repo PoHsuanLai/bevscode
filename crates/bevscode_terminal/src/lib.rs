@@ -15,6 +15,8 @@
 //! A separate crate because the terminal depends on wezterm's crates, which
 //! aren't on crates.io, so a published `bevscode` can't depend on it.
 
+pub mod context_menu;
+
 use bevy::ecs::entity::EntityHashSet;
 use bevy::feathers::constants::fonts;
 use bevy::feathers::theme::{ThemeContext, UiTheme};
@@ -49,11 +51,15 @@ pub fn terminal(config: TerminalConfig) -> impl Scene {
 }
 
 /// Colours [`ThemedTerminal`]s from the app's [`UiTheme`] (with none, they
-/// keep their own colours). Needs the terminal's plugins.
+/// keep their own colours), and gives terminals a [`context_menu`]. Needs the
+/// terminal's plugins; the menu also needs `bevscode::BevscodePlugin` and
+/// Bevy's menu, popover and button plugins (`UiWidgetsPlugins`), as an
+/// editor's does.
 pub struct BevscodeTerminalPlugin;
 
 impl Plugin for BevscodeTerminalPlugin {
     fn build(&self, app: &mut App) {
+        context_menu::build(app);
         app.register_type::<ThemedTerminal>().add_systems(
             Update,
             // Before the grid snapshot, so a new terminal's first frame is
