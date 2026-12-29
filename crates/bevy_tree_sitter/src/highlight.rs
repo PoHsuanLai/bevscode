@@ -137,6 +137,10 @@ impl<'a> Iterator for RopeChunks<'a> {
     }
 }
 
+/// The captures of `query` over `byte_range`, clipped to it, sorted by start.
+/// Outer captures come before the ones nested in them; where several
+/// patterns capture the same text the last one in the query wins, as
+/// highlight queries are written: general rules first, exceptions after.
 pub fn highlight_ranges(
     tree: &Tree,
     rope: &Rope,
@@ -155,30 +159,35 @@ pub fn highlight_ranges(
 
     let mut captures = query_cursor.captures(query, tree.root_node(), RopeProvider(rope));
 
-    let mut out: Vec<HighlightRange> = Vec::new();
+    let mut found: Vec<(Range<usize>, usize, u32)> = Vec::new();
 
     while let Some((match_ref, capture_index)) = captures.next() {
         let capture = &match_ref.captures[*capture_index];
-        let capture_name = match capture_names.get(capture.index as usize) {
-            Some(name) => Arc::clone(name),
-            None => continue,
-        };
-        let node_range = capture.node.byte_range();
-
-        if node_range.end > byte_range.start && node_range.start < end_byte {
-            let abs_start = node_range.start.max(byte_range.start);
-            let abs_end = node_range.end.min(end_byte);
-            if abs_start < abs_end {
-                out.push(HighlightRange {
-                    byte_range: abs_start..abs_end,
-                    capture_name,
-                });
-            }
-        }
+        found.push((
+            capture.node.byte_range(),
+            match_ref.pattern_index,
+            capture.index,
+        ));
     }
 
-    out.sort_by_key(|r| r.byte_range.start);
-    out
+    found.sort_by_key(|(range, pattern, _)| {
+        (
+            range.start,
+            std::cmp::Reverse(range.end),
+            std::cmp::Reverse(*pattern),
+        )
+    });
+    found.dedup_by(|next, kept| next.0 == kept.0);
+    found
+        .into_iter()
+        .filter_map(|(range, _, capture)| {
+            let clipped = range.start.max(byte_range.start)..range.end.min(end_byte);
+            (!clipped.is_empty()).then_some(HighlightRange {
+                byte_range: clipped,
+                capture_name: Arc::clone(capture_names.get(capture as usize)?),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -216,6 +225,35 @@ mod overlay_tests {
             overlay_highlights(&base, &top),
             [h(0..8, "string"), h(8..12, "variable")]
         );
+    }
+
+    /// `(field_identifier) @property` comes first in Rust's query and
+    /// `@function.method` for a call's later: the call is a method.
+    #[test]
+    fn the_last_pattern_wins_the_same_text() {
+        let language: ts::Language = arborium::lang_rust::language().into();
+        let query = Query::new(&language, arborium::lang_rust::HIGHLIGHTS_QUERY).unwrap();
+        let names: Vec<Arc<str>> = query.capture_names().iter().map(|n| (*n).into()).collect();
+        let mut parser = ts::Parser::new();
+        parser.set_language(&language).unwrap();
+        let text = "fn f() { a.len(); a.field; }";
+        let ranges = highlight_ranges(
+            &parser.parse(text, None).unwrap(),
+            &Rope::from_str(text),
+            &query,
+            &names,
+            &mut QueryCursor::new(),
+            0..text.len(),
+        );
+        let captures_of = |word: &str| -> Vec<&str> {
+            ranges
+                .iter()
+                .filter(|r| &text[r.byte_range.clone()] == word)
+                .map(|r| &*r.capture_name)
+                .collect()
+        };
+        assert_eq!(captures_of("len"), ["function.method"]);
+        assert_eq!(captures_of("field"), ["property"]);
     }
 
     #[test]

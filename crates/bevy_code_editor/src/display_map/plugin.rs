@@ -350,7 +350,18 @@ pub(crate) fn produce_line_styles(
             .ok()
             .and_then(|(_, mut stale)| stale.lines.take());
         let (dirty_range, pending_deltas) = match stale {
-            Some(stale) if !needs_full => (stale.rows, stale.edits),
+            // Rows past the window but styled before would keep their old
+            // styles: start the cache over, and they're styled again when
+            // they scroll in.
+            Some(StaleLines {
+                rows: Some((lo, hi)),
+                edits,
+            }) if !needs_full
+                && lo as usize >= range.start
+                && (hi as usize).min(total_lines - 1) < range.end =>
+            {
+                (Some((lo, hi)), edits)
+            }
             _ => (None, Vec::new()),
         };
 

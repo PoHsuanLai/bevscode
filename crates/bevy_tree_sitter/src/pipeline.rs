@@ -74,8 +74,10 @@ const MAX_PENDING_EDITS: usize = 1024;
 #[reflect(Debug, PartialEq)]
 pub struct SyntaxTreeUpdated {
     pub entity: Entity,
-    /// The rows the parse's edits touched, end exclusive; `None` when the
-    /// whole tree is new (a first or full parse).
+    /// The rows to read again, end exclusive: those the parse's edits
+    /// touched, and those that mean something else because of them (all of
+    /// the text a new `/*` comments out, say). `None` when the whole tree is
+    /// new (a first or full parse).
     pub changed_rows: Option<Range<u32>>,
 }
 
@@ -185,16 +187,41 @@ impl SyntaxTree {
     }
 
     /// Takes a finished parse's tree, replaying the edits reported while
-    /// it ran so it matches the text again.
-    fn finish_parse(&mut self, mut tree: ts::Tree, content_version: u64) {
+    /// it ran so it matches the text again. `edited` is the rows of the
+    /// edits it parsed; returns the rows whose highlights may differ, in the
+    /// text as it is now (`None`: all of them).
+    fn finish_parse(
+        &mut self,
+        mut tree: ts::Tree,
+        content_version: u64,
+        edited: Option<(u32, u32)>,
+    ) -> Option<(u32, u32)> {
+        let mut changed = edited;
         for edit in &self.edits {
             tree.edit(edit);
+            if let Some((lo, hi)) = changed.as_mut() {
+                // Rows below an edit move by the lines it adds or removes.
+                let start = edit.start_position.row;
+                if start <= *hi as usize {
+                    *lo = lo.saturating_sub((edit.old_end_position.row - start) as u32);
+                    *hi += (edit.new_end_position.row - start) as u32;
+                }
+            }
+        }
+        // Both trees have had every edit, so what differs is what the parse
+        // found out.
+        if let (Some((lo, hi)), Some(old)) = (changed.as_mut(), self.tree.as_ref()) {
+            for range in old.changed_ranges(&tree) {
+                *lo = (*lo).min(range.start_point.row as u32);
+                *hi = (*hi).max(range.end_point.row as u32);
+            }
         }
         self.parsing = false;
         self.failed_version = None;
         self.tree = Some(tree);
         self.content_version = Some(content_version);
         self.tree_version = self.tree_version.wrapping_add(1);
+        changed
     }
 }
 
@@ -308,10 +335,10 @@ pub(crate) fn parse_dirty(
                 commands.entity(entity).try_remove::<Parsing>();
 
                 if let Some(tree) = tree {
-                    syntax.finish_parse(tree, content_version);
+                    let changed = syntax.finish_parse(tree, content_version, dirty_rows);
                     commands.trigger(SyntaxTreeUpdated {
                         entity,
-                        changed_rows: dirty_rows.map(|(lo, hi)| lo..hi.saturating_add(1)),
+                        changed_rows: changed.map(|(lo, hi)| lo..hi.saturating_add(1)),
                     });
                 } else {
                     warn!("tree-sitter: parsing {entity}'s text failed; keeping its old tree");
